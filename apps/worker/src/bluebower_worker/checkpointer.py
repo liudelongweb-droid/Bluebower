@@ -39,7 +39,7 @@ def _redis_url_with_db(url: str, db: int) -> str:
     return f"{base}/{db}"
 
 
-async def build_checkpointer(redis_url: str, *, ttl_hours: int = 48):  # noqa: ANN201
+async def build_checkpointer(redis_url: str, *, ttl_hours: int = 48):
     """返回 AsyncRedisSaver 的 context manager。
 
     ⚠️ 两处需在首次运行时对着已安装版本核对：
@@ -70,7 +70,7 @@ class InMemoryFallback:
     """
 
     @staticmethod
-    def build():  # noqa: ANN205
+    def build():
         from langgraph.checkpoint.memory import InMemorySaver
 
         return InMemorySaver()

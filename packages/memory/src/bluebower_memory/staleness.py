@@ -16,6 +16,8 @@ from datetime import timedelta
 
 from bluebower_contracts import Lane, ReusePlan, StaleCandidate
 
+from .db import SqlConn
+
 # 时间戳判失效、版本号做归因。GREATEST 在 Postgres 里会跳过 NULL，
 # 所以缺市场基线（新 suburb）不会让整行失效判断变成 NULL。
 STALENESS_SQL = """
@@ -77,8 +79,8 @@ def _pg_interval(td: timedelta) -> str:
     return f"{int(td.total_seconds())} seconds"
 
 
-async def find_stale(conn, cfg: StalenessConfig | None = None) -> list[StaleCandidate]:  # noqa: ANN001
-    """`conn` 是 asyncpg 连接（这条查询用 raw SQL —— ORM 表达 LATERAL + GREATEST 得不偿失）。"""
+async def find_stale(conn: SqlConn, cfg: StalenessConfig | None = None) -> list[StaleCandidate]:
+    """这条查询用 raw SQL —— ORM 表达 LATERAL + GREATEST 得不偿失。"""
     cfg = cfg or StalenessConfig()
     rows = await conn.fetch(
         STALENESS_SQL,
@@ -99,11 +101,7 @@ async def find_stale(conn, cfg: StalenessConfig | None = None) -> list[StaleCand
             stale_for_hours=row["stale_for_hours"],
         )
         # never_scored / listing_stale ⇒ 增量 lane（时间敏感）；其余是背景补齐
-        lane = (
-            Lane.INCREMENTAL
-            if plan.reason in ("new", "listing_changed")
-            else Lane.BACKFILL
-        )
+        lane = Lane.INCREMENTAL if plan.reason in ("new", "listing_changed") else Lane.BACKFILL
         out.append(StaleCandidate(listing_id=row["listing_id"], lane=lane, plan=plan))
     return out
 

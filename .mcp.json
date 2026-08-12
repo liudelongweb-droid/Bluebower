@@ -1,0 +1,22 @@
+{
+  "mcpServers": {
+    "azure-devops": {
+      "command": "C:\\nvm4w\\nodejs\\npx.cmd",
+      "args": [
+        "-y",
+        "@azure-devops/mcp",
+        "DemoProjects2026",
+        "-a",
+        "pat",
+        "-d",
+        "repositories",
+        "pipelines",
+        "work"
+      ],
+      "env": {
+        "PATH": "C:\\nvm4w\\nodejs;${PATH}",
+        "PERSONAL_ACCESS_TOKEN": "${PERSONAL_ACCESS_TOKEN:-}"
+      }
+    }
+  }
+}

@@ -19,6 +19,7 @@ from bluebower_contracts import (
     UserPreference,
     ValuationResult,
     ValuationRubric,
+    require_divergence,
 )
 from bluebower_telemetry import ROUTES, InstrumentedAnthropic, build_valuation_system, node_span
 
@@ -45,7 +46,7 @@ _TASK = """给这套房源打两个**正交**的分数。
 
 def _user_prompt(state: CandidateState) -> str:
     listing = state["listing"]
-    div = state["divergence"]
+    div = require_divergence(state)
     research = state.get("research")
 
     research_block = "（本次未做调研 —— 分诊判定不需要，或复用了既有调研）"

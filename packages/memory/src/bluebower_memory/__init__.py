@@ -3,6 +3,7 @@
 from .db import (
     DB_CHECKPOINT,
     DB_PUBSUB,
+    SqlConn,
     create_pool,
     create_redis,
     progress_subscriber,
@@ -20,6 +21,7 @@ __all__ = [
     "Queue",
     "Repo",
     "ServiceBusQueue",
+    "SqlConn",
     "StalenessConfig",
     "WorkItem",
     "build_queue",

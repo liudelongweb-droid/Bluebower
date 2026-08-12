@@ -17,12 +17,15 @@ import logging
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import Any
 
 from bluebower_contracts import (
     CandidateState,
     Lane,
     StaleCandidate,
     TerminalState,
+    UserPreference,
+    ValuationRubric,
 )
 from bluebower_curator import passes_hard_filter
 from bluebower_memory import (
@@ -33,6 +36,7 @@ from bluebower_memory import (
     sort_for_dispatch,
 )
 from bluebower_telemetry import InstrumentedAnthropic, PostgresRedisSpanProcessor, candidate_span
+from langgraph.checkpoint.base import BaseCheckpointSaver
 
 from .checkpointer import build_checkpointer
 from .graph import build_graph, thread_id
@@ -157,7 +161,7 @@ class Orchestrator:
         return report
 
     # ══════════════════════════════════════════════ ⓿
-    async def _replay_hard_filter(self, run_id: str, preference) -> int:  # noqa: ANN001
+    async def _replay_hard_filter(self, run_id: str, preference: UserPreference) -> int:
         """§5.1.2：A 阶段硬过滤是纯确定性代码，**重放它不花模型费**。
 
         收窄的偏好变更在这里就把一大批清出去；放宽的变更则把之前被
@@ -185,7 +189,7 @@ class Orchestrator:
         存量重评不入队省掉第二个队列组件，且让 KEDA 只按增量队列深度伸缩 ——
         存量重评在 worker 已经起来之后顺带做，不需要它触发扩容。
         """
-        async with self._repo._pool.acquire() as conn:  # noqa: SLF001
+        async with self._repo.acquire() as conn:
             stale = await find_stale(conn, StalenessConfig(backfill_limit=self._backfill_limit))
 
         # 队列里的增量项优先级最高：它们是 diff 引擎刚发现的变化
@@ -205,9 +209,9 @@ class Orchestrator:
         candidate: StaleCandidate,
         *,
         run_id: str,
-        preference,  # noqa: ANN001
-        rubric,  # noqa: ANN001
-        saver,  # noqa: ANN001
+        preference: UserPreference,
+        rubric: ValuationRubric,
+        saver: BaseCheckpointSaver[Any],
     ) -> TerminalState:
         listing_id = candidate.listing_id
         try:
@@ -224,17 +228,17 @@ class Orchestrator:
             )
             return TerminalState.FAILED
 
-        graph_def = build_graph(
+        graph = build_graph(
             client=self._client,
             repo=self._repo,
-            tools=self._tools,  # type: ignore[arg-type]
+            tools=list(self._tools),
             preference=preference,
             rubric=rubric,
             run_id=run_id,
+            listing_snapshot_id=snapshot_id,
+            checkpointer=saver,
             lane=candidate.lane,
         )
-        graph_def.snapshot_ids[listing_id] = snapshot_id  # type: ignore[attr-defined]
-        graph = graph_def.compile(checkpointer=saver)
 
         state: CandidateState = {
             "run_id": run_id,
@@ -274,7 +278,7 @@ class Orchestrator:
                 return TerminalState.FAILED
 
         # persist 节点已写终态；这里回读以确定它是 SCORED 还是 SCORED_DEGRADED
-        async with self._repo._pool.acquire() as conn:  # noqa: SLF001
+        async with self._repo.acquire() as conn:
             state_value = await conn.fetchval(
                 "SELECT state FROM candidate_state "
                 "WHERE listing_id = $1 AND preference_version = $2",

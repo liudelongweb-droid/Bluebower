@@ -11,7 +11,13 @@
 
 from __future__ import annotations
 
-from bluebower_contracts import CandidateState, Lane, TerminalState
+from bluebower_contracts import (
+    CandidateState,
+    Lane,
+    TerminalState,
+    require_divergence,
+    require_result,
+)
 from bluebower_memory import Repo
 from bluebower_telemetry import attributes, node_span, tracer
 
@@ -27,7 +33,7 @@ async def persist_node(
     listing_snapshot_id: int,
     lane: Lane = Lane.INCREMENTAL,
 ) -> CandidateState:
-    result = state["result"]
+    result = require_result(state)
     research = state.get("research")
 
     # 调研独立存表就是为了跨轮复用（§5.1.4）—— 偏好/rubric 变更时只重跑 Valuation
@@ -36,7 +42,7 @@ async def persist_node(
 
     await repo.save_valuation(
         result,
-        divergence=state["divergence"].model_dump(mode="json"),
+        divergence=require_divergence(state).model_dump(mode="json"),
         preference_version=preference_version,
         rubric_version=rubric_version,
         listing_snapshot_id=listing_snapshot_id,

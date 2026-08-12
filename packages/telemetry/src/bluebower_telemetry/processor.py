@@ -92,7 +92,7 @@ class PostgresRedisSpanProcessor(SpanProcessor):
         fut = asyncio.run_coroutine_threadsafe(self.flush(), self._loop)
         try:
             fut.result(timeout=timeout_millis / 1000)
-        except Exception:  # noqa: BLE001 - flush 失败不应打断调用方
+        except Exception:
             log.exception("force_flush failed")
             return False
         return True
@@ -107,7 +107,7 @@ class PostgresRedisSpanProcessor(SpanProcessor):
             span = await self._queue.get()
             try:
                 await self._write(span)
-            except Exception:  # noqa: BLE001 - 单条失败不拖垮 drain 循环
+            except Exception:
                 log.exception("failed to persist span name=%s", span.name)
             finally:
                 self._queue.task_done()
@@ -120,7 +120,13 @@ class PostgresRedisSpanProcessor(SpanProcessor):
         payload_out = raw.pop(PAYLOAD_OUTPUT, None)
         attrs = {k: v for k, v in raw.items() if k not in PAYLOAD_KEYS}
 
+        # pyright 抓到的真 bug：`get_span_context()` 返回 `SpanContext | None`。
+        # 无 context 的 span 没有 span_id 可作主键 —— 只能丢，但要记账。
         ctx = span.get_span_context()
+        if ctx is None:
+            log.warning("span without context, dropped name=%s", span.name)
+            return
+
         parent = span.parent
         latency_ms = (
             (span.end_time - span.start_time) / 1_000_000

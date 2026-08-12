@@ -7,24 +7,26 @@
   - 预算熔断留在外层确定性代码（一轮一个 thread 的 Send fanout 放不进去，
     因为并行分支只能看到 fanout 之前的 state 快照，累计花费对它们不可见）
   - checkpoint 是 KB 级而非 MB 级
+
+**为什么拆成两层 TypedDict**：类型系统要能区分两种「一定存在」：
+
+  `CandidateInput`（total=True）  外层 dispatch 时就备齐 —— 类型系统可证明
+  `CandidateState`（total=False） 节点产出 —— 只由**图的拓扑**保证，类型系统证不了
+
+后者的访问走 `require()`，把「路由错了」这类 bug 变成一条能读懂的报错，
+而不是深在某个 prompt 拼接里的 `KeyError`。
 """
 
-from typing import TypedDict
+from typing import TypedDict, TypeVar
 
 from .agents import ResearchReport, TriageDecision, ValuationResult
 from .listing import MarketContext, NormalizedListing
 from .signals import DivergenceSignal, ReusePlan
 
 
-class CandidateState(TypedDict, total=False):
-    """一个候选在图里流动的状态。
+class CandidateInput(TypedDict):
+    """入口即备齐 —— 由外层 dispatch 循环组装，不由任何节点产生。"""
 
-    用 TypedDict 而非 BaseModel：LangGraph 两者都支持，但 TypedDict 序列化进
-    checkpoint 更轻，且 `total=False` 让「节点只返回自己那部分」的增量更新自然。
-    字段值仍是 Pydantic 模型 —— 校验在契约层，不在 state 层。
-    """
-
-    # ---- 入口即备齐（外层组装，不由节点产生）----
     run_id: str
     listing_id: str
     listing: NormalizedListing
@@ -32,13 +34,54 @@ class CandidateState(TypedDict, total=False):
     reuse: ReusePlan
     """router A 读它决定入口节点。"""
 
-    # ---- 节点产出 ----
+
+class CandidateState(CandidateInput, total=False):
+    """节点产出的部分。
+
+    用 TypedDict 而非 BaseModel：LangGraph 两者都支持，但 TypedDict 序列化进
+    checkpoint 更轻，且 `total=False` 让「节点只返回自己那部分」的增量更新自然。
+    字段值仍是 Pydantic 模型 —— 校验在契约层，不在 state 层。
+    """
+
     divergence: DivergenceSignal
-    """divergence 节点。确定性代码，无模型调用。复用时由外层预填。"""
+    """divergence 节点产出；`reuse_divergence` 为真时由外层预填。"""
     triage: TriageDecision
     research: ResearchReport
     result: ValuationResult
 
-    # ---- 环路护栏 ----
     research_rounds: int
     """§3.4：Valuation → Research 回调每候选最多一次。router D 读它。"""
+
+
+_T = TypeVar("_T")
+
+
+def require(state: CandidateState, key: str) -> object:
+    """读一个由**图拓扑**（而非类型系统）保证存在的字段。
+
+    路由写错时给出可诊断的报错，而不是让 `KeyError` 出现在某个 prompt 拼接深处。
+    """
+    if key not in state:
+        raise RuntimeError(
+            f"state['{key}'] missing at this node — 图的路由与节点期望不一致"
+            f"（listing={state.get('listing_id', '?')}）"
+        )
+    return state[key]  # type: ignore[literal-required]
+
+
+def require_divergence(state: CandidateState) -> DivergenceSignal:
+    value = require(state, "divergence")
+    assert isinstance(value, DivergenceSignal)
+    return value
+
+
+def require_triage(state: CandidateState) -> TriageDecision:
+    value = require(state, "triage")
+    assert isinstance(value, TriageDecision)
+    return value
+
+
+def require_result(state: CandidateState) -> ValuationResult:
+    value = require(state, "result")
+    assert isinstance(value, ValuationResult)
+    return value

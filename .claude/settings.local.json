@@ -8,7 +8,23 @@
       "WebFetch(domain:www.land.vic.gov.au)",
       "WebFetch(domain:www.domain.com.au)",
       "WebFetch(domain:discover.data.vic.gov.au)",
-      "Bash(python -c ' *)"
+      "Bash(python -c ' *)",
+      "PowerShell(winget install --id astral-sh.uv -e --accept-package-agreements --accept-source-agreements --disable-interactivity 2>&1)",
+      "PowerShell(winget install --id CoreyButler.NVMforWindows -e --accept-package-agreements --accept-source-agreements --disable-interactivity 2>&1)",
+      "Bash(git add *)",
+      "Bash(git commit *)",
+      "Bash(git push *)",
+      "Read(//c/Users/liude/**)",
+      "Bash(python -c \"import json,sys; d=json.load\\(sys.stdin\\); print\\('global:', list\\(d.get\\('mcpServers',{}\\).keys\\(\\)\\)\\); [print\\(k,':',list\\(v.get\\('mcpServers',{}\\).keys\\(\\)\\)\\) for k,v in d.get\\('projects',{}\\).items\\(\\) if v.get\\('mcpServers'\\)]\")",
+      "Bash(git branch *)",
+      "WebFetch(domain:devblogs.microsoft.com)",
+      "WebFetch(domain:github.com)",
+      "Bash(npx --version)",
+      "PowerShell(\\(Get-Command node -ErrorAction SilentlyContinue\\).Source; \\(Get-Command npx -ErrorAction SilentlyContinue\\).Source; \\(Get-Command nvm -ErrorAction SilentlyContinue\\).Source; \\(Get-Command az -ErrorAction SilentlyContinue\\).Source)",
+      "PowerShell(foreach \\($p in @\\(\"$env:APPDATA\\\\nvm\",\"$env:ProgramFiles\\\\nodejs\",\"${env:ProgramFiles\\(x86\\)}\\\\nodejs\",\"$env:LOCALAPPDATA\\\\Programs\\\\nodejs\",\"$env:ProgramFiles\\\\Microsoft SDKs\\\\Azure\\\\CLI2\"\\)\\) { if \\(Test-Path $p\\) { \"FOUND: $p\"; Get-ChildItem $p -Name -ErrorAction SilentlyContinue | Select-Object -First 8 } else { \"missing: $p\" } })",
+      "PowerShell(winget install --id Microsoft.AzureCLI -e --accept-package-agreements --accept-source-agreements --disable-interactivity 2>&1)",
+      "PowerShell(& 'C:\\\\Program Files\\\\Microsoft SDKs\\\\Azure\\\\CLI2\\\\wbin\\\\az.cmd' account show --query \"{user:user.name, tenant:tenantId}\" -o json 2>&1)",
+      "Bash(git checkout *)"
     ]
   }
 }

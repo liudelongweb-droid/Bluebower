@@ -10,10 +10,10 @@
 from __future__ import annotations
 
 from datetime import date, datetime
+from typing import Any, ClassVar
 
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
-    JSON,
     BigInteger,
     Boolean,
     CheckConstraint,
@@ -30,9 +30,23 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
+JsonDict = dict[str, Any]
+"""JSONB 列的 Python 侧类型。语义上是「str-keyed JSON 对象」，不是任意 dict。"""
+
+JsonList = list[Any]
+"""JSONB 数组列。与 JsonDict 分开是因为 red_flags / comparisons 存的是**列表**，
+标成 dict 会让读侧的 `list(row[...])` 在类型上说不通，也误导后来的人。"""
+
 
 class Base(DeclarativeBase):
-    type_annotation_map = {dict: JSONB, datetime: DateTime(timezone=True), date: Date}
+    # ClassVar 是 SQLAlchemy 的约定用法 —— DeclarativeBase 在类创建时读它，
+    # 不是实例可变默认值。
+    type_annotation_map: ClassVar[dict[Any, Any]] = {
+        JsonDict: JSONB,
+        JsonList: JSONB,
+        datetime: DateTime(timezone=True),
+        date: Date,
+    }
 
 
 # ═══════════════════════════════════════════════════════════ 房源与历史
@@ -99,7 +113,7 @@ class UserPreferenceRow(Base):
 
     version: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     changed_at: Mapped[datetime] = mapped_column(index=True)
-    payload: Mapped[dict] = mapped_column()
+    payload: Mapped[JsonDict] = mapped_column()
     """UserPreference 契约的 model_dump()。整块存 —— 偏好字段会频繁增删，
     拆列会让每次产品迭代都产生迁移。"""
 
@@ -112,7 +126,7 @@ class ValuationRubricRow(Base):
     version_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
     changed_at: Mapped[datetime] = mapped_column(index=True)
     prompt: Mapped[str] = mapped_column(Text)
-    anchors: Mapped[dict] = mapped_column()
+    anchors: Mapped[JsonDict] = mapped_column()
 
 
 class MarketBaselineRow(Base):
@@ -142,7 +156,7 @@ class ResearchReportRow(Base):
     created_at: Mapped[datetime] = mapped_column()
     listing_snapshot_id: Mapped[int] = mapped_column(ForeignKey("listing_snapshot.id"))
     """绑定到具体快照 —— 房源变了则这份调研也失效。"""
-    payload: Mapped[dict] = mapped_column()
+    payload: Mapped[JsonDict] = mapped_column()
     degraded: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
@@ -167,9 +181,9 @@ class ListingValuation(Base):
     value_score: Mapped[float] = mapped_column(Float, index=True)
     fit_rationale: Mapped[str] = mapped_column(Text)
     value_rationale: Mapped[str] = mapped_column(Text)
-    red_flags: Mapped[dict] = mapped_column(JSON)
-    comparisons: Mapped[dict] = mapped_column(JSON)
-    divergence: Mapped[dict] = mapped_column()
+    red_flags: Mapped[JsonList] = mapped_column(JSONB)
+    comparisons: Mapped[JsonList] = mapped_column(JSONB)
+    divergence: Mapped[JsonDict] = mapped_column()
     confidence: Mapped[str] = mapped_column(String(8))
 
     __table_args__ = (
@@ -281,10 +295,10 @@ class TraceSpan(Base):
     status: Mapped[str] = mapped_column(String(16))
     error: Mapped[str | None] = mapped_column(Text)
 
-    attributes: Mapped[dict] = mapped_column()
+    attributes: Mapped[JsonDict] = mapped_column()
     """含 gen_ai.* 与 bluebower.cost.usd / unit_price 快照。"""
-    payload_input: Mapped[dict | None] = mapped_column()
-    payload_output: Mapped[dict | None] = mapped_column()
+    payload_input: Mapped[JsonDict | None] = mapped_column()
+    payload_output: Mapped[JsonDict | None] = mapped_column()
     """OTel attribute 只能放标量 —— 大 JSON 走这两列。"""
 
     __table_args__ = (
@@ -315,4 +329,4 @@ class EvalMetric(Base):
     name: Mapped[str] = mapped_column(String(64))
     """precision_at_10_fit / precision_at_10_value / spearman / research_trigger_precision …"""
     value: Mapped[float] = mapped_column(Float)
-    detail: Mapped[dict | None] = mapped_column()
+    detail: Mapped[JsonDict | None] = mapped_column()

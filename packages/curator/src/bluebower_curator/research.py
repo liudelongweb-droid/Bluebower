@@ -15,7 +15,12 @@ import json
 import logging
 from typing import Any
 
-from bluebower_contracts import CandidateState, Finding, ResearchReport
+from bluebower_contracts import (
+    CandidateState,
+    Finding,
+    ResearchReport,
+    require_divergence,
+)
 from bluebower_telemetry import ROUTES, InstrumentedAnthropic, node_span
 
 log = logging.getLogger(__name__)
@@ -42,7 +47,7 @@ confidence 反映证据的充分程度，不是你的语气。
 
 def _user_prompt(state: CandidateState) -> str:
     listing = state["listing"]
-    div = state["divergence"]
+    div = require_divergence(state)
     triage = state.get("triage")
     focus = ", ".join(triage.focus_areas) if triage else "（无特定方向）"
 

@@ -30,6 +30,19 @@ MAX_PAUSE_RESTARTS = 5
 """服务端工具（web_search）跑满 10 轮会返回 stop_reason="pause_turn"。"""
 
 
+class StructuredOutputError(RuntimeError):
+    """结构化输出为空。调用方据此把候选标 FAILED 或降级，而不是拿到 None。"""
+
+    def __init__(self, stop_reason: str, model: str, max_tokens: int) -> None:
+        hint = ""
+        if stop_reason == "max_tokens":
+            hint = f"（max_tokens={max_tokens} 可能不够 —— thinking 与正文共享此上限）"
+        elif stop_reason == "refusal":
+            hint = "（安全分类器拒绝，检查 stop_details.category）"
+        super().__init__(f"{model} 返回了空的结构化输出，stop_reason={stop_reason}{hint}")
+        self.stop_reason = stop_reason
+
+
 class InstrumentedAnthropic:
     """所有模型调用的唯一入口。每次调用产生一个 `gen_ai.operation.name=chat` 的 span。"""
 
@@ -56,15 +69,24 @@ class InstrumentedAnthropic:
             self._set_request_attrs(span, route, kwargs)
             span.set_attribute(A.PAYLOAD_INPUT, _truncate(json.dumps(messages, default=str)))
             try:
-                response = await self._client.messages.parse(
-                    output_format=output_format, **kwargs
-                )
+                response = await self._client.messages.parse(output_format=output_format, **kwargs)
             except Exception as exc:
                 span.set_status(Status(StatusCode.ERROR, str(exc)))
                 span.record_exception(exc)
                 raise
             self._set_usage_attrs(span, response, route)
+
+            # pyright 抓到的真 bug：`parsed_output` 是 `T | None`。
+            # 触发 None 的情形有两个都必须显式处理，不能静默返回 None：
+            #   · stop_reason == "refusal" —— 安全分类器拒绝，content 为空或部分
+            #   · stop_reason == "max_tokens" —— 输出被截断，JSON 不完整
+            # Opus 5 的 thinking 默认开启且与正文共享 max_tokens，第二种尤其容易撞上。
             parsed = response.parsed_output
+            if parsed is None:
+                reason = response.stop_reason or "unknown"
+                span.set_status(Status(StatusCode.ERROR, f"no parsed output ({reason})"))
+                raise StructuredOutputError(reason, route.model, route.max_tokens)
+
             span.set_attribute(A.PAYLOAD_OUTPUT, _truncate(parsed.model_dump_json()))
             return parsed
 

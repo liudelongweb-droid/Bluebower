@@ -84,7 +84,7 @@ async def list_listings(
               AND v.fit_score >= $1 AND v.value_score >= $2
             ORDER BY {order}
             LIMIT $3
-            """,  # noqa: S608 - order 来自受限字面量映射，非用户输入
+            """,
             min_fit,
             min_value,
             limit,

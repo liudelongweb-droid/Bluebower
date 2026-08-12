@@ -67,8 +67,7 @@ async def submit_feedback(body: Feedback, pool: PoolDep) -> dict[str, str]:
     """
     async with pool.acquire() as conn:
         await conn.execute(
-            "INSERT INTO feedback (listing_id, verdict, reason, created_at) "
-            "VALUES ($1,$2,$3,$4)",
+            "INSERT INTO feedback (listing_id, verdict, reason, created_at) VALUES ($1,$2,$3,$4)",
             body.listing_id,
             body.verdict,
             body.reason,

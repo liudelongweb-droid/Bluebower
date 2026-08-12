@@ -1,10 +1,10 @@
 """筛选层 —— 挑剔的那部分。design.md §3。
 
-  divergence  A+B 阶段，确定性代码，零模型调用
-  triage      结构化分类调用（不是 agent）
-  research    真正的 agent —— 深度可变，终止条件归模型
-  valuation   C 阶段，强制 JSON schema，可回调 research
-  persist     唯一提交点
+divergence  A+B 阶段，确定性代码，零模型调用
+triage      结构化分类调用（不是 agent）
+research    真正的 agent —— 深度可变，终止条件归模型
+valuation   C 阶段，强制 JSON schema，可回调 research
+persist     唯一提交点
 """
 
 from .divergence import compute_divergence, divergence_node, passes_hard_filter

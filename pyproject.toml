@@ -31,6 +31,13 @@ dev = [
     "pytest-asyncio>=0.25",
     "respx>=0.22",
     "testcontainers[postgres]>=4.9",
+    # 可选 extra 也要装进 dev —— 否则 pyright 把它们报成 reportMissingImports，
+    # 而那些 import 是运行时按环境走的分支（Service Bus / OTLP exporter），
+    # 真实存在且需要被类型检查。
+    "azure-servicebus>=7.12",
+    "azure-identity>=1.19",
+    "opentelemetry-exporter-otlp-proto-grpc>=1.29",
+    "langchain-postgres>=0.0.13",
 ]
 
 # ---------------------------------------------------------------- tooling
@@ -52,6 +59,12 @@ select = [
 ignore = [
     "E501",              # line length handled by formatter
     "B008",              # FastAPI Depends() in defaults is idiomatic
+    # RUF001/2/3 存在的目的是防 ASCII 语境下的同形字攻击（西里尔 а 冒充拉丁 a）。
+    # 本仓库的设计文档与注释刻意用中文写，全角标点是正常内容而非伪装 ——
+    # 开着它们会产生 930 条噪音并淹没真实问题。
+    "RUF001",            # ambiguous-unicode-character-string
+    "RUF002",            # ambiguous-unicode-character-docstring
+    "RUF003",            # ambiguous-unicode-character-comment
 ]
 
 [tool.pyright]
@@ -60,9 +73,14 @@ typeCheckingMode = "strict"
 include = ["packages", "apps"]
 exclude = ["**/node_modules", "**/.venv", "apps/web"]
 reportMissingTypeStubs = false
-# langgraph / langchain ship partial stubs; don't fail the build on their gaps
+# asyncpg 的 `Record.__getitem__` 返回 Any，langgraph / opentelemetry 的 stub 也不完整。
+# 这三条在 strict 下会产生 ~180 条来自库边界的噪音，把真实缺陷淹掉 ——
+# 降为 warning：仍在 IDE 里可见，但不 fail CI。
+# 其余 strict 检查全部保留（reportReturnType / reportOptionalMemberAccess /
+# reportTypedDictNotRequiredAccess 等在本仓库抓到过 3 个真 bug）。
 reportUnknownMemberType = "warning"
 reportUnknownVariableType = "warning"
+reportUnknownArgumentType = "warning"
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

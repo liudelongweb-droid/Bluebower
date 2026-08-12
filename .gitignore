@@ -1,0 +1,64 @@
+# ───────────────────────────────── Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+build/
+dist/
+
+# 工具缓存
+.ruff_cache/
+.pytest_cache/
+.mypy_cache/
+node_modules/.cache/
+
+# uv 的 lockfile **要提交** —— CI 用 `uv sync --frozen`，
+# 不提交就等于放弃可复现构建。
+
+# ───────────────────────────────── Node / 前端
+node_modules/
+apps/web/dist/
+*.tsbuildinfo
+.vite/
+
+# openapi-typescript 生成物：提交它，让类型漂移在 code review 里可见
+# （不要 ignore src/lib/api-schema.d.ts）
+
+# ───────────────────────────────── 密钥与环境
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.pfx
+# Azure / kube 凭据
+.azure/
+kubeconfig*
+*.kubeconfig
+
+# ───────────────────────────────── 数据与产物
+# 维州政府 XLS 原件（进 Blob Storage，不进仓库）
+data/vic-sales-raw/
+*.xls
+*.xlsx
+# 但 golden fixture 必须提交 —— schema 自愈的回归测试依赖它
+!eval/fixtures/**/*.xls
+!eval/fixtures/**/*.xlsx
+
+# eval 产物（指标进 Postgres，大文件进 Blob）
+eval/artifacts/
+*.sqlite
+*.db
+
+# ───────────────────────────────── 编辑器与系统
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json
+
+# ───────────────────────────────── 本地覆盖
+docker-compose.override.yml
+infra/k8s/**/*.local.yaml

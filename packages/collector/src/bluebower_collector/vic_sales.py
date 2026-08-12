@@ -55,6 +55,11 @@ COLUMN_ALIASES: dict[str, tuple[str, ...]] = {
 }
 
 
+def _as_float(value: object) -> float:
+    """polars 聚合结果 → float。非数值（说明解析到了错误的列）视为 0，交给合理性规则拦。"""
+    return float(value) if isinstance(value, int | float) else 0.0
+
+
 def _resolve_column(df: pl.DataFrame, logical: str) -> str | None:
     for candidate in COLUMN_ALIASES[logical]:
         if candidate in df.columns:
@@ -91,7 +96,7 @@ def parse_vpsr(
     if violations:
         return ParseResult([], source_hash, violations)
 
-    assert suburb_col and median_col  # noqa: S101 - 上面已保证
+    assert suburb_col and median_col
 
     rows = df.select(
         pl.col(suburb_col).cast(pl.Utf8).str.strip_chars().alias("suburb"),
@@ -104,10 +109,12 @@ def parse_vpsr(
     ).drop_nulls("suburb")
 
     # ── 合理性规则（§3.2）：schema 对了但内容荒谬也要拦住
-    non_null_ratio = rows["median_price"].is_not_null().mean() or 0.0
+    # polars 的 mean()/min() 返回宽联合类型（含 date / str / list），
+    # 显式收窄到 float 而不是靠 `or 0.0` —— 后者对 str 结果会静默通过。
+    non_null_ratio = _as_float(rows["median_price"].is_not_null().mean())
     if non_null_ratio < 0.8:
         violations.append(f"median non-null ratio {non_null_ratio:.2f} < 0.80")
-    if (rows["median_price"].min() or 0) <= 0:
+    if _as_float(rows["median_price"].min()) <= 0:
         violations.append("median_price contains non-positive values")
     if len(rows) < 20:
         violations.append(f"only {len(rows)} suburb rows — likely wrong worksheet")
@@ -125,7 +132,5 @@ def parse_vpsr(
         if r["median_price"] and r["median_price"] > 0
     ]
 
-    log.info(
-        "parsed %s: %d baselines, %d violations", path.name, len(baselines), len(violations)
-    )
+    log.info("parsed %s: %d baselines, %d violations", path.name, len(baselines), len(violations))
     return ParseResult(baselines, source_hash, violations)

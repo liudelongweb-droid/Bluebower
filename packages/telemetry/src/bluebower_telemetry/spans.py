@@ -51,7 +51,7 @@ def node_span(name: str) -> Callable[[Callable[P, Awaitable[R]]], Callable[P, Aw
     return decorator
 
 
-def candidate_span(run_id: str, listing_id: str, lane: str, reuse_reason: str):  # noqa: ANN201
+def candidate_span(run_id: str, listing_id: str, lane: str, reuse_reason: str):
     """一个候选 = 一棵子树的根（§6.2）。由外层 dispatch 循环开启。
 
     返回 context manager；调用方 `with candidate_span(...) as span:` 后再 ainvoke 图。
@@ -65,7 +65,7 @@ def candidate_span(run_id: str, listing_id: str, lane: str, reuse_reason: str): 
     return span_cm
 
 
-def tool_span(tool_name: str):  # noqa: ANN201
+def tool_span(tool_name: str):
     """Research Agent 的工具调用子 span。由 Anthropic wrapper 内部开启。"""
     cm = tracer().start_as_current_span(f"tool.{tool_name}", kind=SpanKind.INTERNAL)
     span = cm.__enter__()

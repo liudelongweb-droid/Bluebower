@@ -142,7 +142,8 @@ async def run_spans(run_id: str, pool: PoolDep) -> list[dict[str, object]]:
             "listing_id": r["listing_id"],
             "latency_ms": r["latency_ms"],
             "status": r["status"],
-            "attributes": json.loads(r["attributes"]) if isinstance(r["attributes"], str)
+            "attributes": json.loads(r["attributes"])
+            if isinstance(r["attributes"], str)
             else r["attributes"],
         }
         for r in rows

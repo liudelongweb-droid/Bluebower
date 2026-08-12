@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
@@ -30,6 +32,23 @@ class Repo:
 
     def __init__(self, pool: asyncpg.Pool) -> None:
         self._pool = pool
+
+    @asynccontextmanager
+    async def acquire(self) -> AsyncGenerator[Any]:
+        """给需要跑自定义 SQL 的调用方（如 §5.1.4 的失效查询）一个公开入口。
+
+        不让外部碰 `_pool` —— 否则连接生命周期的责任就散到调用方去了。
+
+        产出类型只能是 `Any`：asyncpg 的 `pool.acquire()` 在当前 stub 下产出
+        `PoolConnectionProxy | Unknown`，而 `PoolConnectionProxy` 是靠 `__getattr__`
+        转发到 `Connection` 的动态代理 —— 它在**运行时**满足 `SqlConn`，
+        但静态上证不了。
+
+        设计价值仍在 —— **消费侧**标 `SqlConn`（见 `find_stale`），
+        于是 `staleness.py` 不依赖 asyncpg 的内部类型层次，且测试可塞假连接。
+        """
+        async with self._pool.acquire() as conn:
+            yield conn
 
     # ══════════════════════════════════════════════ 预算（§3.1.4 控制路径）
     async def run_cost(self, run_id: str) -> float:
@@ -246,9 +265,7 @@ class Repo:
             )
         return ResearchReport.model_validate(row["payload"]) if row else None
 
-    async def save_research(
-        self, report: ResearchReport, *, listing_snapshot_id: int
-    ) -> None:
+    async def save_research(self, report: ResearchReport, *, listing_snapshot_id: int) -> None:
         async with self._pool.acquire() as conn:
             await conn.execute(
                 """

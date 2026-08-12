@@ -35,9 +35,17 @@ from .signals import (
     TerminalState,
     TrendDirection,
 )
-from .state import CandidateState
+from .state import (
+    CandidateInput,
+    CandidateState,
+    require,
+    require_divergence,
+    require_result,
+    require_triage,
+)
 
 __all__ = [
+    "CandidateInput",
     "CandidateState",
     "DivergenceSignal",
     "Feedback",
@@ -62,4 +70,9 @@ __all__ = [
     "UserPreference",
     "ValuationResult",
     "ValuationRubric",
+    "WatchlistEntry",
+    "require",
+    "require_divergence",
+    "require_result",
+    "require_triage",
 ]

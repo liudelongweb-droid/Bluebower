@@ -29,6 +29,8 @@ from bluebower_contracts import (
     Lane,
     UserPreference,
     ValuationRubric,
+    require_result,
+    require_triage,
 )
 from bluebower_curator import (
     divergence_node,
@@ -37,7 +39,9 @@ from bluebower_curator import (
     triage_node,
     valuation_node,
 )
+from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, StateGraph
+from langgraph.graph.state import CompiledStateGraph
 
 if TYPE_CHECKING:
     from bluebower_memory import Repo
@@ -65,7 +69,7 @@ def route_after_divergence(state: CandidateState) -> Literal["triage", "valuatio
 
 def route_after_triage(state: CandidateState) -> Literal["research", "valuation"]:
     """router C —— 触发调研的决策由 Triage 分类器做出，Orchestrator 只执行。"""
-    return "research" if state["triage"].needs_research else "valuation"
+    return "research" if require_triage(state).needs_research else "valuation"
 
 
 def route_after_valuation(state: CandidateState) -> Literal["research", "persist"]:
@@ -74,7 +78,7 @@ def route_after_valuation(state: CandidateState) -> Literal["research", "persist
     §3.4：**每个候选最多一轮回调**。否则「拿到调研仍不确定 → 再要一次」会成环。
     第二次仍不确定则以当前证据评分并标低置信度（valuation 的 prompt 里已说明）。
     """
-    result = state["result"]
+    result = require_result(state)
     if result.needs_more_research and state.get("research_rounds", 0) == 0:
         return "research"
     return "persist"
@@ -89,15 +93,19 @@ def build_graph(
     preference: UserPreference,
     rubric: ValuationRubric,
     run_id: str,
+    listing_snapshot_id: int,
+    checkpointer: BaseCheckpointSaver[Any],
     lane: Lane = Lane.INCREMENTAL,
-) -> StateGraph:
-    """依赖用 partial 注入。
+) -> CompiledStateGraph[CandidateState, Any, Any, Any]:
+    """依赖用 partial 注入，返回**已编译**的图。
 
     LangGraph 的节点签名是 `(state) -> partial state`，所以依赖只能通过闭包或
     partial 传 —— 这里选 partial 因为它让节点函数本身保持可单测（直接传 mock）。
-    每轮重建图是廉价的（纯 Python 对象），且让 preference/rubric 快照绑定到本轮。
+
+    每候选重建一次图。看似浪费，实则廉价（纯 Python 对象），换来两个好处：
+    `preference` / `rubric` 快照绑定到本轮，`listing_snapshot_id` 直接闭包捕获 ——
+    不需要在图对象上挂一个可变字典当旁路通道。
     """
-    listing_snapshot_ids: dict[str, int] = {}
 
     async def _persist(state: CandidateState) -> CandidateState:
         return await persist_node(
@@ -106,11 +114,11 @@ def build_graph(
             run_id=run_id,
             preference_version=preference.version,
             rubric_version=rubric.version_hash,
-            listing_snapshot_id=listing_snapshot_ids[state["listing_id"]],
+            listing_snapshot_id=listing_snapshot_id,
             lane=lane,
         )
 
-    g: StateGraph = StateGraph(CandidateState)
+    g = StateGraph(CandidateState)
     g.add_node("divergence", divergence_node)
     g.add_node("triage", functools.partial(triage_node, client=client, preference=preference))
     g.add_node("research", functools.partial(research_node, client=client, tools=tools))
@@ -127,9 +135,7 @@ def build_graph(
     g.add_conditional_edges("valuation", route_after_valuation, ["research", "persist"])
     g.add_edge("persist", END)
 
-    # 外层 dispatch 时填入，persist 节点读取
-    g.snapshot_ids = listing_snapshot_ids  # type: ignore[attr-defined]
-    return g
+    return g.compile(checkpointer=checkpointer)
 
 
 def thread_id(run_id: str, listing_id: str) -> str:

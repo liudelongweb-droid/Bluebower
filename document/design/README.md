@@ -1,0 +1,104 @@
+# BlueBower — Design
+
+> **Melbourne property intelligence.** Reconciling asking price, algorithmic
+> valuation, and actual sale data into one opinion you can act on.
+
+> 目标：一个可部署、可演示、有评估体系的多 agent 系统，作为简历项目。
+> 范围：**墨尔本地区住宅**。
+
+**命名**：缎蓝园丁鸟（satin bowerbird）专门收集蓝色物品，挑剔到近乎偏执，且分布于澳洲东部含维州。行为链与系统逐项对应：大范围搜集 → 极度挑剔地筛选 → 精心排布展示 → 反复回来维护重整。`Blue` 亦叠加墨尔本 bluestone 的读法。
+
+---
+
+## 章节编号刻意保持不变
+
+代码注释里有约 100 处 `§3.1.4` / `§5.1.4` / `§6.4` / `§12.5` 这样的引用。
+拆分文档时**没有重新编号** —— 否则那些引用会全部失效。下表把 § 映射到文件：
+
+| § | 内容 | 文件 |
+|---|---|---|
+| §1 | 系统全貌 | 本文件（下方） |
+| §2 | 数据源策略 | [01-data-sources.md](01-data-sources.md) |
+| §3.1 | Orchestrator、Triage 分类器、候选终态机、四层终止、**可恢复性与编排实现** | [02-orchestration.md](02-orchestration.md) |
+| §3.2–3.6 | Acquisition / Research / Valuation / Quality / Cost Agent | [03-agents.md](03-agents.md) |
+| §4 | Agent 间契约 | [04-contracts.md](04-contracts.md) |
+| §5–5.5 | 上下文与记忆、评估触发、失效检测、通知与去重 | [05-memory-and-triggers.md](05-memory-and-triggers.md) |
+| §5.6 | 向量表示与检索 | [06-retrieval.md](06-retrieval.md) |
+| §6 | 可观测性（Agent Observability） | [07-observability.md](07-observability.md) |
+| §7 | 评估体系 | [08-evaluation.md](08-evaluation.md) |
+| §8 | Azure 基础设施 | [09-infrastructure.md](09-infrastructure.md) |
+| §9 | 前端 | [10-frontend.md](10-frontend.md) |
+| §10–11 | 构建顺序、仓库结构与命名 | [11-roadmap.md](11-roadmap.md) |
+| §12–13 | 已做的架构判断、模型路由表 | [12-decisions.md](12-decisions.md) |
+| §14 | 待确认 | [13-open-questions.md](13-open-questions.md) |
+
+---
+
+## 1. 系统全貌
+
+三层 + 两个平面：
+
+```
+┌─ Frontend (React SPA, 静态托管) ────────────────────────────┐
+│  房源看板 │ 评估看板 │ 运行进度 │ 偏好编辑 │ 反馈           │
+└───────────────────────┬─────────────────────────────────────┘
+                        │ REST + SSE（同源，经 ingress 路径路由）
+┌─ Backend API (FastAPI) ─────────────────────────────────────┐
+│  房源查询 │ 进度流 │ 评估指标 │ 偏好 CRUD │ 触发运行        │
+└───────────────────────┬─────────────────────────────────────┘
+                        │ 入队
+┌─ Agent Worker ──────────────────────────────────────────────┐
+│  【Operational Plane】                                       │
+│    Orchestrator（外层确定性代码 + 内层 LangGraph）           │
+│      ├─ Acquisition Agent   多源拉取 + 归一化 + schema 自愈  │
+│      ├─ Research Agent      冲突驱动的深度可变调研           │
+│      └─ Valuation Agent     多源信号对账 + 评分              │
+│  【Meta Plane】(独立调度，读遥测、改系统)                    │
+│      ├─ Quality Agent       golden set / 漂移诊断 / prompt 提案│
+│      └─ Cost Agent          trace 分析 / 路由策略提案         │
+└──────────────────────────────────────────────────────────────┘
+```
+
+**两个平面的区别是本设计的核心：** 业务平面处理房源数据，由每天 1–2 次的调度驱动；控制平面消费系统自身的遥测数据（trace、成本、评分 vs 真实反馈），并反过来作用于系统配置。
+
+---
+
+## 建议阅读顺序
+
+给第一次读这份设计的人：
+
+1. **[01-data-sources.md](01-data-sources.md)** —— 先知道能拿到什么数据，因为它约束了其余一切
+2. **[02-orchestration.md](02-orchestration.md)** —— 编排是骨架；含 LangGraph 图的**从代码导出的**实际拓扑
+3. **[03-agents.md](03-agents.md)** + **[04-contracts.md](04-contracts.md)** —— 三个 agent 与它们之间传什么
+4. **[05-memory-and-triggers.md](05-memory-and-triggers.md)** —— 最长的一篇，也是产品逻辑最密的地方
+5. **[08-evaluation.md](08-evaluation.md)** —— 没有 eval 就加 agent 等于盲飞
+6. 其余按需
+
+给面试官/雇主：**[12-decisions.md](12-decisions.md)** 是七条架构取舍，每条都附了理由；**[08-evaluation.md](08-evaluation.md)** 是可量化的部分。
+
+---
+
+## 与代码的对应关系
+
+| 设计概念 | 实现位置 |
+|---|---|
+| §3.1.4 每候选一个 thread | `apps/worker/src/bluebower_worker/graph.py:thread_id()` |
+| §3.1.4 外层五步循环 | `apps/worker/src/bluebower_worker/runner.py:run_once()` |
+| §3.1.4 四个 router | `graph.py:route_entry / route_after_divergence / route_after_triage / route_after_valuation` |
+| §3.1.4 checkpoint Redis 48h | `apps/worker/src/bluebower_worker/checkpointer.py` |
+| §5.1.1 时间戳判失效 | `packages/memory/src/bluebower_memory/staleness.py:STALENESS_SQL` |
+| §5.1.2 硬过滤重放 | `packages/curator/src/bluebower_curator/divergence.py:passes_hard_filter()` |
+| §5.1.4 ReusePlan 映射 | `packages/contracts/src/bluebower_contracts/signals.py:ReusePlan.from_staleness()` |
+| §6.3 OTel instrumentation | `packages/telemetry/src/bluebower_telemetry/{spans,anthropic_client}.py` |
+| §6.4 双 sink | `packages/telemetry/src/bluebower_telemetry/{setup,processor}.py` |
+| §6.5 span 不入领域事务 | `packages/curator/src/bluebower_curator/persist.py` |
+| §13 prompt caching 前缀 | `packages/telemetry/src/bluebower_telemetry/caching.py` |
+
+---
+
+## 当前状态
+
+**已实现并通过校验**（`ruff` 全绿 · `pyright` strict 0 error · 前端 `tsc` + `vite build` 通过）：
+契约层、telemetry、领域存储与失效查询、五个节点、LangGraph 图与外层循环、FastAPI 后端、React 前端、Dockerfile ×3、K8s manifests、Bicep、CI/CD。
+
+**未实现**：Alembic 迁移脚本、Domain API client（等 ABN + portal 字段确认，见 §14.1）、digest 组装与 ACS 投递、`eval/` 目录、`curator/tools.py` 里三个数据源工具桩（学区/规划/交通）。

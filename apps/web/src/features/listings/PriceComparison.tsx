@@ -17,14 +17,23 @@ const COLORS = {
   asking: "#334155",
   median: "#0284c7",
   avm: "#10b981",
-} as const;
+};
+
+/** 名字避开 recharts 的 `Bar` 组件。 */
+interface PriceBar {
+  name: string;
+  value: number;
+  fill: string;
+}
 
 export function PriceComparison({ listing }: { listing: ListingCard }) {
-  const bars = [
-    { name: "挂牌要价", value: listing.asking_price, fill: COLORS.asking },
-    { name: "区域中位价", value: listing.vic_median_price, fill: COLORS.median },
-    { name: "Domain AVM", value: listing.domain_avm_estimate, fill: COLORS.avm },
-  ].filter((b): b is { name: string; value: number; fill: string } => b.value != null);
+  const bars: PriceBar[] = (
+    [
+      { name: "挂牌要价", value: listing.asking_price, fill: COLORS.asking },
+      { name: "区域中位价", value: listing.vic_median_price, fill: COLORS.median },
+      { name: "Domain AVM", value: listing.domain_avm_estimate, fill: COLORS.avm },
+    ] satisfies Array<{ name: string; value: number | null; fill: string }>
+  ).flatMap((b) => (b.value == null ? [] : [{ ...b, value: b.value }]));
 
   if (bars.length < 2) {
     return (

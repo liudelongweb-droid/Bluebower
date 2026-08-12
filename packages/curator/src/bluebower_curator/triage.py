@@ -21,7 +21,12 @@
 
 from __future__ import annotations
 
-from bluebower_contracts import CandidateState, TriageDecision, UserPreference
+from bluebower_contracts import (
+    CandidateState,
+    TriageDecision,
+    UserPreference,
+    require_divergence,
+)
 from bluebower_telemetry import ROUTES, InstrumentedAnthropic, attributes, node_span, tracer
 
 _SYSTEM = """你在为一个墨尔本买房者做房源分诊。
@@ -49,7 +54,7 @@ _SYSTEM = """你在为一个墨尔本买房者做房源分诊。
 
 def _user_prompt(state: CandidateState, pref: UserPreference) -> str:
     listing = state["listing"]
-    div = state["divergence"]
+    div = require_divergence(state)
     market = state["market"]
 
     avm_line = (
@@ -96,7 +101,7 @@ async def triage_node(
     # 决策打在 span 上 —— §7 的 trajectory eval 直接查它算触发 precision/recall
     span = tracer().start_span("triage.decision")
     span.set_attribute(attributes.NEEDS_RESEARCH, decision.needs_research)
-    span.set_attribute(attributes.DIVERGENCE_SCORE, state["divergence"].divergence_score)
+    span.set_attribute(attributes.DIVERGENCE_SCORE, require_divergence(state).divergence_score)
     span.end()
 
     return {"triage": decision}  # type: ignore[return-value]
