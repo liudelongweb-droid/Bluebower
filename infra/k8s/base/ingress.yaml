@@ -1,0 +1,84 @@
+# §9.2：**不配 CORS，用 ingress 路径路由做同源。**
+#   /        → frontend-service（nginx，静态文件）
+#   /api/*   → backend-service（FastAPI）
+# 同源后 CORS 问题不存在，SSE 也无需额外处理。
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: bluebower
+  namespace: bluebower
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+    # ⚠️ SSE 必需：不关缓冲，进度流事件会被 nginx 攒住直到连接结束
+    nginx.ingress.kubernetes.io/proxy-buffering: "off"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
+    # §9.4 认证：oauth2-proxy 作为 ingress 层的 external auth。
+    # 认证逻辑不进应用代码，成本约为 MSAL 方案的 1/10。
+    nginx.ingress.kubernetes.io/auth-url: "http://oauth2-proxy.bluebower.svc.cluster.local/oauth2/auth"
+    nginx.ingress.kubernetes.io/auth-signin: "https://$host/oauth2/start?rd=$escaped_request_uri"
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts: [PLACEHOLDER_HOST]
+      secretName: bluebower-tls
+  rules:
+    - host: PLACEHOLDER_HOST
+      http:
+        paths:
+          - path: /api
+            pathType: Prefix
+            backend:
+              service:
+                name: backend-service
+                port: { number: 80 }
+          # oauth2-proxy 的回调路径不能被 auth 拦住
+          - path: /oauth2
+            pathType: Prefix
+            backend:
+              service:
+                name: oauth2-proxy
+                port: { number: 80 }
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: frontend-service
+                port: { number: 80 }
+---
+# 出站白名单（§8.4）。agent-worker 只能访问这几个目的地。
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: agent-worker-egress
+  namespace: bluebower
+spec:
+  podSelector:
+    matchLabels: { app: agent-worker }
+  policyTypes: [Egress]
+  egress:
+    # DNS
+    - to:
+        - namespaceSelector: {}
+          podSelector:
+            matchLabels: { k8s-app: kube-dns }
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+    # 集群内：Postgres / Redis 走 Private Endpoint（下方 CIDR 需按实际 VNet 填）
+    - to:
+        - ipBlock: { cidr: 10.0.0.0/8 }
+      ports:
+        - { protocol: TCP, port: 5432 }
+        - { protocol: TCP, port: 6380 }
+    # 外部 HTTPS —— 具体域名白名单由 Azure Firewall / FQDN 策略强制，
+    # NetworkPolicy 只能到 IP 粒度。目标域名（§8.4 + §5.6 + §6.4）：
+    #   api.domain.com.au · data.vic.gov.au · api.anthropic.com
+    #   <resource>.openai.azure.com · cloud.langfuse.com
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16]
+      ports:
+        - { protocol: TCP, port: 443 }

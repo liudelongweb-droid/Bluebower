@@ -1,0 +1,87 @@
+"""worker 入口。
+
+**统一执行路径**（§8.2）：定时触发（CronJob）和前端「立即运行」按钮都只往
+同一个队列发消息，worker 是唯一执行入口。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import sys
+
+from anthropic import AsyncAnthropic
+from bluebower_curator import build_research_tools
+from bluebower_memory import (
+    DB_PUBSUB,
+    PostgresQueue,
+    Repo,
+    build_queue,
+    create_pool,
+    create_redis,
+)
+from bluebower_telemetry import InstrumentedAnthropic, init_tracing
+
+from .runner import Orchestrator
+from .settings import WorkerSettings
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)-7s %(name)s — %(message)s",
+)
+log = logging.getLogger("bluebower.worker")
+
+
+async def run() -> int:
+    settings = WorkerSettings()
+
+    pool = await create_pool(settings.database_url)
+    redis = create_redis(settings.redis_url, db=DB_PUBSUB)
+
+    span_processor = await init_tracing(
+        pool,
+        redis,
+        service_name="bluebower-worker",
+        otlp_endpoint=settings.otel_exporter_otlp_endpoint or None,
+    )
+
+    repo = Repo(pool)
+    queue = build_queue(
+        pool,
+        settings.service_bus_connection_string or None,
+        settings.service_bus_queue_name,
+    )
+    if isinstance(queue, PostgresQueue):
+        await queue.setup()
+
+    client = InstrumentedAnthropic(AsyncAnthropic(api_key=settings.anthropic_api_key or None))
+
+    orchestrator = Orchestrator(
+        repo=repo,
+        queue=queue,
+        client=client,
+        tools=build_research_tools(repo),
+        span_processor=span_processor,
+        budget_cap_usd=settings.run_budget_cap_usd,
+        redis_url=settings.redis_url,
+        checkpoint_ttl_hours=settings.checkpoint_ttl_hours,
+        backfill_limit=settings.backfill_limit,
+    )
+
+    try:
+        report = await orchestrator.run_once()
+    finally:
+        span_processor.shutdown()
+        await redis.aclose()
+        await pool.close()
+
+    log.info("terminal states total=%d (assertable, §3.1.3)", report.terminal_total())
+    return 0
+
+
+def cli() -> None:
+    sys.exit(asyncio.run(run()))
+
+
+if __name__ == "__main__":
+    cli()

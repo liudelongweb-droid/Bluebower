@@ -1,0 +1,22 @@
+[project]
+name = "bluebower-api"
+version = "0.1.0"
+description = "FastAPI 后端 —— 房源查询、进度流、评估指标、偏好 CRUD、触发运行"
+requires-python = ">=3.13"
+dependencies = [
+    "bluebower-contracts",
+    "bluebower-memory",
+    "bluebower-telemetry",
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.34",
+    "sse-starlette>=2.2",
+    "pydantic-settings>=2.7",
+    "pyjwt[crypto]>=2.10",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/bluebower_api"]

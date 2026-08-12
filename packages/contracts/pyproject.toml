@@ -1,0 +1,13 @@
+[project]
+name = "bluebower-contracts"
+version = "0.1.0"
+description = "Typed contracts — the spine. Agent 间契约 + REST schema + 前端 TS 类型的来源"
+requires-python = ">=3.13"
+dependencies = ["pydantic>=2.10"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/bluebower_contracts"]

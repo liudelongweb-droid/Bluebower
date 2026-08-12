@@ -1,0 +1,226 @@
+"""裸 Anthropic SDK 的 instrumented wrapper。design.md §6.3 / §12.5。
+
+**为什么自己写而不用第三方 instrumentor**（OpenInference / OpenLLMetry）：
+它们提取哪些字段由其自身决定，而 `cache_read_input_tokens`、`effort`、
+adaptive thinking 配置是最新字段，且是 Cost Agent（§3.6）的核心输入。
+这与 §12.5 拒绝 `ChatAnthropic` 是同一个理由 —— 为保证这几个字段一定拿得到，
+自己写这一层。
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from typing import Any, TypeVar
+
+from anthropic import AsyncAnthropic
+from anthropic.types import Message
+from opentelemetry.trace import Status, StatusCode
+from pydantic import BaseModel
+
+from . import attributes as A
+from .pricing import ModelRoute, compute_cost_usd, unit_price
+from .setup import tracer
+
+log = logging.getLogger(__name__)
+
+T = TypeVar("T", bound=BaseModel)
+
+MAX_PAUSE_RESTARTS = 5
+"""服务端工具（web_search）跑满 10 轮会返回 stop_reason="pause_turn"。"""
+
+
+class InstrumentedAnthropic:
+    """所有模型调用的唯一入口。每次调用产生一个 `gen_ai.operation.name=chat` 的 span。"""
+
+    def __init__(self, client: AsyncAnthropic) -> None:
+        self._client = client
+
+    # ------------------------------------------------------------ 结构化输出
+    async def parse(
+        self,
+        *,
+        route: ModelRoute,
+        output_format: type[T],
+        messages: list[dict[str, Any]],
+        system: list[dict[str, Any]] | str | None = None,
+        span_name: str = "llm.messages",
+    ) -> T:
+        """Triage / Valuation 用这个 —— 强制 JSON schema，禁止自由文本（§3.4）。
+
+        `output_format` 直接吃 packages/contracts 的模型 —— 这是契约层最实用的价值：
+        返回的 `parsed_output` 就是校验过的 Pydantic 实例。
+        """
+        kwargs = self._build_kwargs(route, messages, system)
+        with tracer().start_as_current_span(span_name) as span:
+            self._set_request_attrs(span, route, kwargs)
+            span.set_attribute(A.PAYLOAD_INPUT, _truncate(json.dumps(messages, default=str)))
+            try:
+                response = await self._client.messages.parse(
+                    output_format=output_format, **kwargs
+                )
+            except Exception as exc:
+                span.set_status(Status(StatusCode.ERROR, str(exc)))
+                span.record_exception(exc)
+                raise
+            self._set_usage_attrs(span, response, route)
+            parsed = response.parsed_output
+            span.set_attribute(A.PAYLOAD_OUTPUT, _truncate(parsed.model_dump_json()))
+            return parsed
+
+    # ------------------------------------------------------------ agentic loop
+    async def run_tools(
+        self,
+        *,
+        route: ModelRoute,
+        tools: list[Any],
+        messages: list[dict[str, Any]],
+        system: list[dict[str, Any]] | str | None = None,
+        span_name: str = "llm.tool_runner",
+    ) -> Message:
+        """Research Agent 用这个 —— 模型自主决定调什么工具、何时停（§3.3）。
+
+        ⚠️ **Python 的 tool_runner 不会自动续跑 `pause_turn`**。服务端工具
+        （本系统用 web_search）跑满迭代上限会以 `stop_reason="pause_turn"` 结束，
+        而 runner 只在客户端工具产出结果后才继续 —— 于是暂停的一轮会被当成
+        **最终结果静默返回**：没有报错、没有警告，只是一份被截断的调研。
+
+        因此这里自己镜像 message 历史，检测到 pause_turn 后带着暂停的 assistant turn
+        重启 runner，并给重启次数设上限（归入 §3.3 的护栏）。
+        """
+        history = list(messages)
+        restarts = 0
+
+        with tracer().start_as_current_span(span_name) as span:
+            self._set_request_attrs(span, route, self._build_kwargs(route, history, system))
+            span.set_attribute(A.PAYLOAD_INPUT, _truncate(json.dumps(messages, default=str)))
+
+            while True:
+                kwargs = self._build_kwargs(route, history, system)
+                runner = self._client.beta.messages.tool_runner(tools=tools, **kwargs)
+
+                last: Message | None = None
+                async for message in runner:
+                    last = message
+                    # runner 自己也维护一份历史但不暴露 —— 必须自己镜像才能重启
+                    history.append({"role": "assistant", "content": message.content})
+                    tool_response = runner.generate_tool_call_response()
+                    if tool_response is not None:
+                        history.append(tool_response)
+                    self._accumulate_usage(span, message, route)
+
+                if last is None or last.stop_reason != "pause_turn":
+                    break
+
+                restarts += 1
+                if restarts > MAX_PAUSE_RESTARTS:
+                    span.set_status(
+                        Status(StatusCode.ERROR, "turn still paused after max restarts")
+                    )
+                    span.set_attribute("bluebower.pause_restarts_exhausted", True)
+                    break
+                span.add_event("pause_turn_restart", {"restart": restarts})
+
+            if last is None:
+                raise RuntimeError("tool_runner produced no message")
+            span.set_attribute(A.GEN_AI_RESPONSE_FINISH_REASONS, [last.stop_reason or "unknown"])
+            return last
+
+    # ------------------------------------------------------------ 内部
+    def _build_kwargs(
+        self,
+        route: ModelRoute,
+        messages: list[dict[str, Any]],
+        system: list[dict[str, Any]] | str | None,
+    ) -> dict[str, Any]:
+        kwargs: dict[str, Any] = {
+            "model": route.model,
+            "max_tokens": route.max_tokens,
+            "messages": messages,
+        }
+        if system is not None:
+            kwargs["system"] = system
+
+        # ⚠️ Haiku 4.5 不支持 output_config.effort（传了会报错）→ route.effort 为 None。
+        if route.effort is not None:
+            kwargs["output_config"] = {"effort": route.effort}
+            # adaptive thinking 只在支持的模型上设。Opus 5 默认就开着，
+            # 显式设置等价；Haiku 4.5 用的是老一代 budget_tokens 形式，不设。
+            kwargs["thinking"] = {"type": "adaptive"}
+        return kwargs
+
+    def _set_request_attrs(self, span: Any, route: ModelRoute, kwargs: dict[str, Any]) -> None:
+        span.set_attribute(A.GEN_AI_SYSTEM, "anthropic")
+        span.set_attribute(A.GEN_AI_OPERATION_NAME, A.Operation.CHAT)
+        span.set_attribute(A.GEN_AI_REQUEST_MODEL, route.model)
+        span.set_attribute(A.GEN_AI_REQUEST_MAX_TOKENS, route.max_tokens)
+        if route.effort:
+            span.set_attribute(A.EFFORT, route.effort)
+        if "thinking" in kwargs:
+            span.set_attribute(A.THINKING_MODE, kwargs["thinking"]["type"])
+
+    def _set_usage_attrs(self, span: Any, response: Message, route: ModelRoute) -> None:
+        usage = response.usage
+        cache_read = getattr(usage, "cache_read_input_tokens", 0) or 0
+        cache_write = getattr(usage, "cache_creation_input_tokens", 0) or 0
+        price = unit_price(route.model)
+        cost = compute_cost_usd(
+            price=price,
+            input_tokens=usage.input_tokens,
+            output_tokens=usage.output_tokens,
+            cache_read_tokens=cache_read,
+            cache_write_tokens=cache_write,
+        )
+
+        span.set_attribute(A.GEN_AI_RESPONSE_MODEL, response.model)
+        span.set_attribute(A.GEN_AI_USAGE_INPUT_TOKENS, usage.input_tokens)
+        span.set_attribute(A.GEN_AI_USAGE_OUTPUT_TOKENS, usage.output_tokens)
+        span.set_attribute(A.CACHE_READ_TOKENS, cache_read)
+        span.set_attribute(A.CACHE_WRITE_TOKENS, cache_write)
+        span.set_attribute(A.COST_USD, cost)
+        # 单价快照 —— 促销价到期后曲线才不会出现与系统无关的台阶（§6.2）
+        span.set_attribute(A.UNIT_PRICE_IN, price.input_per_mtok)
+        span.set_attribute(A.UNIT_PRICE_OUT, price.output_per_mtok)
+        if response.stop_reason:
+            span.set_attribute(A.GEN_AI_RESPONSE_FINISH_REASONS, [response.stop_reason])
+
+        # §13 的降本杠杆监控：缓存读为 0 说明前缀被污染了
+        # （最常见污染源是把 datetime.now() 或 run_id 拼进了 system prompt）
+        if cache_read == 0 and usage.input_tokens > 1024:
+            log.warning(
+                "cache_read_input_tokens=0 with %d uncached input tokens — prefix polluted?",
+                usage.input_tokens,
+            )
+
+    def _accumulate_usage(self, span: Any, message: Message, route: ModelRoute) -> None:
+        """tool_runner 每一轮都有独立 usage —— 累加而非覆盖。"""
+        usage = message.usage
+        price = unit_price(route.model)
+        cache_read = getattr(usage, "cache_read_input_tokens", 0) or 0
+        cache_write = getattr(usage, "cache_creation_input_tokens", 0) or 0
+        cost = compute_cost_usd(
+            price=price,
+            input_tokens=usage.input_tokens,
+            output_tokens=usage.output_tokens,
+            cache_read_tokens=cache_read,
+            cache_write_tokens=cache_write,
+        )
+        attrs = span.attributes or {}
+        span.set_attribute(
+            A.GEN_AI_USAGE_INPUT_TOKENS,
+            attrs.get(A.GEN_AI_USAGE_INPUT_TOKENS, 0) + usage.input_tokens,
+        )
+        span.set_attribute(
+            A.GEN_AI_USAGE_OUTPUT_TOKENS,
+            attrs.get(A.GEN_AI_USAGE_OUTPUT_TOKENS, 0) + usage.output_tokens,
+        )
+        span.set_attribute(A.CACHE_READ_TOKENS, attrs.get(A.CACHE_READ_TOKENS, 0) + cache_read)
+        span.set_attribute(A.CACHE_WRITE_TOKENS, attrs.get(A.CACHE_WRITE_TOKENS, 0) + cache_write)
+        span.set_attribute(A.COST_USD, attrs.get(A.COST_USD, 0.0) + cost)
+        span.set_attribute(A.UNIT_PRICE_IN, price.input_per_mtok)
+        span.set_attribute(A.UNIT_PRICE_OUT, price.output_per_mtok)
+
+
+def _truncate(text: str, limit: int = 100_000) -> str:
+    """payload 进 JSONB 列，不进 attribute。仍设上限防单条 span 过大。"""
+    return text if len(text) <= limit else text[:limit] + "…[truncated]"

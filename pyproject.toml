@@ -1,0 +1,69 @@
+[project]
+name = "bluebower"
+version = "0.1.0"
+description = "Melbourne property intelligence — multi-source signal reconciliation"
+requires-python = ">=3.13"
+dependencies = [
+    "bluebower-contracts",
+    "bluebower-telemetry",
+    "bluebower-memory",
+    "bluebower-collector",
+    "bluebower-curator",
+    "bluebower-bower",
+]
+
+[tool.uv.workspace]
+members = ["packages/*", "apps/api", "apps/worker"]
+
+[tool.uv.sources]
+bluebower-contracts = { workspace = true }
+bluebower-telemetry = { workspace = true }
+bluebower-memory = { workspace = true }
+bluebower-collector = { workspace = true }
+bluebower-curator = { workspace = true }
+bluebower-bower = { workspace = true }
+
+[dependency-groups]
+dev = [
+    "ruff>=0.9",
+    "pyright>=1.1.390",
+    "pytest>=8.3",
+    "pytest-asyncio>=0.25",
+    "respx>=0.22",
+    "testcontainers[postgres]>=4.9",
+]
+
+# ---------------------------------------------------------------- tooling
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+src = ["packages", "apps"]
+
+[tool.ruff.lint]
+select = [
+    "E", "F", "W",      # pycodestyle / pyflakes
+    "I",                 # isort
+    "UP",                # pyupgrade
+    "B",                 # bugbear
+    "ASYNC",             # async correctness
+    "RUF",
+]
+ignore = [
+    "E501",              # line length handled by formatter
+    "B008",              # FastAPI Depends() in defaults is idiomatic
+]
+
+[tool.pyright]
+pythonVersion = "3.13"
+typeCheckingMode = "strict"
+include = ["packages", "apps"]
+exclude = ["**/node_modules", "**/.venv", "apps/web"]
+reportMissingTypeStubs = false
+# langgraph / langchain ship partial stubs; don't fail the build on their gaps
+reportUnknownMemberType = "warning"
+reportUnknownVariableType = "warning"
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["packages", "apps", "eval"]

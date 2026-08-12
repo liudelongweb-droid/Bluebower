@@ -1,0 +1,49 @@
+# 本地开发环境。生产用 AKS（infra/k8s）。
+#
+# 刻意不含：Service Bus（无可靠本地模拟器 —— 本地走 Postgres 队列实现，
+# 见 packages/memory/queue.py 的 Queue Protocol 双实现）。
+services:
+  postgres:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_USER: bluebower
+      POSTGRES_PASSWORD: dev
+      POSTGRES_DB: bluebower
+    ports: ["5432:5432"]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./infra/local/init-extensions.sql:/docker-entrypoint-initdb.d/10-extensions.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U bluebower -d bluebower"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # db=0 → pub/sub（SSE 进度流）    db=1 → LangGraph checkpoint（TTL 48h）
+  # 见 design.md §8.1 / §3.1.4
+  redis:
+    image: redis:7-alpine
+    ports: ["6379:6379"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # 本地看 digest 邮件（生产用 Azure Communication Services）
+  mailpit:
+    image: axllent/mailpit:latest
+    ports:
+      - "1025:1025"   # SMTP
+      - "8025:8025"   # Web UI → http://localhost:8025
+
+  # 开发期 trace 第二 sink（生产走 Langfuse Cloud）。design.md §6.4
+  phoenix:
+    image: arizephoenix/phoenix:latest
+    ports:
+      - "6006:6006"   # UI → http://localhost:6006
+      - "4317:4317"   # OTLP gRPC
+    profiles: ["obs"]  # docker compose --profile obs up
+
+volumes:
+  pgdata:

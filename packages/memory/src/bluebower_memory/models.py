@@ -1,0 +1,318 @@
+"""SQLAlchemy 2.0 表模型 —— DB 的真相来源。
+
+**刻意与 packages/contracts 分开**（design.md §4 的修正）：
+契约与存储的演进节奏不同 —— 给 `ResearchReport` 加个字段不该产生一次数据库迁移；
+而 append-only 快照拆表、索引、pgvector 列、CHECK 约束在 agent 契约里没有位置。
+两侧由显式的 `to_contract()` / `from_contract()` 转换（约 30 行样板），
+换来的是可以自由加索引、拆历史表、写 raw SQL 聚合而不惊动 agent 契约。
+"""
+
+from __future__ import annotations
+
+from datetime import date, datetime
+
+from pgvector.sqlalchemy import Vector
+from sqlalchemy import (
+    JSON,
+    BigInteger,
+    Boolean,
+    CheckConstraint,
+    Date,
+    DateTime,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+
+class Base(DeclarativeBase):
+    type_annotation_map = {dict: JSONB, datetime: DateTime(timezone=True), date: Date}
+
+
+# ═══════════════════════════════════════════════════════════ 房源与历史
+class Listing(Base):
+    """稳定实体。价格与状态的变化历史在 ListingSnapshot（append-only）。"""
+
+    __tablename__ = "listing"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    source: Mapped[str] = mapped_column(String(32), default="domain_api")
+    source_id: Mapped[str] = mapped_column(String(64))
+    address: Mapped[str] = mapped_column(Text)
+    suburb: Mapped[str] = mapped_column(String(64), index=True)
+    postcode: Mapped[str | None] = mapped_column(String(8))
+
+    beds: Mapped[int] = mapped_column(Integer)
+    baths: Mapped[float] = mapped_column(Float)
+    carspaces: Mapped[int] = mapped_column(Integer)
+    property_type: Mapped[str] = mapped_column(String(16), index=True)
+    land_size_sqm: Mapped[int | None] = mapped_column(Integer)
+
+    latitude: Mapped[float | None] = mapped_column(Float)
+    longitude: Mapped[float | None] = mapped_column(Float)
+
+    status: Mapped[str] = mapped_column(String(16), default="still_listed", index=True)
+    """§5.1.3：只有 still_listed 进重评集合。sold 不删 —— 它是 eval 的标签源。"""
+
+    first_seen_at: Mapped[datetime] = mapped_column()
+    last_seen_at: Mapped[datetime] = mapped_column()
+
+    __table_args__ = (
+        UniqueConstraint("source", "source_id", name="uq_listing_source"),
+        # §5.1.4 失效查询的驱动索引
+        Index("ix_listing_active", "status", "suburb", "property_type"),
+    )
+
+
+class ListingSnapshot(Base):
+    """append-only。每次采集到变化就追加一行 —— 价格历史不可篡改。"""
+
+    __tablename__ = "listing_snapshot"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    listing_id: Mapped[str] = mapped_column(ForeignKey("listing.id"), index=True)
+    snapshot_at: Mapped[datetime] = mapped_column(index=True)
+    """§5.1.1 的输入源时间戳之一：`scored_at < listing_at` ⇒ 房源侧失效。"""
+
+    asking_price: Mapped[int | None] = mapped_column(Integer)
+    price_guide_text: Mapped[str | None] = mapped_column(String(64))
+    status: Mapped[str] = mapped_column(String(16))
+    description: Mapped[str | None] = mapped_column(Text)
+    agency: Mapped[str | None] = mapped_column(String(128))
+    auction_date: Mapped[date | None] = mapped_column()
+    next_inspection_at: Mapped[datetime | None] = mapped_column()
+    change_kind: Mapped[str] = mapped_column(String(16))
+    """diff 引擎输出：NEW / PRICE_CHANGED / RELISTED / REMOVED / UNCHANGED。"""
+
+
+# ═══════════════════════════════════════════════════════════ 评估输入（版本化）
+class UserPreferenceRow(Base):
+    """§5.1.1 的输入源。`changed_at` 参与失效比较；`version` 只做归因。"""
+
+    __tablename__ = "user_preference"
+
+    version: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    changed_at: Mapped[datetime] = mapped_column(index=True)
+    payload: Mapped[dict] = mapped_column()
+    """UserPreference 契约的 model_dump()。整块存 —— 偏好字段会频繁增删，
+    拆列会让每次产品迭代都产生迁移。"""
+
+
+class ValuationRubricRow(Base):
+    """§5.1 触发条件 4。缺这张表会静默污染去重规则与 precision@10 时间序列。"""
+
+    __tablename__ = "valuation_rubric"
+
+    version_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    changed_at: Mapped[datetime] = mapped_column(index=True)
+    prompt: Mapped[str] = mapped_column(Text)
+    anchors: Mapped[dict] = mapped_column()
+
+
+class MarketBaselineRow(Base):
+    """维州政府 VPSR。已核实：只有 suburb × property_type × quarter 的聚合中位价。"""
+
+    __tablename__ = "market_baseline"
+
+    suburb: Mapped[str] = mapped_column(String(64), primary_key=True)
+    property_type: Mapped[str] = mapped_column(String(16), primary_key=True)
+    quarter: Mapped[str] = mapped_column(String(8), primary_key=True)
+    median_price: Mapped[int] = mapped_column(Integer)
+    sale_count: Mapped[int | None] = mapped_column(Integer)
+    published_at: Mapped[datetime] = mapped_column(index=True)
+    """§5.1.1 的输入源时间戳之一。"""
+
+    __table_args__ = (CheckConstraint("median_price > 0", name="ck_baseline_positive"),)
+
+
+# ═══════════════════════════════════════════════════════════ 评估输出
+class ResearchReportRow(Base):
+    """独立存表**就是为了跨轮复用**（§5.1.4）—— 偏好/rubric 变更时只重跑 Valuation。"""
+
+    __tablename__ = "research_report"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    listing_id: Mapped[str] = mapped_column(ForeignKey("listing.id"), index=True)
+    created_at: Mapped[datetime] = mapped_column()
+    listing_snapshot_id: Mapped[int] = mapped_column(ForeignKey("listing_snapshot.id"))
+    """绑定到具体快照 —— 房源变了则这份调研也失效。"""
+    payload: Mapped[dict] = mapped_column()
+    degraded: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class ListingValuation(Base):
+    """§5.1.1：一个时间锚（scored_at）+ 两个归因字段。
+
+    **归因字段不参与失效判断** —— 失效由 `scored_at` 与各输入源 `changed_at` 比较得出。
+    保留版本号是为了：看板显示「此分数按你上一版预算计算」、
+    §7 的 precision@10 按 rubric 版本分组。
+    """
+
+    __tablename__ = "listing_valuation"
+
+    listing_id: Mapped[str] = mapped_column(ForeignKey("listing.id"), primary_key=True)
+    scored_at: Mapped[datetime] = mapped_column(index=True)
+
+    preference_version: Mapped[int] = mapped_column(Integer)
+    rubric_version: Mapped[str] = mapped_column(String(64), index=True)
+    listing_snapshot_id: Mapped[int] = mapped_column(ForeignKey("listing_snapshot.id"))
+
+    fit_score: Mapped[float] = mapped_column(Float, index=True)
+    value_score: Mapped[float] = mapped_column(Float, index=True)
+    fit_rationale: Mapped[str] = mapped_column(Text)
+    value_rationale: Mapped[str] = mapped_column(Text)
+    red_flags: Mapped[dict] = mapped_column(JSON)
+    comparisons: Mapped[dict] = mapped_column(JSON)
+    divergence: Mapped[dict] = mapped_column()
+    confidence: Mapped[str] = mapped_column(String(8))
+
+    __table_args__ = (
+        CheckConstraint("fit_score BETWEEN 0 AND 100", name="ck_fit_range"),
+        CheckConstraint("value_score BETWEEN 0 AND 100", name="ck_value_range"),
+    )
+
+
+class CandidateStateRow(Base):
+    """§3.1.2 终态机。**终态相对偏好版本终止，不是绝对终止** —— 故带 preference_version。"""
+
+    __tablename__ = "candidate_state"
+
+    listing_id: Mapped[str] = mapped_column(ForeignKey("listing.id"), primary_key=True)
+    preference_version: Mapped[int] = mapped_column(Integer, primary_key=True)
+    run_id: Mapped[str] = mapped_column(String(64), index=True)
+    state: Mapped[str] = mapped_column(String(24), index=True)
+    lane: Mapped[str] = mapped_column(String(16))
+    updated_at: Mapped[datetime] = mapped_column()
+    retry_count: Mapped[int] = mapped_column(Integer, default=0)
+    detail: Mapped[str | None] = mapped_column(Text)
+
+
+# ═══════════════════════════════════════════════════════════ 检索（§5.6）
+class ListingEmbedding(Base):
+    """§5.6：v1 **不建向量索引** —— 个人可比候选池是几百到低几千行，
+    pgvector 暴力精确扫描是亚毫秒级且结果精确；HNSW 只带来调参复杂度与召回损失。
+    """
+
+    __tablename__ = "listing_embedding"
+
+    listing_id: Mapped[str] = mapped_column(ForeignKey("listing.id"), primary_key=True)
+    feature_vec: Mapped[list[float] | None] = mapped_column(Vector(16))
+    """结构化特征，归一化后。⚠️ 价格与面积**不进**此向量 ——
+    余弦相似度丢幅度：$800k/500sqm 与 $1.6M/1000sqm 的余弦相似度是 1.0。"""
+    text_vec: Mapped[list[float] | None] = mapped_column(Vector(512))
+    """neutral_summary + feature_tags 的 embedding（Azure OpenAI，dimensions=512）。"""
+    feedback_vec: Mapped[list[float] | None] = mapped_column(Vector(512))
+    """§5.6 方案 C，阶段 8：「这套房命中了我过去拒绝的理由」。"""
+
+    embedding_model: Mapped[str] = mapped_column(String(64))
+    """换模型后新旧向量**不可比**，混查得到无意义结果。存了才能批量重 embed。"""
+    source_text_hash: Mapped[str] = mapped_column(String(64))
+    """中介改文案常见但多为无关改动 —— 有 hash 才能只在实质变化时重算。"""
+    embedded_at: Mapped[datetime] = mapped_column()
+
+
+class SuburbAdjacency(Base):
+    """§5.6 陷阱 2：地理不进 embedding。手工整理的目标区邻接表（不需全维州 79 个）。"""
+
+    __tablename__ = "suburb_adjacency"
+
+    suburb: Mapped[str] = mapped_column(String(64), primary_key=True)
+    neighbour: Mapped[str] = mapped_column(String(64), primary_key=True)
+
+
+# ═══════════════════════════════════════════════════════════ 反馈与通知
+class FeedbackRow(Base):
+    __tablename__ = "feedback"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    listing_id: Mapped[str] = mapped_column(ForeignKey("listing.id"), index=True)
+    verdict: Mapped[str] = mapped_column(String(8))
+    reason: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column()
+
+
+class WatchlistRow(Base):
+    __tablename__ = "watchlist"
+
+    listing_id: Mapped[str] = mapped_column(ForeignKey("listing.id"), primary_key=True)
+    watched_at: Mapped[datetime] = mapped_column()
+    note: Mapped[str | None] = mapped_column(Text)
+    outcome: Mapped[str | None] = mapped_column(String(16))
+    sold_price: Mapped[int | None] = mapped_column(Integer)
+    """⚠️ 无法从政府数据自动回填（只有 suburb 中位价，非逐笔）。见 contracts 的说明。"""
+
+
+class NotificationStateRow(Base):
+    __tablename__ = "notification_state"
+
+    listing_id: Mapped[str] = mapped_column(ForeignKey("listing.id"), primary_key=True)
+    last_notified_at: Mapped[datetime | None] = mapped_column()
+    last_notified_fit: Mapped[float | None] = mapped_column(Float)
+    last_notified_value: Mapped[float | None] = mapped_column(Float)
+    last_notified_reason: Mapped[str | None] = mapped_column(String(32))
+    last_notified_rubric_version: Mapped[str | None] = mapped_column(String(64))
+    """跨 rubric 版本比较分数无意义 —— 「提高 +10」必须以同版本为前提。"""
+
+
+# ═══════════════════════════════════════════════════════════ 可观测与评估
+class TraceSpan(Base):
+    """§6.1：**主存储必须与领域表同库** —— 因为 trace 同时承担 usage metering
+    且预算熔断在控制路径上读它，而 eval 的多项查询要 join 领域表。
+    """
+
+    __tablename__ = "trace_span"
+
+    span_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    parent_span_id: Mapped[str | None] = mapped_column(String(32), index=True)
+    trace_id: Mapped[str] = mapped_column(String(64), index=True)
+    run_id: Mapped[str | None] = mapped_column(String(64), index=True)
+    listing_id: Mapped[str | None] = mapped_column(String(64), index=True)
+
+    name: Mapped[str] = mapped_column(String(128), index=True)
+    started_at: Mapped[datetime] = mapped_column()
+    ended_at: Mapped[datetime | None] = mapped_column()
+    latency_ms: Mapped[float | None] = mapped_column(Float)
+    status: Mapped[str] = mapped_column(String(16))
+    error: Mapped[str | None] = mapped_column(Text)
+
+    attributes: Mapped[dict] = mapped_column()
+    """含 gen_ai.* 与 bluebower.cost.usd / unit_price 快照。"""
+    payload_input: Mapped[dict | None] = mapped_column()
+    payload_output: Mapped[dict | None] = mapped_column()
+    """OTel attribute 只能放标量 —— 大 JSON 走这两列。"""
+
+    __table_args__ = (
+        # 预算熔断的热查询：SUM(cost) WHERE run_id = ?
+        Index("ix_span_run_cost", "run_id", "name"),
+    )
+
+
+class EvalRun(Base):
+    __tablename__ = "eval_run"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    started_at: Mapped[datetime] = mapped_column()
+    kind: Mapped[str] = mapped_column(String(32))
+    """golden_set / ablation / prompt_ci。"""
+    rubric_version: Mapped[str] = mapped_column(String(64))
+    """precision@10 按 rubric 版本分组 —— 否则曲线跳变分不清是模型变好还是 rubric 换了。"""
+    git_sha: Mapped[str | None] = mapped_column(String(40))
+    variant: Mapped[str | None] = mapped_column(String(64))
+    """消融实验的臂：with_baseline / no_baseline / fixed_depth / conflict_driven。"""
+
+
+class EvalMetric(Base):
+    __tablename__ = "eval_metric"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    eval_run_id: Mapped[int] = mapped_column(ForeignKey("eval_run.id"), index=True)
+    name: Mapped[str] = mapped_column(String(64))
+    """precision_at_10_fit / precision_at_10_value / spearman / research_trigger_precision …"""
+    value: Mapped[float] = mapped_column(Float)
+    detail: Mapped[dict | None] = mapped_column()

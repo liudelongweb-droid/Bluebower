@@ -1,0 +1,250 @@
+# AKS 工作负载拓扑。design.md §8.2。
+#
+# 关键设计：**agent 是批处理任务，不是常驻服务。**
+#   Deployment: backend-api     常驻，2 副本
+#   Deployment: frontend        常驻，2 副本（nginx 托管静态产物）
+#   Deployment: agent-worker    消费队列，KEDA 按队列长度伸缩，空闲缩到 0
+#   CronJob:    fetch-trigger   每天 1–2 次，往队列塞 run 消息
+#   CronJob:    digest-trigger  每天固定时间，触发 digest 邮件
+#
+# **统一执行路径**：定时触发和前端「立即运行」都只往同一个队列发消息。
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: bluebower
+  namespace: bluebower
+  annotations:
+    # Workload Identity 联合凭据 —— Pod → Key Vault 无 Secret 挂载（§8.4）
+    azure.workload.identity/client-id: PLACEHOLDER_UAMI_CLIENT_ID
+  labels:
+    azure.workload.identity/use: "true"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: backend-api
+  namespace: bluebower
+spec:
+  replicas: 2
+  selector:
+    matchLabels: { app: backend-api }
+  template:
+    metadata:
+      labels:
+        app: backend-api
+        azure.workload.identity/use: "true"
+    spec:
+      serviceAccountName: bluebower
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: api
+          image: PLACEHOLDER_ACR/bluebower-api:latest
+          ports: [{ containerPort: 8000 }]
+          envFrom:
+            - configMapRef: { name: bluebower-config }
+          env:
+            - name: ANTHROPIC_API_KEY
+              valueFrom: { secretKeyRef: { name: bluebower-secrets, key: anthropic-api-key } }
+            - name: DATABASE_URL
+              valueFrom: { secretKeyRef: { name: bluebower-secrets, key: database-url } }
+            - name: REDIS_URL
+              valueFrom: { secretKeyRef: { name: bluebower-secrets, key: redis-url } }
+          resources:
+            requests: { cpu: 50m, memory: 192Mi }
+            limits: { cpu: 500m, memory: 512Mi }
+          # liveness 不查数据库 —— DB 抖动不应导致 pod 被杀重启
+          livenessProbe:
+            httpGet: { path: /api/health, port: 8000 }
+            initialDelaySeconds: 10
+            periodSeconds: 30
+          readinessProbe:
+            httpGet: { path: /api/ready, port: 8000 }
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: backend-service
+  namespace: bluebower
+spec:
+  selector: { app: backend-api }
+  ports: [{ port: 80, targetPort: 8000 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: frontend
+  namespace: bluebower
+spec:
+  replicas: 2
+  selector:
+    matchLabels: { app: frontend }
+  template:
+    metadata:
+      labels: { app: frontend }
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+      containers:
+        - name: nginx
+          image: PLACEHOLDER_ACR/bluebower-web:latest
+          ports: [{ containerPort: 8080 }]
+          resources:
+            requests: { cpu: 10m, memory: 32Mi }
+            limits: { cpu: 100m, memory: 128Mi }
+          livenessProbe:
+            httpGet: { path: /, port: 8080 }
+            periodSeconds: 30
+          volumeMounts:
+            - { name: nginx-cache, mountPath: /var/cache/nginx }
+            - { name: nginx-run, mountPath: /var/run }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+      volumes:
+        - { name: nginx-cache, emptyDir: {} }
+        - { name: nginx-run, emptyDir: {} }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: frontend-service
+  namespace: bluebower
+spec:
+  selector: { app: frontend }
+  ports: [{ port: 80, targetPort: 8080 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: agent-worker
+  namespace: bluebower
+spec:
+  # 初始 0 —— KEDA 接管伸缩（scale-to-zero 既是正确架构，也直接压成本）
+  replicas: 0
+  selector:
+    matchLabels: { app: agent-worker }
+  template:
+    metadata:
+      labels:
+        app: agent-worker
+        azure.workload.identity/use: "true"
+    spec:
+      serviceAccountName: bluebower
+      # 可突发实例 ⇒ pod 随时可能被驱逐。恢复靠两级：
+      #   粗：外层查领域表终态跳过已完成候选（零成本、不依赖 checkpointer）
+      #   细：同 thread_id 重新 invoke，从中断节点续跑（Redis checkpoint，48h TTL）
+      terminationGracePeriodSeconds: 60
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: worker
+          image: PLACEHOLDER_ACR/bluebower-worker:latest
+          envFrom:
+            - configMapRef: { name: bluebower-config }
+          env:
+            - name: ANTHROPIC_API_KEY
+              valueFrom: { secretKeyRef: { name: bluebower-secrets, key: anthropic-api-key } }
+            - name: DATABASE_URL
+              valueFrom: { secretKeyRef: { name: bluebower-secrets, key: database-url } }
+            - name: REDIS_URL
+              valueFrom: { secretKeyRef: { name: bluebower-secrets, key: redis-url } }
+            - name: SERVICE_BUS_CONNECTION_STRING
+              valueFrom: { secretKeyRef: { name: bluebower-secrets, key: servicebus-connection } }
+            - name: DOMAIN_API_KEY
+              valueFrom: { secretKeyRef: { name: bluebower-secrets, key: domain-api-key } }
+            - name: AZURE_OPENAI_API_KEY
+              valueFrom: { secretKeyRef: { name: bluebower-secrets, key: azure-openai-key } }
+            - name: LANGFUSE_SECRET_KEY
+              valueFrom: { secretKeyRef: { name: bluebower-secrets, key: langfuse-secret-key } }
+          resources:
+            requests: { cpu: 100m, memory: 512Mi }
+            limits: { cpu: 1000m, memory: 1Gi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: fetch-trigger
+  namespace: bluebower
+spec:
+  # 每天 2 次（08:00 / 18:00 AEST = 22:00 / 08:00 UTC）。
+  # 提高抓取频率几乎不增加模型成本 —— 成本由新增/变化房源数决定，
+  # 而该数量单位时间固定。KEDA scale-to-zero 反而更适配「频繁短任务」。
+  schedule: "0 22,8 * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      template:
+        metadata:
+          labels: { azure.workload.identity/use: "true" }
+        spec:
+          serviceAccountName: bluebower
+          restartPolicy: Never
+          containers:
+            - name: trigger
+              image: PLACEHOLDER_ACR/bluebower-api:latest
+              # 只往队列塞消息，不自己跑 agent（统一执行路径）
+              command: ["python", "-c"]
+              args:
+                - |
+                  import asyncio, urllib.request, json
+                  req = urllib.request.Request(
+                      "http://backend-service/api/runs/trigger",
+                      data=json.dumps({"listing_ids": None}).encode(),
+                      headers={"content-type": "application/json"},
+                      method="POST")
+                  print(urllib.request.urlopen(req).read().decode())
+              resources:
+                requests: { cpu: 10m, memory: 64Mi }
+                limits: { cpu: 100m, memory: 128Mi }
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: digest-trigger
+  namespace: bluebower
+spec:
+  # 每天 07:30 AEST 发 digest。抓取节奏与推送节奏分离（§5.2）。
+  schedule: "30 21 * * *"
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      template:
+        metadata:
+          labels: { azure.workload.identity/use: "true" }
+        spec:
+          serviceAccountName: bluebower
+          restartPolicy: Never
+          containers:
+            - name: digest
+              image: PLACEHOLDER_ACR/bluebower-worker:latest
+              command: ["python", "-m", "bluebower_bower.digest"]
+              envFrom:
+                - configMapRef: { name: bluebower-config }
+              env:
+                - name: ACS_CONNECTION_STRING
+                  valueFrom:
+                    secretKeyRef: { name: bluebower-secrets, key: acs-connection }
+              resources:
+                requests: { cpu: 10m, memory: 128Mi }
+                limits: { cpu: 200m, memory: 256Mi }

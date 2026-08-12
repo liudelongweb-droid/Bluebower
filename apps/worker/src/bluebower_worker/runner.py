@@ -1,0 +1,284 @@
+"""外层 Orchestrator —— **五步，全部确定性代码，不调模型**。design.md §3.1 / §3.1.4。
+
+  ⓿ 硬过滤重放       零模型成本的前置 pass（§5.1.2）
+  ❶ 组装候选集        增量 lane：Service Bus 队列；存量 lane：失效查询（不入队）
+  ❷ 映射 ReusePlan    按失效维度决定跳过哪些阶段
+  ❸ 排序             lane 优先 → lane 内按 stale_for DESC
+  ❹ 逐个 dispatch     每次 dispatch 前读 run_cost 判断预算熔断（§3.6）
+
+按「执行用代码、优化用 agent」原则，这里的决策全部确定性：
+处理哪些房源由 diff 引擎与失效查询输出；是否触发 Research 由 Triage 分类器判定，
+Orchestrator 只执行其结果；重试与降级是固定策略。
+"""
+
+from __future__ import annotations
+
+import logging
+import uuid
+from dataclasses import dataclass
+from datetime import UTC, datetime
+
+from bluebower_contracts import (
+    CandidateState,
+    Lane,
+    StaleCandidate,
+    TerminalState,
+)
+from bluebower_curator import passes_hard_filter
+from bluebower_memory import (
+    Queue,
+    Repo,
+    StalenessConfig,
+    find_stale,
+    sort_for_dispatch,
+)
+from bluebower_telemetry import InstrumentedAnthropic, PostgresRedisSpanProcessor, candidate_span
+
+from .checkpointer import build_checkpointer
+from .graph import build_graph, thread_id
+
+log = logging.getLogger(__name__)
+
+
+@dataclass(slots=True)
+class RunReport:
+    run_id: str
+    scored: int = 0
+    degraded: int = 0
+    skipped_hard_filter: int = 0
+    failed: int = 0
+    deferred_budget: int = 0
+    cost_usd: float = 0.0
+
+    def terminal_total(self) -> int:
+        """§3.1.3 第 2 层终止：所有候选进入终态。这是**可断言的**，
+        可直接写进 golden set。"""
+        return (
+            self.scored
+            + self.degraded
+            + self.skipped_hard_filter
+            + self.failed
+            + self.deferred_budget
+        )
+
+
+class Orchestrator:
+    def __init__(
+        self,
+        *,
+        repo: Repo,
+        queue: Queue,
+        client: InstrumentedAnthropic,
+        tools: list[object],
+        span_processor: PostgresRedisSpanProcessor,
+        budget_cap_usd: float,
+        redis_url: str,
+        checkpoint_ttl_hours: int = 48,
+        backfill_limit: int = 200,
+    ) -> None:
+        self._repo = repo
+        self._queue = queue
+        self._client = client
+        self._tools = tools
+        self._spans = span_processor
+        self._cap = budget_cap_usd
+        self._redis_url = redis_url
+        self._ttl_hours = checkpoint_ttl_hours
+        self._backfill_limit = backfill_limit
+
+    async def run_once(self, run_id: str | None = None) -> RunReport:
+        run_id = run_id or f"run_{datetime.now(UTC):%Y%m%dT%H%M%S}_{uuid.uuid4().hex[:6]}"
+        report = RunReport(run_id=run_id)
+
+        preference = await self._repo.current_preference()
+        rubric = await self._repo.current_rubric()
+
+        # ⓿ ─────────────────────────────── 硬过滤重放（零模型成本）
+        filtered = await self._replay_hard_filter(run_id, preference)
+        report.skipped_hard_filter = filtered
+
+        # ❶❷ ───────────────────────────── 组装候选集 + 映射 ReusePlan
+        candidates = await self._collect(run_id)
+
+        # ❸ ─────────────────────────────── 排序：lane 优先，lane 内按陈旧时长
+        candidates = sort_for_dispatch(candidates)
+
+        # ❹ ─────────────────────────────── 逐个 dispatch
+        saver, saver_cm = await build_checkpointer(self._redis_url, ttl_hours=self._ttl_hours)
+        try:
+            for candidate in candidates:
+                # 预算熔断。先 flush span 队列 —— 否则读到的是尚未落库的陈旧花费。
+                await self._spans.flush()
+                spent = await self._repo.run_cost(run_id)
+                report.cost_usd = spent
+
+                if spent >= self._cap:
+                    # 预算耗尽不丢工作，而是顺延（§3.1.2）
+                    await self._repo.mark_state(
+                        candidate.listing_id,
+                        TerminalState.DEFERRED_BUDGET,
+                        run_id=run_id,
+                        preference_version=preference.version,
+                        lane=candidate.lane,
+                        detail=f"budget {spent:.4f} >= cap {self._cap:.2f}",
+                    )
+                    report.deferred_budget += 1
+                    continue
+
+                terminal = await self._dispatch(
+                    candidate,
+                    run_id=run_id,
+                    preference=preference,
+                    rubric=rubric,
+                    saver=saver,
+                )
+                match terminal:
+                    case TerminalState.SCORED:
+                        report.scored += 1
+                    case TerminalState.SCORED_DEGRADED:
+                        report.degraded += 1
+                    case _:
+                        report.failed += 1
+        finally:
+            await saver_cm.__aexit__(None, None, None)
+
+        await self._spans.flush()
+        report.cost_usd = await self._repo.run_cost(run_id)
+        log.info(
+            "run %s finished: scored=%d degraded=%d skipped=%d failed=%d deferred=%d cost=$%.4f",
+            run_id,
+            report.scored,
+            report.degraded,
+            report.skipped_hard_filter,
+            report.failed,
+            report.deferred_budget,
+            report.cost_usd,
+        )
+        return report
+
+    # ══════════════════════════════════════════════ ⓿
+    async def _replay_hard_filter(self, run_id: str, preference) -> int:  # noqa: ANN001
+        """§5.1.2：A 阶段硬过滤是纯确定性代码，**重放它不花模型费**。
+
+        收窄的偏好变更在这里就把一大批清出去；放宽的变更则把之前被
+        `SKIPPED_HARD_FILTER` 的房源放回候选池（它们没有 ResearchReport 可复用，
+        是最贵的情况 —— 但这正是 §5.1 第 3 条存在的理由：发现被遗漏的候选）。
+        """
+        count = 0
+        for listing_id, row in await self._repo.still_listed():
+            ok, reason = passes_hard_filter(row, preference)
+            if not ok:
+                await self._repo.mark_state(
+                    listing_id,
+                    TerminalState.SKIPPED_HARD_FILTER,
+                    run_id=run_id,
+                    preference_version=preference.version,
+                    detail=reason,
+                )
+                count += 1
+        return count
+
+    # ══════════════════════════════════════════════ ❶❷
+    async def _collect(self, run_id: str) -> list[StaleCandidate]:
+        """增量 lane 走队列（KEDA 按其深度伸缩）；存量 lane 由 SQL 驱动、不入队。
+
+        存量重评不入队省掉第二个队列组件，且让 KEDA 只按增量队列深度伸缩 ——
+        存量重评在 worker 已经起来之后顺带做，不需要它触发扩容。
+        """
+        async with self._repo._pool.acquire() as conn:  # noqa: SLF001
+            stale = await find_stale(conn, StalenessConfig(backfill_limit=self._backfill_limit))
+
+        # 队列里的增量项优先级最高：它们是 diff 引擎刚发现的变化
+        queued_ids: set[str] = set()
+        async for item in self._queue.consume(max_items=64):
+            queued_ids.add(item.listing_id)
+            await self._queue.ack(item)
+
+        for candidate in stale:
+            if candidate.listing_id in queued_ids:
+                object.__setattr__(candidate, "lane", Lane.INCREMENTAL)
+        return stale
+
+    # ══════════════════════════════════════════════ ❹
+    async def _dispatch(
+        self,
+        candidate: StaleCandidate,
+        *,
+        run_id: str,
+        preference,  # noqa: ANN001
+        rubric,  # noqa: ANN001
+        saver,  # noqa: ANN001
+    ) -> TerminalState:
+        listing_id = candidate.listing_id
+        try:
+            listing, snapshot_id = await self._repo.load_listing(listing_id)
+            market = await self._repo.market_context(listing.suburb, listing.property_type)
+        except LookupError as exc:
+            await self._repo.mark_state(
+                listing_id,
+                TerminalState.FAILED,
+                run_id=run_id,
+                preference_version=preference.version,
+                lane=candidate.lane,
+                detail=str(exc),
+            )
+            return TerminalState.FAILED
+
+        graph_def = build_graph(
+            client=self._client,
+            repo=self._repo,
+            tools=self._tools,  # type: ignore[arg-type]
+            preference=preference,
+            rubric=rubric,
+            run_id=run_id,
+            lane=candidate.lane,
+        )
+        graph_def.snapshot_ids[listing_id] = snapshot_id  # type: ignore[attr-defined]
+        graph = graph_def.compile(checkpointer=saver)
+
+        state: CandidateState = {
+            "run_id": run_id,
+            "listing_id": listing_id,
+            "listing": listing,
+            "market": market,
+            "reuse": candidate.plan,
+            "research_rounds": 0,
+        }
+
+        # 复用既有调研 —— 存量重评从昂贵变为可接受的关键（§5.1.4）
+        if candidate.plan.reuse_research:
+            if existing := await self._repo.latest_research(listing_id):
+                state["research"] = existing
+        if candidate.plan.reuse_divergence:
+            from bluebower_curator import compute_divergence
+
+            state["divergence"] = compute_divergence(listing, market)
+
+        # 一个候选 = 一棵 span 子树（§6.2）
+        with candidate_span(run_id, listing_id, candidate.lane.value, candidate.plan.reason):
+            try:
+                await graph.ainvoke(
+                    state,
+                    {"configurable": {"thread_id": thread_id(run_id, listing_id)}},
+                )
+            except Exception:
+                log.exception("candidate failed listing=%s", listing_id)
+                await self._repo.mark_state(
+                    listing_id,
+                    TerminalState.FAILED,
+                    run_id=run_id,
+                    preference_version=preference.version,
+                    lane=candidate.lane,
+                    detail="graph invocation error",
+                )
+                return TerminalState.FAILED
+
+        # persist 节点已写终态；这里回读以确定它是 SCORED 还是 SCORED_DEGRADED
+        async with self._repo._pool.acquire() as conn:  # noqa: SLF001
+            state_value = await conn.fetchval(
+                "SELECT state FROM candidate_state "
+                "WHERE listing_id = $1 AND preference_version = $2",
+                listing_id,
+                preference.version,
+            )
+        return TerminalState(state_value) if state_value else TerminalState.FAILED

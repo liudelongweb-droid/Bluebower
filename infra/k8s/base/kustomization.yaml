@@ -1,0 +1,24 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: bluebower
+
+resources:
+  - config.yaml
+  - workloads.yaml
+  - ingress.yaml
+  - keda.yaml
+
+images:
+  - name: PLACEHOLDER_ACR/bluebower-api
+    newName: PLACEHOLDER_ACR/bluebower-api
+    newTag: latest
+  - name: PLACEHOLDER_ACR/bluebower-worker
+    newName: PLACEHOLDER_ACR/bluebower-worker
+    newTag: latest
+  - name: PLACEHOLDER_ACR/bluebower-web
+    newName: PLACEHOLDER_ACR/bluebower-web
+    newTag: latest
+
+commonLabels:
+  app.kubernetes.io/part-of: bluebower

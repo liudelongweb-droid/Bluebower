@@ -1,0 +1,18 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",
+  "contentVersion": "1.0.0.0",
+  "parameters": {
+    "prefix": { "value": "bluebower" },
+    "location": { "value": "australiaeast" },
+    "pgAdminUser": { "value": "bbadmin" },
+    "pgAdminPassword": {
+      "reference": {
+        "keyVault": {
+          "id": "/subscriptions/PLACEHOLDER_SUB/resourceGroups/rg-bluebower-bootstrap/providers/Microsoft.KeyVault/vaults/PLACEHOLDER_BOOTSTRAP_KV"
+        },
+        "secretName": "pg-admin-password"
+      }
+    },
+    "customDomain": { "value": "" }
+  }
+}

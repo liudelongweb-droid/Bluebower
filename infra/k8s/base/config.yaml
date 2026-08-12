@@ -1,0 +1,84 @@
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: bluebower
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: bluebower-config
+  namespace: bluebower
+data:
+  # ── 预算护栏（§3.6 必须是代码，不是 agent）
+  RUN_BUDGET_CAP_USD: "5.00"
+  # ── checkpoint（§3.1.4）。别为调试重放拉长它。
+  CHECKPOINT_TTL_HOURS: "48"
+  INCREMENTAL_BATCH_SIZE: "20"
+  BACKFILL_LIMIT: "200"
+
+  # ── OTel。GenAI semconv 仍是 experimental，显式选入最新格式。
+  OTEL_SERVICE_NAME: "bluebower"
+  OTEL_SEMCONV_STABILITY_OPT_IN: "gen_ai_latest_experimental"
+  # 第二 sink：Langfuse Cloud（§6.4 双 sink，主存储仍是 Postgres）
+  LANGFUSE_HOST: "https://cloud.langfuse.com"
+
+  # ── embedding（Anthropic 无 embeddings API，§5.6）
+  AZURE_OPENAI_EMBEDDING_DEPLOYMENT: "text-embedding-3-small"
+
+  SERVICE_BUS_QUEUE_NAME: "bluebower-incremental"
+---
+# Secret 由 Key Vault CSI driver 同步生成，此处只是占位说明。
+# 真实部署时 SecretProviderClass 会创建同名 Secret（§8.4 无长期密钥）。
+apiVersion: secrets-store.csi.x-k8s.io/v1
+kind: SecretProviderClass
+metadata:
+  name: bluebower-kv
+  namespace: bluebower
+spec:
+  provider: azure
+  secretObjects:
+    - secretName: bluebower-secrets
+      type: Opaque
+      data:
+        - { objectName: anthropic-api-key, key: anthropic-api-key }
+        - { objectName: database-url, key: database-url }
+        - { objectName: redis-url, key: redis-url }
+        - { objectName: servicebus-connection, key: servicebus-connection }
+        - { objectName: domain-api-key, key: domain-api-key }
+        - { objectName: azure-openai-key, key: azure-openai-key }
+        - { objectName: langfuse-secret-key, key: langfuse-secret-key }
+        - { objectName: acs-connection, key: acs-connection }
+  parameters:
+    usePodIdentity: "false"
+    useVMManagedIdentity: "false"
+    # Workload Identity 联合凭据 —— 不用环境变量存密钥（§8.4）
+    clientID: PLACEHOLDER_UAMI_CLIENT_ID
+    keyvaultName: PLACEHOLDER_KEYVAULT_NAME
+    tenantId: PLACEHOLDER_TENANT_ID
+    objects: |
+      array:
+        - |
+          objectName: anthropic-api-key
+          objectType: secret
+        - |
+          objectName: database-url
+          objectType: secret
+        - |
+          objectName: redis-url
+          objectType: secret
+        - |
+          objectName: servicebus-connection
+          objectType: secret
+        - |
+          objectName: domain-api-key
+          objectType: secret
+        - |
+          objectName: azure-openai-key
+          objectType: secret
+        - |
+          objectName: langfuse-secret-key
+          objectType: secret
+        - |
+          objectName: acs-connection
+          objectType: secret

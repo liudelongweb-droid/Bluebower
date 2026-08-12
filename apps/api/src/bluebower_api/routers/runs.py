@@ -1,0 +1,149 @@
+"""触发运行 + SSE 运行进度流。design.md §8.2 / §9。
+
+**统一执行路径**：定时触发（CronJob）和前端「立即运行」按钮都只往同一个队列
+发消息，worker 是唯一执行入口。这个端点不自己跑 agent。
+
+**进度流不是完整轨迹树** —— 轨迹树由 Langfuse 承担（§6.4）。这里只推一行状态
+（`12/47 · research(listing_42)`），成本极低但演示了实时性。
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import AsyncIterator
+
+from bluebower_memory import progress_subscriber
+from fastapi import APIRouter
+from pydantic import BaseModel
+from sse_starlette.sse import EventSourceResponse
+
+from ..deps import PoolDep, QueueDep, RedisDep, SettingsDep
+
+router = APIRouter(prefix="/runs", tags=["runs"])
+
+
+class TriggerRequest(BaseModel):
+    listing_ids: list[str] | None = None
+    """留空 = 让 worker 按 §5.1.4 的失效查询自行决定处理谁。"""
+
+
+class TriggerResponse(BaseModel):
+    run_id: str
+    enqueued: int
+
+
+@router.post("/trigger", response_model=TriggerResponse)
+async def trigger(body: TriggerRequest, queue: QueueDep, pool: PoolDep) -> TriggerResponse:
+    from datetime import UTC, datetime
+    from uuid import uuid4
+
+    run_id = f"run_{datetime.now(UTC):%Y%m%dT%H%M%S}_{uuid4().hex[:6]}"
+
+    listing_ids = body.listing_ids
+    if listing_ids is None:
+        # 只入队增量 lane。存量重评由 worker 的 SQL 查询驱动，不入队。
+        async with pool.acquire() as conn:
+            rows = await conn.fetch(
+                """
+                SELECT l.id FROM listing l
+                LEFT JOIN listing_valuation v ON v.listing_id = l.id
+                WHERE l.status = 'still_listed' AND v.listing_id IS NULL
+                LIMIT 200
+                """
+            )
+        listing_ids = [r["id"] for r in rows]
+
+    for listing_id in listing_ids:
+        await queue.enqueue(run_id, listing_id)
+    return TriggerResponse(run_id=run_id, enqueued=len(listing_ids))
+
+
+@router.get("/progress")
+async def progress(redis: RedisDep, settings: SettingsDep) -> EventSourceResponse:
+    """SSE。多副本天然可行 —— Redis pub/sub 广播给所有订阅者。
+
+    ⚠️ ingress-nginx 必须关 `proxy_buffering`，否则事件会被缓冲住
+    （见 infra/k8s/ingress.yaml 的 annotation）。
+    """
+
+    async def event_stream() -> AsyncIterator[dict[str, str]]:
+        async for payload in progress_subscriber(redis, settings.progress_channel):
+            yield {"event": "span", "data": payload}
+
+    return EventSourceResponse(event_stream(), ping=15)
+
+
+class RunSummary(BaseModel):
+    run_id: str
+    started_at: str
+    cost_usd: float
+    scored: int
+    degraded: int
+    deferred_budget: int
+    langfuse_hint: str
+    """深链提示 —— 完整轨迹在 Langfuse 里按 trace_id 查（§6.4）。"""
+
+
+@router.get("", response_model=list[RunSummary])
+async def list_runs(pool: PoolDep, limit: int = 20) -> list[RunSummary]:
+    async with pool.acquire() as conn:
+        rows = await conn.fetch(
+            """
+            SELECT s.run_id,
+                   min(s.started_at) AS started_at,
+                   COALESCE(sum((s.attributes->>'bluebower.cost.usd')::float8), 0) AS cost,
+                   count(*) FILTER (
+                     WHERE s.attributes->>'bluebower.terminal_state' = 'SCORED') AS scored,
+                   count(*) FILTER (
+                     WHERE s.attributes->>'bluebower.terminal_state' = 'SCORED_DEGRADED')
+                     AS degraded,
+                   count(*) FILTER (
+                     WHERE s.attributes->>'bluebower.terminal_state' = 'DEFERRED_BUDGET')
+                     AS deferred
+            FROM trace_span s
+            WHERE s.run_id IS NOT NULL
+            GROUP BY s.run_id
+            ORDER BY min(s.started_at) DESC
+            LIMIT $1
+            """,
+            limit,
+        )
+    return [
+        RunSummary(
+            run_id=r["run_id"],
+            started_at=r["started_at"].isoformat(),
+            cost_usd=float(r["cost"]),
+            scored=int(r["scored"]),
+            degraded=int(r["degraded"]),
+            deferred_budget=int(r["deferred"]),
+            langfuse_hint=f"search trace by run_id={r['run_id']}",
+        )
+        for r in rows
+    ]
+
+
+@router.get("/{run_id}/spans")
+async def run_spans(run_id: str, pool: PoolDep) -> list[dict[str, object]]:
+    """span 明细。给评估看板与调试用，不做完整树渲染（那是 Langfuse 的活）。"""
+    async with pool.acquire() as conn:
+        rows = await conn.fetch(
+            """
+            SELECT span_id, parent_span_id, name, listing_id, latency_ms, status,
+                   attributes
+            FROM trace_span WHERE run_id = $1 ORDER BY started_at
+            """,
+            run_id,
+        )
+    return [
+        {
+            "span_id": r["span_id"],
+            "parent_span_id": r["parent_span_id"],
+            "name": r["name"],
+            "listing_id": r["listing_id"],
+            "latency_ms": r["latency_ms"],
+            "status": r["status"],
+            "attributes": json.loads(r["attributes"]) if isinstance(r["attributes"], str)
+            else r["attributes"],
+        }
+        for r in rows
+    ]

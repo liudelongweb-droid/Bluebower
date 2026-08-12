@@ -1,0 +1,313 @@
+"""仓储层 —— 领域表的读写。外层循环与节点只通过这里碰数据库。"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING, Any
+
+from bluebower_contracts import (
+    Lane,
+    MarketContext,
+    NormalizedListing,
+    PropertyType,
+    ResearchReport,
+    TerminalState,
+    UserPreference,
+    ValuationResult,
+    ValuationRubric,
+)
+
+if TYPE_CHECKING:
+    import asyncpg
+
+
+class Repo:
+    """薄封装。刻意用 asyncpg 直连而非 ORM session：
+
+    这一层的查询多是聚合与 LATERAL（run_cost、失效查询、precision@10），
+    ORM 表达它们得不偿失。ORM 模型（models.py）的价值在迁移与 schema 定义。
+    """
+
+    def __init__(self, pool: asyncpg.Pool) -> None:
+        self._pool = pool
+
+    # ══════════════════════════════════════════════ 预算（§3.1.4 控制路径）
+    async def run_cost(self, run_id: str) -> float:
+        """从 trace 表读累计花费。
+
+        ⚠️ 调用前必须先 `await span_processor.flush()` —— 否则读到的是尚未落库的
+        陈旧花费。这是 trace 承担 usage metering 角色的直接后果（§6.1）。
+        """
+        async with self._pool.acquire() as conn:
+            value = await conn.fetchval(
+                """
+                SELECT COALESCE(SUM((attributes->>'bluebower.cost.usd')::float8), 0)
+                FROM trace_span
+                WHERE run_id = $1 AND attributes ? 'bluebower.cost.usd'
+                """,
+                run_id,
+            )
+        return float(value or 0.0)
+
+    # ══════════════════════════════════════════════ 终态（§3.1.2）
+    async def terminal_listing_ids(self, preference_version: int) -> set[str]:
+        """粗粒度恢复：一行 SQL 跳过已完成候选，**零成本且不依赖 checkpointer**。
+
+        「跑到 40/47 被杀不重付前 40 条」由这一级保证；LangGraph 的 checkpoint
+        只是在此之上再省下一个候选内部的重复开销。
+
+        注意 `preference_version` 条件：终态是相对偏好版本终止的，不是绝对终止 ——
+        偏好放宽后 `SKIPPED_HARD_FILTER` 的房源必须被重新考虑。
+        """
+        async with self._pool.acquire() as conn:
+            rows = await conn.fetch(
+                """
+                SELECT listing_id FROM candidate_state
+                WHERE preference_version = $1
+                  AND state = ANY($2::text[])
+                """,
+                preference_version,
+                [
+                    TerminalState.SCORED,
+                    TerminalState.SKIPPED_HARD_FILTER,
+                    TerminalState.SCORED_DEGRADED,
+                ],
+            )
+        return {r["listing_id"] for r in rows}
+
+    async def mark_state(
+        self,
+        listing_id: str,
+        state: TerminalState,
+        *,
+        run_id: str,
+        preference_version: int,
+        lane: Lane = Lane.INCREMENTAL,
+        detail: str | None = None,
+    ) -> None:
+        async with self._pool.acquire() as conn:
+            await conn.execute(
+                """
+                INSERT INTO candidate_state
+                    (listing_id, preference_version, run_id, state, lane, updated_at, detail)
+                VALUES ($1,$2,$3,$4,$5,$6,$7)
+                ON CONFLICT (listing_id, preference_version) DO UPDATE
+                SET state = EXCLUDED.state,
+                    run_id = EXCLUDED.run_id,
+                    lane = EXCLUDED.lane,
+                    updated_at = EXCLUDED.updated_at,
+                    detail = EXCLUDED.detail,
+                    retry_count = candidate_state.retry_count
+                                  + CASE WHEN EXCLUDED.state = 'FAILED' THEN 1 ELSE 0 END
+                """,
+                listing_id,
+                preference_version,
+                run_id,
+                state.value,
+                lane.value,
+                datetime.now(UTC),
+                detail,
+            )
+
+    # ══════════════════════════════════════════════ 评估输入
+    async def current_preference(self) -> UserPreference:
+        async with self._pool.acquire() as conn:
+            row = await conn.fetchrow(
+                "SELECT version, changed_at, payload FROM user_preference "
+                "ORDER BY version DESC LIMIT 1"
+            )
+        if row is None:
+            raise LookupError("no user_preference row — seed one before running")
+        return UserPreference.model_validate(
+            {**row["payload"], "version": row["version"], "changed_at": row["changed_at"]}
+        )
+
+    async def current_rubric(self) -> ValuationRubric:
+        async with self._pool.acquire() as conn:
+            row = await conn.fetchrow(
+                "SELECT version_hash, changed_at, prompt, anchors FROM valuation_rubric "
+                "ORDER BY changed_at DESC LIMIT 1"
+            )
+        if row is None:
+            raise LookupError("no valuation_rubric row — seed one before running")
+        return ValuationRubric.model_validate(dict(row))
+
+    async def market_context(self, suburb: str, property_type: PropertyType) -> MarketContext:
+        """§5.6 ①②：市场可比由硬过滤 + 结构化距离筛出，纯 SQL，不碰向量。
+
+        阶段 1–2 只做这一层 —— 先验证结构化可比房源本身有没有用，
+        向量层的增量价值才变得可测量（§7 的消融对照组）。
+        """
+        async with self._pool.acquire() as conn:
+            baseline = await conn.fetchrow(
+                """
+                SELECT median_price, published_at, quarter FROM market_baseline
+                WHERE suburb = $1 AND property_type = $2
+                ORDER BY published_at DESC LIMIT 1
+                """,
+                suburb,
+                property_type.value,
+            )
+            trend = await conn.fetch(
+                """
+                SELECT median_price FROM market_baseline
+                WHERE suburb = $1 AND property_type = $2
+                ORDER BY published_at DESC LIMIT 5
+                """,
+                suburb,
+                property_type.value,
+            )
+        if baseline is None:
+            raise LookupError(f"no market baseline for {suburb}/{property_type}")
+
+        prices = [r["median_price"] for r in trend]
+        trend_4q = (prices[0] - prices[-1]) / prices[-1] if len(prices) >= 2 else 0.0
+
+        return MarketContext(
+            suburb=suburb,
+            property_type=property_type,
+            vic_median_price=baseline["median_price"],
+            vic_median_trend_4q=trend_4q,
+            baseline_published_at=baseline["published_at"],
+            # domain_avm_estimate 留空 —— Price Estimation 是独立 package，
+            # 待 portal 确认可得性后在 collector 层填入
+            domain_avm_estimate=None,
+        )
+
+    # ══════════════════════════════════════════════ 房源
+    async def load_listing(self, listing_id: str) -> tuple[NormalizedListing, int]:
+        """返回 (契约对象, latest_snapshot_id)。快照 id 供 persist 绑定。"""
+        async with self._pool.acquire() as conn:
+            row = await conn.fetchrow(
+                """
+                SELECT l.*, s.id AS snapshot_id, s.asking_price, s.price_guide_text,
+                       s.description, s.agency, s.auction_date, s.next_inspection_at
+                FROM listing l
+                JOIN LATERAL (
+                    SELECT * FROM listing_snapshot WHERE listing_id = l.id
+                    ORDER BY snapshot_at DESC LIMIT 1
+                ) s ON TRUE
+                WHERE l.id = $1
+                """,
+                listing_id,
+            )
+        if row is None:
+            raise LookupError(f"listing {listing_id} not found")
+        return (
+            NormalizedListing(
+                source=row["source"],
+                source_id=row["source_id"],
+                address=row["address"],
+                suburb=row["suburb"],
+                postcode=row["postcode"],
+                asking_price=row["asking_price"],
+                price_guide_text=row["price_guide_text"],
+                beds=row["beds"],
+                baths=row["baths"],
+                carspaces=row["carspaces"],
+                property_type=PropertyType(row["property_type"]),
+                land_size_sqm=row["land_size_sqm"],
+                description=row["description"],
+                agency=row["agency"],
+                listed_at=row["first_seen_at"],
+                auction_date=row["auction_date"],
+                next_inspection_at=row["next_inspection_at"],
+                latitude=row["latitude"],
+                longitude=row["longitude"],
+            ),
+            row["snapshot_id"],
+        )
+
+    async def still_listed(self) -> list[tuple[str, dict[str, Any]]]:
+        """§5.1.2 硬过滤重放的输入。零模型成本的前置 pass。"""
+        async with self._pool.acquire() as conn:
+            rows = await conn.fetch(
+                """
+                SELECT l.id, l.suburb, l.property_type, l.beds, l.baths,
+                       l.land_size_sqm, s.asking_price, s.description
+                FROM listing l
+                JOIN LATERAL (
+                    SELECT asking_price, description FROM listing_snapshot
+                    WHERE listing_id = l.id ORDER BY snapshot_at DESC LIMIT 1
+                ) s ON TRUE
+                WHERE l.status = 'still_listed'
+                """
+            )
+        return [(r["id"], dict(r)) for r in rows]
+
+    # ══════════════════════════════════════════════ 复用（§5.1.4）
+    async def latest_research(self, listing_id: str) -> ResearchReport | None:
+        """存量重评复用已有调研 —— 改预算不会改变「这套房临主干道」这个事实。"""
+        async with self._pool.acquire() as conn:
+            row = await conn.fetchrow(
+                "SELECT payload FROM research_report WHERE listing_id = $1 "
+                "ORDER BY created_at DESC LIMIT 1",
+                listing_id,
+            )
+        return ResearchReport.model_validate(row["payload"]) if row else None
+
+    async def save_research(
+        self, report: ResearchReport, *, listing_snapshot_id: int
+    ) -> None:
+        async with self._pool.acquire() as conn:
+            await conn.execute(
+                """
+                INSERT INTO research_report
+                    (listing_id, created_at, listing_snapshot_id, payload, degraded)
+                VALUES ($1,$2,$3,$4,$5)
+                """,
+                report.listing_id,
+                datetime.now(UTC),
+                listing_snapshot_id,
+                report.model_dump_json(),
+                report.degraded,
+            )
+
+    # ══════════════════════════════════════════════ 提交点（§6.5 单独事务）
+    async def save_valuation(
+        self,
+        result: ValuationResult,
+        *,
+        divergence: dict[str, Any],
+        preference_version: int,
+        rubric_version: str,
+        listing_snapshot_id: int,
+    ) -> None:
+        """`persist_node` 的唯一写入。**不与 span 同事务**（§6.5）。"""
+        async with self._pool.acquire() as conn, conn.transaction():
+            await conn.execute(
+                """
+                INSERT INTO listing_valuation (
+                    listing_id, scored_at, preference_version, rubric_version,
+                    listing_snapshot_id, fit_score, value_score,
+                    fit_rationale, value_rationale, red_flags, comparisons,
+                    divergence, confidence
+                ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+                ON CONFLICT (listing_id) DO UPDATE SET
+                    scored_at = EXCLUDED.scored_at,
+                    preference_version = EXCLUDED.preference_version,
+                    rubric_version = EXCLUDED.rubric_version,
+                    listing_snapshot_id = EXCLUDED.listing_snapshot_id,
+                    fit_score = EXCLUDED.fit_score,
+                    value_score = EXCLUDED.value_score,
+                    fit_rationale = EXCLUDED.fit_rationale,
+                    value_rationale = EXCLUDED.value_rationale,
+                    red_flags = EXCLUDED.red_flags,
+                    comparisons = EXCLUDED.comparisons,
+                    divergence = EXCLUDED.divergence,
+                    confidence = EXCLUDED.confidence
+                """,
+                result.listing_id,
+                datetime.now(UTC),
+                preference_version,
+                rubric_version,
+                listing_snapshot_id,
+                result.fit_score,
+                result.value_score,
+                result.fit_rationale,
+                result.value_rationale,
+                [f for f in result.red_flags],
+                [c.model_dump(mode="json") for c in result.comparisons],
+                divergence,
+                result.confidence,
+            )

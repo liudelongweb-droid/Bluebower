@@ -1,0 +1,14 @@
+{
+  "permissions": {
+    "allow": [
+      "Skill(claude-api)",
+      "Skill(claude-api:*)",
+      "WebSearch",
+      "WebFetch(domain:developer.domain.com.au)",
+      "WebFetch(domain:www.land.vic.gov.au)",
+      "WebFetch(domain:www.domain.com.au)",
+      "WebFetch(domain:discover.data.vic.gov.au)",
+      "Bash(python -c ' *)"
+    ]
+  }
+}

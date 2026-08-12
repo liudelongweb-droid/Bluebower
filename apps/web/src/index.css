@@ -1,0 +1,16 @@
+/* Tailwind v4 —— 配置在 CSS 里，没有 tailwind.config.js。迁移成本更低。 */
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Inter var", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+}
+
+/* 页面 body 绝不横向滚动 —— 宽内容（表格、图表）在各自的 overflow 容器里滚 */
+body {
+  overflow-x: hidden;
+}

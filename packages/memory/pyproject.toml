@@ -1,0 +1,25 @@
+[project]
+name = "bluebower-memory"
+version = "0.1.0"
+description = "领域存储 —— SQLAlchemy 表模型 + 仓储层 + 队列抽象"
+requires-python = ">=3.13"
+dependencies = [
+    "bluebower-contracts",
+    "sqlalchemy>=2.0.36",
+    "alembic>=1.14",
+    "asyncpg>=0.30",
+    "pgvector>=0.3.6",
+    "pydantic-settings>=2.7",
+]
+
+[project.optional-dependencies]
+# §5.6 检索层：LangChain 的合理位置 —— 常规用法且完全隔离于 agent 热路径
+retrieval = ["langchain-postgres>=0.0.13", "langchain-openai>=0.3"]
+servicebus = ["azure-servicebus>=7.12", "azure-identity>=1.19"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/bluebower_memory"]
