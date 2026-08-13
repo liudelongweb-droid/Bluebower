@@ -99,10 +99,14 @@ class Orchestrator:
 
         # ⓿ ─────────────────────────────── 硬过滤重放（零模型成本）
         filtered = await self._replay_hard_filter(run_id, preference)
-        report.skipped_hard_filter = filtered
+        report.skipped_hard_filter = len(filtered)
 
         # ❶❷ ───────────────────────────── 组装候选集 + 映射 ReusePlan
-        candidates = await self._collect(run_id)
+        # ⚠️ **必须把硬过滤淘汰的排除掉。** `find_stale` 只看 listing_valuation 的
+        # 时间戳，不查 candidate_state —— 光标记 SKIPPED_HARD_FILTER 拦不住任何东西。
+        # 实测：一套超预算 80% 的房子被标记后照样走完 triage + research + valuation，
+        # 白花约 $0.15。§5.1.2「收窄时免费清出」的前提就是这一步真的把它们挡在外面。
+        candidates = [c for c in await self._collect(run_id) if c.listing_id not in filtered]
 
         # ❸ ─────────────────────────────── 排序：lane 优先，lane 内按陈旧时长
         candidates = sort_for_dispatch(candidates)
@@ -161,14 +165,14 @@ class Orchestrator:
         return report
 
     # ══════════════════════════════════════════════ ⓿
-    async def _replay_hard_filter(self, run_id: str, preference: UserPreference) -> int:
+    async def _replay_hard_filter(self, run_id: str, preference: UserPreference) -> set[str]:
         """§5.1.2：A 阶段硬过滤是纯确定性代码，**重放它不花模型费**。
 
         收窄的偏好变更在这里就把一大批清出去；放宽的变更则把之前被
         `SKIPPED_HARD_FILTER` 的房源放回候选池（它们没有 ResearchReport 可复用，
         是最贵的情况 —— 但这正是 §5.1 第 3 条存在的理由：发现被遗漏的候选）。
         """
-        count = 0
+        filtered: set[str] = set()
         for listing_id, row in await self._repo.still_listed():
             ok, reason = passes_hard_filter(row, preference)
             if not ok:
@@ -179,8 +183,9 @@ class Orchestrator:
                     preference_version=preference.version,
                     detail=reason,
                 )
-                count += 1
-        return count
+                filtered.add(listing_id)
+                log.debug("hard filter: %s — %s", listing_id, reason)
+        return filtered
 
     # ══════════════════════════════════════════════ ❶❷
     async def _collect(self, run_id: str) -> list[StaleCandidate]:

@@ -39,14 +39,36 @@ def _redis_url_with_db(url: str, db: int) -> str:
     return f"{base}/{db}"
 
 
+class _NullCM:
+    """让无 Redis 分支与 Redis 分支返回同样的 (saver, cm) 形状。
+
+    调用方 `runner.py` 在 finally 里无条件调 `__aexit__` —— 与其在那里加
+    `if saver_cm is not None`，不如让这一层把差异吃掉。
+    """
+
+    async def __aexit__(self, *_: object) -> None:
+        return None
+
+
 async def build_checkpointer(redis_url: str, *, ttl_hours: int = 48):
-    """返回 AsyncRedisSaver 的 context manager。
+    """返回 (saver, context manager)。`redis_url` 为空时退化为进程内 saver。
+
+    **空串退化是刻意的**：Redis 只承担 checkpoint 与 SSE 通道，而 §3.1.4 的
+    「粗级别恢复」（外层查领域表终态跳过已完成候选）本来就不依赖 checkpointer。
+    所以开发期完全可以先只有 Postgres —— 少一个要付费且无法停机的组件。
+
+    ⚠️ **生产必须配 Redis**：pod 被驱逐时进程内存一起消失，LangGraph 唯一的
+    实质好处（抢占恢复）就被抵消掉了，只剩粗级别恢复兜底。
 
     ⚠️ 两处需在首次运行时对着已安装版本核对：
       1. `.setup()` 必须在首次使用前调用（建索引）——本函数已包含
       2. TTL 的配置形状（`ttl` 参数的键名与单位）在版本间有过变化。
          若报错，只需改这一个地方 —— 这是把它收进工厂函数的原因。
     """
+    if not redis_url:
+        log.warning("REDIS_URL 为空 —— 用进程内 checkpointer（仅限开发，见 §3.1.4）")
+        return InMemoryFallback.build(), _NullCM()
+
     from langgraph.checkpoint.redis.aio import AsyncRedisSaver
 
     url = _redis_url_with_db(redis_url, DB_CHECKPOINT)

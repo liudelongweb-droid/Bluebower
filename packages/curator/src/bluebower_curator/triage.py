@@ -63,7 +63,7 @@ def _user_prompt(state: CandidateState, pref: UserPreference) -> str:
         else "Domain AVM：不可得"
     )
     return f"""## 数值信号（代码算好，直接用）
-要价 vs {listing.suburb} 同户型中位价（AUD {market.vic_median_price:,}）：{div.asking_vs_median_pct:+.1f}%
+要价 vs {listing.suburb} 同户型中位价（AUD {market.vic_median_price:,}）：{div.median_delta_text}
 {avm_line}
 区域四季度趋势：{div.trend_direction}（{market.vic_median_trend_4q:+.1%}）
 挂牌天数 / 区域中位：{div.days_on_market_vs_median:.2f}
@@ -105,3 +105,4 @@ async def triage_node(
     span.end()
 
     return {"triage": decision}  # type: ignore[return-value]
+

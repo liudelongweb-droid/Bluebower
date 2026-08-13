@@ -156,22 +156,36 @@ class Repo:
 
         阶段 1–2 只做这一层 —— 先验证结构化可比房源本身有没有用，
         向量层的增量价值才变得可测量（§7 的消融对照组）。
+
+        ⚠️ **按 `quarter` 排序，不是 `published_at`。** 两个字段语义不同：
+
+          `published_at`  这份数据**何时为我们所知** —— §5.1.1 失效检测的输入源
+                          时间戳。一个 VPSR 文件覆盖 5 个季度，它们**确实是同时
+                          到手的**，所以统一时间戳是正确的，不该造假。
+          `quarter`       这个数值**描述哪个时期** —— 表达「哪个更新」的是它。
+
+        实测教训：按 `published_at DESC` 排序时，五行时间戳全相同 ⇒ 排序退化成
+        任意顺序 ⇒ 「最新基线」随机挑中了**一年前的 2024Q4**，而四季度趋势
+        更是在打乱顺序的序列上算出来的。divergence 的分母和趋势同时错，
+        且完全静默 —— 数字看着完全合理。
+
+        `quarter` 是 '2025Q4' 这种格式，字典序恰好等于时间序。
         """
         async with self._pool.acquire() as conn:
             baseline = await conn.fetchrow(
                 """
                 SELECT median_price, published_at, quarter FROM market_baseline
                 WHERE suburb = $1 AND property_type = $2
-                ORDER BY published_at DESC LIMIT 1
+                ORDER BY quarter DESC LIMIT 1
                 """,
                 suburb,
                 property_type.value,
             )
             trend = await conn.fetch(
                 """
-                SELECT median_price FROM market_baseline
+                SELECT median_price, quarter FROM market_baseline
                 WHERE suburb = $1 AND property_type = $2
-                ORDER BY published_at DESC LIMIT 5
+                ORDER BY quarter DESC LIMIT 5
                 """,
                 suburb,
                 property_type.value,
@@ -179,6 +193,7 @@ class Repo:
         if baseline is None:
             raise LookupError(f"no market baseline for {suburb}/{property_type}")
 
+        # prices[0] 是最新季度，prices[-1] 是最旧 —— 顺序由上面的 quarter DESC 保证
         prices = [r["median_price"] for r in trend]
         trend_4q = (prices[0] - prices[-1]) / prices[-1] if len(prices) >= 2 else 0.0
 
@@ -276,7 +291,7 @@ class Repo:
                 report.listing_id,
                 datetime.now(UTC),
                 listing_snapshot_id,
-                report.model_dump_json(),
+                report.model_dump(mode="json"),  # dict，不是 str —— JSON codec 负责序列化
                 report.degraded,
             )
 

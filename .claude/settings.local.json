@@ -24,7 +24,22 @@
       "PowerShell(foreach \\($p in @\\(\"$env:APPDATA\\\\nvm\",\"$env:ProgramFiles\\\\nodejs\",\"${env:ProgramFiles\\(x86\\)}\\\\nodejs\",\"$env:LOCALAPPDATA\\\\Programs\\\\nodejs\",\"$env:ProgramFiles\\\\Microsoft SDKs\\\\Azure\\\\CLI2\"\\)\\) { if \\(Test-Path $p\\) { \"FOUND: $p\"; Get-ChildItem $p -Name -ErrorAction SilentlyContinue | Select-Object -First 8 } else { \"missing: $p\" } })",
       "PowerShell(winget install --id Microsoft.AzureCLI -e --accept-package-agreements --accept-source-agreements --disable-interactivity 2>&1)",
       "PowerShell(& 'C:\\\\Program Files\\\\Microsoft SDKs\\\\Azure\\\\CLI2\\\\wbin\\\\az.cmd' account show --query \"{user:user.name, tenant:tenantId}\" -o json 2>&1)",
-      "Bash(git checkout *)"
+      "Bash(git checkout *)",
+      "Bash(xargs wc -l)",
+      "Bash(curl -s -o /dev/null -w \"%{http_code}\" http://127.0.0.1:8000/api/listings)",
+      "Bash(curl -s -o /dev/null -w \"%{http_code}\" http://127.0.0.1:5173/)",
+      "Bash(grep -rl \"sk-ant-api03-0e8I7mn\" \"C:/Users/liude/.claude\" 2>/dev/null | head -5 || echo \"\\(no match in ~/.claude\\)\")",
+      "Read(//c/Users/liude/.claude/**)",
+      "WebFetch(domain:www.realestate.com.au)",
+      "Bash(cd \"C:/Users/liude/Downloads/propertyData\" 2>/dev/null && ls -la --time-style=long-iso . && echo \"=== 递归（前 40 项，含大小）===\" && find . -type f -printf \"%8s KB  %p\\\\n\" 2>/dev/null | sed 's|^\\\\\\( *[0-9]*\\\\\\) KB|\\\\1|' | head -40)",
+      "Read(//c/Users/liude/Downloads/propertyData/**)",
+      "Bash(curl -s -o /dev/null http://127.0.0.1:8000/api/preferences)",
+      "Bash(curl -s \"http://127.0.0.1:8000/api/listings?sort=value\")",
+      "Bash(python -c \"import json,sys; d=json.load\\(sys.stdin\\); print\\(f'{len\\(d\\)} 条'\\); [print\\(f\\\\\"  {x['address'][:34]:36} fit={x['fit_score']:.0f} value={x['value_score']:.0f} ask={x['asking_price']} median={x['vic_median_price']} {x['asking_vs_median_pct']}%\\\\\"\\) for x in d]\")",
+      "Bash(curl -s \"http://127.0.0.1:8000/api/evals/cost\")",
+      "Bash(git fetch *)",
+      "Bash(git rebase *)",
+      "Bash(git commit -m 'chore: 记录本轮新增的权限白名单条目 *)"
     ]
   }
 }

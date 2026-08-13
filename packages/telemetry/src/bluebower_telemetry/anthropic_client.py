@@ -62,14 +62,25 @@ class InstrumentedAnthropic:
         """Triage / Valuation 用这个 —— 强制 JSON schema，禁止自由文本（§3.4）。
 
         `output_format` 直接吃 packages/contracts 的模型 —— 这是契约层最实用的价值：
-        返回的 `parsed_output` 就是校验过的 Pydantic 实例。
+        返回的是校验过的 Pydantic 实例。
+
+        ⚠️ **必须走 `messages.stream()` 而不是 `messages.parse()`。** SDK 会用
+        `max_tokens` 反推非流式请求的超时，超过 10 分钟就在**发出请求之前**抛
+        `ValueError: Streaming is required for operations that may take longer than
+        10 minutes`。valuation 路由是 Opus + `max_tokens=32_000`（thinking 与正文
+        共享此上限，见 pricing.py 的注释），必然撞线 —— 实测 6/6 候选全在这里失败。
+        流式还顺带解决了长请求的空闲连接被中断问题，`get_final_message()` 拿到的
+        是同样的完整 Message，不需要处理逐事件。
         """
         kwargs = self._build_kwargs(route, messages, system)
         with tracer().start_as_current_span(span_name) as span:
             self._set_request_attrs(span, route, kwargs)
             span.set_attribute(A.PAYLOAD_INPUT, _truncate(json.dumps(messages, default=str)))
             try:
-                response = await self._client.messages.parse(output_format=output_format, **kwargs)
+                async with self._client.messages.stream(
+                    output_format=output_format, **kwargs
+                ) as stream:
+                    response = await stream.get_final_message()
             except Exception as exc:
                 span.set_status(Status(StatusCode.ERROR, str(exc)))
                 span.record_exception(exc)
@@ -81,7 +92,15 @@ class InstrumentedAnthropic:
             #   · stop_reason == "refusal" —— 安全分类器拒绝，content 为空或部分
             #   · stop_reason == "max_tokens" —— 输出被截断，JSON 不完整
             # Opus 5 的 thinking 默认开启且与正文共享 max_tokens，第二种尤其容易撞上。
-            parsed = response.parsed_output
+            # 流式路径上 `parsed_output` 是否存在取决于 SDK 版本 —— 缺了就自己按
+            # 契约模型校验文本，两条路都得到同一个类型，调用方无感。
+            parsed: T | None = getattr(response, "parsed_output", None)
+            if parsed is None and response.stop_reason not in ("refusal", "max_tokens"):
+                text = "".join(
+                    b.text for b in response.content if getattr(b, "type", None) == "text"
+                )
+                if text.strip():
+                    parsed = output_format.model_validate_json(text)
             if parsed is None:
                 reason = response.stop_reason or "unknown"
                 span.set_status(Status(StatusCode.ERROR, f"no parsed output ({reason})"))
@@ -109,6 +128,12 @@ class InstrumentedAnthropic:
 
         因此这里自己镜像 message 历史，检测到 pause_turn 后带着暂停的 assistant turn
         重启 runner，并给重启次数设上限（归入 §3.3 的护栏）。
+
+        ⚠️ **必须 `stream=True`**，理由与 `parse()` 相同：research 路由是
+        `max_tokens=32_000`，SDK 会据此反推非流式超时 >10 分钟并在发请求前抛
+        `ValueError: Streaming is required...`。实测 4/4 候选全部死在这里 ——
+        而且死在 triage 判定「需要调研」**之后**，也就是钱已经花了才失败。
+        流式下每次迭代给的是一个 stream 而不是 Message，故下面兼容两种形状。
         """
         history = list(messages)
         restarts = 0
@@ -119,10 +144,19 @@ class InstrumentedAnthropic:
 
             while True:
                 kwargs = self._build_kwargs(route, history, system)
-                runner = self._client.beta.messages.tool_runner(tools=tools, **kwargs)
+                runner = self._client.beta.messages.tool_runner(
+                    tools=tools, stream=True, **kwargs
+                )
 
                 last: Message | None = None
-                async for message in runner:
+                async for item in runner:
+                    # stream=True ⇒ item 是 stream，用 get_final_message() 取整轮结果；
+                    # 兼容非流式形状，免得 SDK 版本差异让这里静默拿到错的东西。
+                    message = (
+                        await item.get_final_message()
+                        if hasattr(item, "get_final_message")
+                        else item
+                    )
                     last = message
                     # runner 自己也维护一份历史但不暴露 —— 必须自己镜像才能重启
                     history.append({"role": "assistant", "content": message.content})

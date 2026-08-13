@@ -36,7 +36,10 @@ async def run() -> int:
     settings = WorkerSettings()
 
     pool = await create_pool(settings.database_url)
-    redis = create_redis(settings.redis_url, db=DB_PUBSUB)
+    # REDIS_URL 为空 = 开发期无 Redis：checkpointer 退化为进程内（见 checkpointer.py），
+    # span processor 跳过进度流 publish。span 仍然写 Postgres，所以成本核算与
+    # §3.6 预算熔断不受影响 —— 丢的只有 §9 的那一行实时状态流。
+    redis = create_redis(settings.redis_url, db=DB_PUBSUB) if settings.redis_url else None
 
     span_processor = await init_tracing(
         pool,
@@ -72,7 +75,8 @@ async def run() -> int:
         report = await orchestrator.run_once()
     finally:
         span_processor.shutdown()
-        await redis.aclose()
+        if redis is not None:
+            await redis.aclose()
         await pool.close()
 
     log.info("terminal states total=%d (assertable, §3.1.3)", report.terminal_total())

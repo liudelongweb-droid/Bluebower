@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import re
 from typing import TYPE_CHECKING, Any, Protocol
 
 import asyncpg
@@ -34,12 +36,52 @@ DB_CHECKPOINT = 1
 安全 FLUSHDB 而不炸掉 SSE 通道 —— 内存是共享的，所以不隔离容量。"""
 
 
+def normalize_dsn_for_asyncpg(dsn: str) -> str:
+    """剥掉 SQLAlchemy 的驱动前缀，并把 `ssl=` 归一化成 `sslmode=`。
+
+    **两个生态对 TLS 参数的叫法不同，而同一个 `DATABASE_URL` 被两边共用**：
+
+      asyncpg      认 `sslmode=require`；给 `ssl=require` 会把它当作**服务器运行时
+                   参数**去 SET，报 `CantChangeRuntimeParamError: parameter "ssl"
+                   cannot be changed now`
+      SQLAlchemy   认 `ssl=require`；给 `sslmode=require` 直接
+                   `TypeError: connect() got an unexpected keyword argument 'sslmode'`
+
+    Azure 门户复制出来的连接串用的是 `sslmode=` —— 照抄进 .env 的话应用能跑但
+    `alembic upgrade head` 当场挂。所以两侧各归一化一次，让两种写法都不出错。
+    """
+    dsn = dsn.replace("postgresql+asyncpg://", "postgresql://")
+    return re.sub(r"([?&])ssl=", r"\1sslmode=", dsn)
+
+
+async def _register_json_codec(conn: Any) -> None:
+    """让 JSONB 列在 Python 侧是 dict/list，而不是 str。
+
+    **asyncpg 默认把 json/jsonb 原样当文本收发** —— 不注册 codec 的话
+    `repo.current_preference()` 里的 `{**row["payload"]}` 会抛
+    `TypeError: 'str' object is not a mapping`，而 §9 的看板路由
+    `list(r["red_flags"] or [])` 会静默地按字符逐个拆开。
+
+    编码器带 `default=str`：span 的 attributes 里可能有 datetime 之类
+    不可直接序列化的值，宁可降级成字符串也不要让整条 trace 写入失败。
+    """
+    for typename in ("json", "jsonb"):
+        await conn.set_type_codec(
+            typename,
+            encoder=lambda v: json.dumps(v, default=str),
+            decoder=json.loads,
+            schema="pg_catalog",
+        )
+
+
 async def create_pool(dsn: str, *, min_size: int = 2, max_size: int = 10) -> asyncpg.Pool:
-    """asyncpg 直连池。DSN 里的 `+asyncpg` 驱动前缀要剥掉（那是 SQLAlchemy 的写法）。"""
+    """asyncpg 直连池。`init` 在**每条新连接**上注册 JSON codec（池会复用连接，
+    所以不能只在第一条上设）。"""
     return await asyncpg.create_pool(
-        dsn.replace("postgresql+asyncpg://", "postgresql://"),
+        normalize_dsn_for_asyncpg(dsn),
         min_size=min_size,
         max_size=max_size,
+        init=_register_json_codec,
     )
 
 

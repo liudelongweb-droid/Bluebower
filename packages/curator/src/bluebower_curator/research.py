@@ -52,7 +52,7 @@ def _user_prompt(state: CandidateState) -> str:
     focus = ", ".join(triage.focus_areas) if triage else "（无特定方向）"
 
     return f"""## 要解释的矛盾
-要价 vs 区域同户型中位价：{div.asking_vs_median_pct:+.1f}%
+要价 vs 区域同户型中位价：{div.median_delta_text}
 区域趋势：{div.trend_direction}
 挂牌天数 / 区域中位：{div.days_on_market_vs_median:.2f}
 divergence_score：{div.divergence_score}
@@ -129,3 +129,4 @@ def _to_report(listing_id: str, message: Any) -> ResearchReport:
             findings=[Finding(claim=text[:2000], source="research_agent", confidence="medium")],
             confidence="medium",
         )
+

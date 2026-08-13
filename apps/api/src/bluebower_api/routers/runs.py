@@ -67,6 +67,12 @@ async def progress(redis: RedisDep, settings: SettingsDep) -> EventSourceRespons
     """
 
     async def event_stream() -> AsyncIterator[dict[str, str]]:
+        if redis is None:
+            # 开发期无 Redis：发一条说明后正常收流，而不是 500 或空转。
+            # 前端的 `subscribeProgress` 只监听 `span` 事件，所以这条用 `notice`
+            # 事件类型 —— 它会被静默忽略，页面停在「等待事件…」而不是报错。
+            yield {"event": "notice", "data": '{"detail":"REDIS_URL unset — 进度流已禁用"}'}
+            return
         async for payload in progress_subscriber(redis, settings.progress_channel):
             yield {"event": "span", "data": payload}
 

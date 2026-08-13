@@ -8,16 +8,19 @@
 from __future__ import annotations
 
 import functools
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
+from contextlib import contextmanager
 from typing import Any, ParamSpec, TypeVar
 
 from opentelemetry.trace import SpanKind, Status, StatusCode
 
 from . import attributes as A
+from .ambient import bind_ids
 from .setup import tracer
 
 P = ParamSpec("P")
 R = TypeVar("R")
+
 
 
 def node_span(name: str) -> Callable[[Callable[P, Awaitable[R]]], Callable[P, Awaitable[R]]]:
@@ -51,24 +54,35 @@ def node_span(name: str) -> Callable[[Callable[P, Awaitable[R]]], Callable[P, Aw
     return decorator
 
 
-def candidate_span(run_id: str, listing_id: str, lane: str, reuse_reason: str):
+@contextmanager
+def candidate_span(run_id: str, listing_id: str, lane: str, reuse_reason: str) -> Iterator[Any]:
     """一个候选 = 一棵子树的根（§6.2）。由外层 dispatch 循环开启。
 
-    返回 context manager；调用方 `with candidate_span(...) as span:` 后再 ainvoke 图。
+    ⚠️ **必须用 `@contextmanager` 包一层，不能"先 `__enter__()` 再把对象返回"**。
+    `start_as_current_span` 给的是 `contextlib` 生成器式的 context manager，
+    首次 `__enter__` 会 `del self.args/kwds/func`；调用方再 `with` 一次就会
+    `AttributeError: '_AgnosticContextManager' object has no attribute 'args'`，
+    并连带把 OTel 的 context token 泄漏到另一个 Context
+    （`ValueError: <Token ...> was created in a different Context`）。
     """
-    span_cm = tracer().start_as_current_span(f"candidate({listing_id})", kind=SpanKind.INTERNAL)
-    span = span_cm.__enter__()
-    span.set_attribute(A.RUN_ID, run_id)
-    span.set_attribute(A.LISTING_ID, listing_id)
-    span.set_attribute(A.LANE, lane)
-    span.set_attribute(A.REUSE_REASON, reuse_reason)
-    return span_cm
+    # bind_ids 让 processor 能给 `llm.*` span 补上 run_id —— 那些 span 自己没有，
+    # 而它们是唯一带成本的（见 ambient.py）。
+    with (
+        bind_ids(run_id, listing_id),
+        tracer().start_as_current_span(f"candidate({listing_id})", kind=SpanKind.INTERNAL) as span,
+    ):
+        span.set_attribute(A.RUN_ID, run_id)
+        span.set_attribute(A.LISTING_ID, listing_id)
+        span.set_attribute(A.LANE, lane)
+        span.set_attribute(A.REUSE_REASON, reuse_reason)
+        yield span
 
 
-def tool_span(tool_name: str):
+@contextmanager
+def tool_span(tool_name: str) -> Iterator[Any]:
     """Research Agent 的工具调用子 span。由 Anthropic wrapper 内部开启。"""
-    cm = tracer().start_as_current_span(f"tool.{tool_name}", kind=SpanKind.INTERNAL)
-    span = cm.__enter__()
-    span.set_attribute(A.GEN_AI_OPERATION_NAME, A.Operation.EXECUTE_TOOL)
-    span.set_attribute(A.GEN_AI_TOOL_NAME, tool_name)
-    return cm
+    with tracer().start_as_current_span(f"tool.{tool_name}", kind=SpanKind.INTERNAL) as span:
+        span.set_attribute(A.GEN_AI_OPERATION_NAME, A.Operation.EXECUTE_TOOL)
+        span.set_attribute(A.GEN_AI_TOOL_NAME, tool_name)
+        yield span
+

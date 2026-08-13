@@ -75,17 +75,19 @@ class StalenessConfig:
     """存量 lane 每轮取 top N，不追求一轮补完。"""
 
 
-def _pg_interval(td: timedelta) -> str:
-    return f"{int(td.total_seconds())} seconds"
-
-
 async def find_stale(conn: SqlConn, cfg: StalenessConfig | None = None) -> list[StaleCandidate]:
-    """这条查询用 raw SQL —— ORM 表达 LATERAL + GREATEST 得不偿失。"""
+    """这条查询用 raw SQL —— ORM 表达 LATERAL + GREATEST 得不偿失。
+
+    ⚠️ 两个 interval 参数**直接传 `timedelta`**，不要转成 `'600 seconds'` 这类字符串。
+    SQL 里的 `$1::interval` 让 asyncpg 把参数类型推断为 interval，而它走二进制协议、
+    原生编码 `datetime.timedelta`；喂字符串会得到
+    `DataError: 'str' object has no attribute 'days'`（那是 psycopg 的文本协议写法）。
+    """
     cfg = cfg or StalenessConfig()
     rows = await conn.fetch(
         STALENESS_SQL,
-        _pg_interval(cfg.debounce),
-        _pg_interval(cfg.score_ttl),
+        cfg.debounce,
+        cfg.score_ttl,
         cfg.backfill_limit,
     )
 

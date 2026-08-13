@@ -75,7 +75,7 @@ red flags：{", ".join(research.red_flags) or "（无）"}
 {"拍卖日：" + listing.auction_date.isoformat() if listing.auction_date else ""}
 
 ## 量化矛盾（代码算好）
-要价 vs 区域同户型中位价：{div.asking_vs_median_pct:+.1f}%
+要价 vs 区域同户型中位价：{div.median_delta_text}
 {avm}
 区域四季度趋势：{div.trend_direction}
 挂牌天数 / 区域中位：{div.days_on_market_vs_median:.2f}
@@ -117,3 +117,4 @@ async def valuation_node(
     if comparisons:
         result = result.model_copy(update={"comparisons": comparisons})
     return {"result": result}  # type: ignore[return-value]
+

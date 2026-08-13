@@ -41,7 +41,8 @@ class ApiSettings(BaseSettings):
 @dataclass(slots=True)
 class AppState:
     pool: asyncpg.Pool
-    redis: Redis
+    redis: Redis | None
+    """None = 开发期无 Redis。唯一消费者是 §9 的 SSE 进度流（routers/runs.py）。"""
     repo: Repo
     queue: Queue
     settings: ApiSettings
@@ -51,7 +52,9 @@ class AppState:
 async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     settings = ApiSettings()
     pool = await create_pool(settings.database_url)
-    redis = create_redis(settings.redis_url, db=DB_PUBSUB)
+    # REDIS_URL 为空 = 开发期无 Redis。只影响 §9 的 SSE 进度流（它是 pub/sub 的
+    # 唯一消费者）；看板、偏好、评估三条读路径全走 Postgres，不受影响。
+    redis = create_redis(settings.redis_url, db=DB_PUBSUB) if settings.redis_url else None
     queue = build_queue(
         pool,
         settings.service_bus_connection_string or None,
@@ -64,7 +67,8 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     try:
         yield
     finally:
-        await redis.aclose()
+        if redis is not None:
+            await redis.aclose()
         await pool.close()
 
 
@@ -88,7 +92,7 @@ def get_settings(state: Annotated[AppState, Depends(_state)]) -> ApiSettings:
     return state.settings
 
 
-def get_redis(state: Annotated[AppState, Depends(_state)]) -> Redis:
+def get_redis(state: Annotated[AppState, Depends(_state)]) -> Redis | None:
     return state.redis
 
 
@@ -96,4 +100,4 @@ RepoDep = Annotated[Repo, Depends(get_repo)]
 PoolDep = Annotated[asyncpg.Pool, Depends(get_pool)]
 QueueDep = Annotated[Queue, Depends(get_queue)]
 SettingsDep = Annotated[ApiSettings, Depends(get_settings)]
-RedisDep = Annotated[Redis, Depends(get_redis)]
+RedisDep = Annotated[Redis | None, Depends(get_redis)]

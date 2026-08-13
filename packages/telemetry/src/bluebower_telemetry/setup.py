@@ -32,12 +32,15 @@ _TRACER_NAME = "bluebower"
 
 async def init_tracing(
     pool: asyncpg.Pool,
-    redis: Redis,
+    redis: Redis | None,
     *,
     service_name: str = "bluebower",
     otlp_endpoint: str | None = None,
 ) -> PostgresRedisSpanProcessor:
     """返回主 processor —— 调用方需要它的 `flush()`（预算熔断前必调）。
+
+    `redis=None`（开发期无 Redis）只关掉进度流 publish，span 仍然写 Postgres ——
+    成本核算与预算熔断读的是 Postgres，不受影响。
 
     `otlp_endpoint` 非空时注册第二个 sink（开发期 Phoenix / 生产 Langfuse）。
     双 sink 是同一份 span 数据两个出口，不需要 ETL。

@@ -15,11 +15,13 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from opentelemetry.context import Context
 from opentelemetry.sdk.trace import ReadableSpan, Span, SpanProcessor
 
+from .ambient import ambient_ids
 from .attributes import PAYLOAD_INPUT, PAYLOAD_KEYS, PAYLOAD_OUTPUT
 
 if TYPE_CHECKING:
@@ -42,6 +44,35 @@ def _hex(value: int | None, width: int) -> str | None:
     return format(value, f"0{width}x") if value else None
 
 
+def _ts(nanos: int | None) -> datetime | None:
+    """OTel 的 `span.start_time` / `end_time` 是**自 epoch 的纳秒整数**，不是 datetime。
+
+    列是 timestamptz，直接塞整数会让**每一条 span 都写不进去**：
+    `DataError: expected a datetime.date or datetime.datetime instance, got 'int'`。
+    而 span 同时承担 usage metering —— 全部写失败意味着 `run_cost` 恒为 0，
+    §3.6 的预算熔断永远不触发，静默烧钱。
+    """
+    return datetime.fromtimestamp(nanos / 1_000_000_000, tz=UTC) if nanos else None
+
+
+def _as_json(value: Any) -> Any:
+    """JSONB 列现在由连接上的 JSON codec 序列化（见 db.py），所以这里要交**对象**。
+
+    payload 是 `anthropic_client._truncate()` 产出的 JSON **文本**，且超过 100k 时
+    会被截断 —— 截断后的字符串不再是合法 JSON，直接入库会被 Postgres 拒绝。
+    所以解析失败时包进 `{"raw": ...}`：宁可留一份不可解析但可读的记录，
+    也不要整条 span 写不进去（span 同时承担 usage metering，丢了成本就统计不全）。
+    """
+    if value is None or isinstance(value, dict | list):
+        return value
+    if isinstance(value, str):
+        try:
+            return json.loads(value)
+        except ValueError:
+            return {"raw": value}
+    return {"raw": str(value)}
+
+
 class PostgresRedisSpanProcessor(SpanProcessor):
     """on_end 是同步的，而写库是异步的 —— 用队列桥接。
 
@@ -52,15 +83,22 @@ class PostgresRedisSpanProcessor(SpanProcessor):
     def __init__(
         self,
         pool: asyncpg.Pool,
-        redis: Redis,
+        redis: Redis | None,
         *,
         channel: str = "bluebower:progress",
         queue_size: int = 2048,
     ) -> None:
+        """`redis=None` = 开发期无 Redis：只写 Postgres，跳过进度流 publish。
+
+        不这么做的话每条 span 都会刷一个 `ConnectionRefusedError` 堆栈 ——
+        而 span 写入本身是成功的（publish 在 INSERT 之后），于是噪音会淹没真实错误。
+        """
         self._pool = pool
         self._redis = redis
         self._channel = channel
-        self._queue: asyncio.Queue[ReadableSpan] = asyncio.Queue(maxsize=queue_size)
+        self._queue: asyncio.Queue[tuple[ReadableSpan, tuple[str | None, str | None]]] = (
+            asyncio.Queue(maxsize=queue_size)
+        )
         self._loop = asyncio.get_running_loop()
         self._drain_task = self._loop.create_task(self._drain(), name="span-drain")
         self._stopped = False
@@ -76,8 +114,11 @@ class PostgresRedisSpanProcessor(SpanProcessor):
     def on_end(self, span: ReadableSpan) -> None:
         if self._stopped:
             return
+        # ⚠️ ambient id **必须在这里读**，不能留到 `_write`。`on_end` 与 span 结束在
+        # 同一个 context（contextvar 还是对的）；`_write` 跑在 drain 任务里，那是
+        # 另一个 context，读到的会是默认值 (None, None)。
         try:
-            self._queue.put_nowait(span)
+            self._queue.put_nowait((span, ambient_ids()))
         except asyncio.QueueFull:
             # 宁可丢一条 span 也不阻塞 agent 主循环。丢弃要记账 —— 静默丢失
             # 会让 Cost Agent 的成本统计偏低而无人知晓。
@@ -104,15 +145,15 @@ class PostgresRedisSpanProcessor(SpanProcessor):
     # ------------------------------------------------------------ 内部
     async def _drain(self) -> None:
         while True:
-            span = await self._queue.get()
+            span, ids = await self._queue.get()
             try:
-                await self._write(span)
+                await self._write(span, ids)
             except Exception:
                 log.exception("failed to persist span name=%s", span.name)
             finally:
                 self._queue.task_done()
 
-    async def _write(self, span: ReadableSpan) -> None:
+    async def _write(self, span: ReadableSpan, ids: tuple[str | None, str | None]) -> None:
         raw: dict[str, Any] = dict(span.attributes or {})
 
         # 大 payload 挑出来写专门的 JSONB 列 —— OTel attribute 只能放标量。
@@ -138,17 +179,18 @@ class PostgresRedisSpanProcessor(SpanProcessor):
             _hex(ctx.span_id, 16),
             _hex(parent.span_id if parent else None, 16),
             _hex(ctx.trace_id, 32),
-            attrs.get("bluebower.run_id"),
-            attrs.get("bluebower.listing_id"),
+            # span 自己的 attribute 优先；`llm.*` span 没有，用 ambient 兜底
+            attrs.get("bluebower.run_id") or ids[0],
+            attrs.get("bluebower.listing_id") or ids[1],
             span.name,
-            span.start_time,
-            span.end_time,
+            _ts(span.start_time),
+            _ts(span.end_time),
             latency_ms,
             span.status.status_code.name,
             span.status.description,
-            json.dumps(attrs, default=str),
-            payload_in if isinstance(payload_in, str) else json.dumps(payload_in, default=str),
-            payload_out if isinstance(payload_out, str) else json.dumps(payload_out, default=str),
+            attrs,
+            _as_json(payload_in),
+            _as_json(payload_out),
         )
 
         async with self._pool.acquire() as conn:
@@ -156,12 +198,15 @@ class PostgresRedisSpanProcessor(SpanProcessor):
 
         # publish 只给「运行进度流」用（§9 的一行状态流），不是完整轨迹树 ——
         # 轨迹树由 Langfuse 承担（§6.4 双 sink）。所以这里只发轻量摘要。
+        if self._redis is None:
+            return
         await self._redis.publish(
             self._channel,
             json.dumps(
                 {
-                    "run_id": attrs.get("bluebower.run_id"),
-                    "listing_id": attrs.get("bluebower.listing_id"),
+                    # 与 INSERT 用同一套兜底，否则进度流里的 llm 事件也没有归属
+                    "run_id": attrs.get("bluebower.run_id") or ids[0],
+                    "listing_id": attrs.get("bluebower.listing_id") or ids[1],
                     "span": span.name,
                     "status": span.status.status_code.name,
                     "latency_ms": latency_ms,
@@ -170,3 +215,4 @@ class PostgresRedisSpanProcessor(SpanProcessor):
                 default=str,
             ),
         )
+

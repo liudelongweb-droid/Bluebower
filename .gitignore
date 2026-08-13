@@ -42,6 +42,13 @@ kubeconfig*
 data/vic-sales-raw/
 *.xls
 *.xlsx
+
+# 手动另存的房源页面。**绝不提交** —— 那是第三方站点的内容，
+# 本地当测试 fixture 用没问题，进版本库就变成转载了（§2.2）。
+# 从中提取出的结构化字段同理：可以进 data/，不进 git。
+data/rea-raw/
+data/listings-raw/
+*_files/
 # 但 golden fixture 必须提交 —— schema 自愈的回归测试依赖它
 !eval/fixtures/**/*.xls
 !eval/fixtures/**/*.xlsx

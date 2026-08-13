@@ -56,7 +56,7 @@ class Listing(Base):
     __tablename__ = "listing"
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
-    source: Mapped[str] = mapped_column(String(32), default="domain_api")
+    source: Mapped[str] = mapped_column(String(32), default="domain_api", server_default="domain_api")
     source_id: Mapped[str] = mapped_column(String(64))
     address: Mapped[str] = mapped_column(Text)
     suburb: Mapped[str] = mapped_column(String(64), index=True)
@@ -71,8 +71,16 @@ class Listing(Base):
     latitude: Mapped[float | None] = mapped_column(Float)
     longitude: Mapped[float | None] = mapped_column(Float)
 
-    status: Mapped[str] = mapped_column(String(16), default="still_listed", index=True)
-    """§5.1.3：只有 still_listed 进重评集合。sold 不删 —— 它是 eval 的标签源。"""
+    status: Mapped[str] = mapped_column(
+        String(16), default="still_listed", server_default="still_listed", index=True
+    )
+    """§5.1.3：只有 still_listed 进重评集合。sold 不删 —— 它是 eval 的标签源。
+
+    ⚠️ **`default=` 不够，必须同时给 `server_default=`。** 本项目所有写入都是裸 SQL，
+    而 `default=` 是 SQLAlchemy 的 Python 侧默认值，只在 ORM 插入时生效 ——
+    裸 SQL 的 INSERT 若省略该列，拿到的是 NULL 而不是默认值。
+    `candidate_state.retry_count` 就是这么炸的（NotNullViolationError）。
+    """
 
     first_seen_at: Mapped[datetime] = mapped_column()
     last_seen_at: Mapped[datetime] = mapped_column()
@@ -157,7 +165,7 @@ class ResearchReportRow(Base):
     listing_snapshot_id: Mapped[int] = mapped_column(ForeignKey("listing_snapshot.id"))
     """绑定到具体快照 —— 房源变了则这份调研也失效。"""
     payload: Mapped[JsonDict] = mapped_column()
-    degraded: Mapped[bool] = mapped_column(Boolean, default=False)
+    degraded: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
 
 
 class ListingValuation(Base):
@@ -203,7 +211,9 @@ class CandidateStateRow(Base):
     state: Mapped[str] = mapped_column(String(24), index=True)
     lane: Mapped[str] = mapped_column(String(16))
     updated_at: Mapped[datetime] = mapped_column()
-    retry_count: Mapped[int] = mapped_column(Integer, default=0)
+    retry_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    """`mark_state` 的 INSERT 不列这一列（ON CONFLICT 分支才读它做 +1），
+    所以必须有 **DB 侧**默认值 —— 见 `Listing.status` 的说明。"""
     detail: Mapped[str | None] = mapped_column(Text)
 
 

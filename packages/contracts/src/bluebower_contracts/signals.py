@@ -19,14 +19,43 @@ class DivergenceSignal(BaseModel):
     该数字在看板与 eval 中本来就要用，且保证决策可审计（数字与理由并列可查）。
     """
 
-    asking_vs_median_pct: float
-    """要价相对同区同户型中位价的偏离。政府数据永远可得，所以此字段非 Optional。"""
+    asking_vs_median_pct: float | None = None
+    """要价相对同区同户型中位价的偏离。**无要价时为 None，不是 0.0。**
+
+    ⚠️ 曾经这里是必填 `float`，理由写的是「政府数据永远可得」—— 那句话说的是
+    **中位价**永远可得，漏掉了**要价**可能缺失：拍卖市场大量房源以
+    "Expressions of Interest" / "Contact agent" 挂牌，根本不公开数字。
+
+    旧实现在这种情况下填 0.0，与「要价恰好等于中位价」完全无法区分 —— 一个
+    「数据缺失」被伪装成了「定价精准贴合市场」这一强信号。真实数据上线后
+    Valuation Agent 自己指出了这一点：
+
+      > 表面 divergence_score 0.011、要价 vs 中位价 +0.0% 是**伪信号**……
+      > 极可能是系统在缺失报价时以区域中位价自身作占位相减的产物
+
+    模型抓住了，但不能指望它每次都抓住 —— 缺失就该显式表达为缺失。
+    """
     asking_vs_avm_pct: float | None = None
     """⚠️ 依赖 Domain Price Estimation package，可能不可得。见 MarketContext.domain_avm_estimate。"""
     trend_direction: TrendDirection
     days_on_market_vs_median: float
     divergence_score: float
-    """触发 Research 的阈值依据。Triage（§3.1.1）拿它 + 描述原文做判断。"""
+    """触发 Research 的阈值依据。Triage（§3.1.1）拿它 + 描述原文做判断。
+
+    ⚠️ 缺失维度贡献 0，与「该维度无偏离」在分数上同形。所以低分有两种含义
+    （贴合市场 / 没有证据），判读时必须同时看各字段是否为 None。
+    """
+
+    @property
+    def median_delta_text(self) -> str:
+        """给 prompt 用的渲染。三个 agent 共用一处，保证措辞一致。
+
+        缺失时**明确说出「无公开报价」**而不是显示 0% 或留空 —— 模型需要知道
+        这是证据缺口，否则会把它当成「定价精准」这个正向信号来推理。
+        """
+        if self.asking_vs_median_pct is None:
+            return "无公开报价（Expressions of Interest / 联系中介），无法计算偏离"
+        return f"{self.asking_vs_median_pct:+.1f}%"
 
 
 class TerminalState(StrEnum):

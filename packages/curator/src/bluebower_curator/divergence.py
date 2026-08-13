@@ -75,7 +75,9 @@ def compute_divergence(
     asking = listing.asking_price
     median = market.vic_median_price
 
-    asking_vs_median = ((asking - median) / median) if asking else 0.0
+    # ⚠️ 无要价 ⇒ None，**不能填 0.0**。0.0 与「要价恰好等于中位价」不可区分，
+    # 会把「数据缺失」伪装成「定价精准贴合市场」这个强信号（见 DivergenceSignal 的说明）。
+    asking_vs_median = ((asking - median) / median) if asking else None
 
     # AVM 可能不可得（Price Estimation 是 Domain 的独立 package）。
     # None 时 §2.3 退化为「要价 vs 政府基线 + Research 调研发现」——
@@ -98,15 +100,20 @@ def compute_divergence(
 
     # divergence_score：各信号绝对偏离的加权和。阈值化后作为 Triage 的输入之一。
     # 刻意简单且可解释 —— 它要出现在看板上并被人核对。
+    # 缺失项贡献 0 —— 但那表示「这一维没有证据」，不是「这一维没有偏离」。
+    # 二者在 score 上同形，所以 Triage 必须同时看 `asking_vs_median_pct is None`
+    # 才能区分「定价贴合市场」和「根本没有报价」。
     score = (
-        abs(asking_vs_median) * 2.0
+        (abs(asking_vs_median) * 2.0 if asking_vs_median is not None else 0.0)
         + (abs(asking_vs_avm) * 1.5 if asking_vs_avm is not None else 0.0)
         + abs(trend) * 1.0
         + max(0.0, dom_ratio - 1.0) * 0.5
     )
 
     return DivergenceSignal(
-        asking_vs_median_pct=round(asking_vs_median * 100, 1),
+        asking_vs_median_pct=(
+            round(asking_vs_median * 100, 1) if asking_vs_median is not None else None
+        ),
         asking_vs_avm_pct=round(asking_vs_avm * 100, 1) if asking_vs_avm is not None else None,
         trend_direction=direction,
         days_on_market_vs_median=round(dom_ratio, 2),
