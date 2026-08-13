@@ -1,0 +1,57 @@
+#!/bin/sh
+# Reject CJK characters in commit messages. See CLAUDE.md > Language.
+#
+# ⚠️ This hook is currently the ONLY enforcement. It is opt-in per clone and
+# `--no-verify` bypasses it, so treat it as a fast local reminder, not a gate.
+# There is no server-side check yet: the repo lives on Azure DevOps, but the only
+# CI config in the tree is `.github/workflows/*` — GitHub Actions never run on an
+# ADO repo, so nothing in this repo has ever been enforced automatically. Adding
+# `azure-pipelines.yml` would make lint, types, tests, and this rule real gates.
+#
+# Enable in a fresh clone (required — hooksPath is per-clone git config, not
+# something the repo can set for you):
+#     git config core.hooksPath .githooks
+#
+# ⚠️ Uses perl, not `grep -P`. Git Bash starts with an empty locale (LANG and
+# LC_ALL unset), so grep processes input as bytes and `\x{4E00}` fails with
+# "character value in \x{} is too large" — which, combined with `grep -q`, looks
+# exactly like "no match". A validator that silently passes everything is worse
+# than none. perl's -CSD decodes UTF-8 explicitly and \p{Han} is locale-independent.
+#
+# Non-CJK non-ASCII (em dashes, arrows, accented latin) is deliberately allowed —
+# the rule is about language, not about ASCII purity.
+
+set -e
+
+msg_file="$1"
+[ -f "$msg_file" ] || exit 0
+
+# Drop comment lines and the `git commit -v` diff below the scissors line; a
+# verbose commit's diff can legitimately contain CJK from source comments.
+body=$(sed -e '/^# ------------------------ >8 ------------------------$/,$d' \
+           -e '/^#/d' "$msg_file")
+
+# Han ideographs, kana, CJK punctuation （）「」、。, fullwidth forms ，：！？
+offending=$(printf '%s\n' "$body" | perl -CSD -ne '
+    print "$.: $_" if /[\p{Han}\p{Hiragana}\p{Katakana}\x{3000}-\x{303F}\x{FF00}-\x{FFEF}]/
+' | head -5)
+
+if [ -n "$offending" ]; then
+    cat >&2 <<EOF
+
+  Commit message contains CJK characters.
+
+  This project writes commit messages, PR titles, and PR descriptions in
+  English (CLAUDE.md > Language). Source comments and docstrings may stay in
+  Chinese — this check only looks at the commit message.
+
+  Offending lines:
+$(printf '%s\n' "$offending" | sed 's/^/    /')
+
+  Rewrite the message in English and commit again.
+
+EOF
+    exit 1
+fi
+
+exit 0

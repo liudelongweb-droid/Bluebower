@@ -1,0 +1,96 @@
+# BlueBower
+
+Melbourne property intelligence — multi-source signal reconciliation. A uv workspace:
+`packages/` are libraries, `apps/` are deployable units.
+
+Design docs live in [`document/design/`](document/design/). Code comments reference
+them as `design.md §3.1.4`; the mapping from section number to file is in
+[`design.md`](design.md). Those references are still valid — the split deliberately
+did not renumber.
+
+## Language
+
+**The dividing line is the audience, not the file type: anything that faces
+outward is English; anything written for the repo owner may be Chinese.**
+
+| English | Chinese allowed |
+|---|---|
+| Commit messages, PR titles and descriptions, branch names | Source comments and docstrings |
+| Frontend UI strings | Design docs in `document/design/` |
+| Agent prompts — and therefore the `fit_rationale` / `value_rationale` they produce, which the board displays | Operator-facing log output in `scripts/` |
+| Model-facing data that reaches a prompt: `UserPreference.negative_constraints`, `ValuationRubric.prompt` and `anchors` | |
+
+That last row is easy to miss. Those fields live in the database but are
+interpolated into prompts, so they are prompt text and follow the prompt rule.
+
+Existing Chinese comments and docstrings stay — they carry the reasoning behind
+non-obvious decisions and are worth more than uniformity.
+
+A `commit-msg` hook rejects CJK in commit messages. Nothing enforces the rest.
+
+## Checks
+
+Enable the hooks once per clone — `core.hooksPath` is local git config, so the repo
+cannot set it for you:
+
+```bash
+git config core.hooksPath .githooks
+```
+
+| Hook | Runs | Why only this |
+|---|---|---|
+| `pre-commit` | `ruff check` + `ruff format --check` on staged `*.py` | Tens of ms. pyright (10-30s) and pytest (needs Postgres) would get bypassed with `--no-verify`. |
+| `commit-msg` | CJK rejection | See Language. |
+
+⚠️ **There is no server-side gate.** The repo is on Azure DevOps, but the only CI
+config in the tree is `.github/workflows/` — GitHub Actions never run on an ADO
+repo, so ruff, pyright, and pytest have never been enforced on any PR. Hooks are
+opt-in per clone and `--no-verify` bypasses them. Adding `azure-pipelines.yml` is
+the missing piece.
+
+## Running things
+
+`uv` may not be on `PATH` in Git Bash (WinGet writes the registry, not the current
+shell). Full path:
+`$LOCALAPPDATA/Microsoft/WinGet/Packages/astral-sh.uv_Microsoft.Winget.Source_8wekyb3d8bbwe/uv.exe`
+
+```bash
+uv sync --all-packages
+
+uv run alembic -c packages/memory/alembic.ini upgrade head   # schema
+uv run python scripts/bootstrap_local.py                     # queue table + seed
+uv run bluebower-worker                                      # one orchestrator run
+uv run uvicorn bluebower_api.main:app --port 8000            # API
+cd apps/web && npm run dev                                   # UI on :5173, proxies /api
+```
+
+Config comes from `.env` (gitignored). `REDIS_URL` may be empty — the checkpointer
+falls back to in-process and the SSE progress stream is disabled, but spans still
+reach Postgres so cost accounting and the budget breaker keep working.
+
+## Pull requests
+
+`main` is protected; every change lands through a PR. See the `create-pr` skill for
+the full flow, the squash-merge rebase trap, and MCP authentication.
+
+## Data sources
+
+Adopted: Domain API, Victorian Property Sales Report, City of Melbourne Open Data.
+
+**Never fetch `realestate.com.au` or `property.com.au` programmatically.**
+Their ToS forbids automated access, the sites are behind Kasada, and REA has
+litigated against scrapers ([`document/design/01-data-sources.md`](document/design/01-data-sources.md) §2.2).
+Listing pages saved manually by a human in a browser are fine to parse —
+`scripts/parse_rea_saved.py` only ever reads local files. Saved pages stay out of
+git (`data/rea-raw/` is ignored); do not commit third-party listing content.
+
+## Conventions
+
+- **SQLAlchemy defines tables; queries are raw asyncpg SQL.** A consequence people
+  miss: `default=` on a column is a Python-side ORM default and never fires. Use
+  `server_default=` or the column is NULL on insert.
+- **Model calls go through `InstrumentedAnthropic`**, never the raw SDK — that
+  wrapper is where cost, tokens, and cache-hit attribution are recorded.
+- **Structured output and tool loops must stream.** `max_tokens` above ~16k makes
+  the SDK refuse a non-streaming request *before sending it*.
+- Numeric work stays in code; models explain the numbers, they do not compute them.

@@ -1,0 +1,166 @@
+---
+name: create-pr
+description: Commit the current work and open a pull request against main on Azure DevOps. Use whenever the user asks to push, commit, ship, or raise a PR — main is a protected branch, so a direct push always fails and a PR is the only path.
+---
+
+# Creating a pull request
+
+`main` is **protected** on this repo. A direct push is rejected with:
+
+```
+TF402455: Pushes to this branch are not permitted; you must use a pull request to update this branch.
+```
+
+So every change lands through a PR. Never try `git push origin HEAD:main` and report
+failure — go straight to the PR flow below.
+
+## Repository facts
+
+| | |
+|---|---|
+| Host | Azure DevOps (`dev.azure.com`) |
+| Organization | `DemoProjects2026` |
+| Project | `BlueBower` |
+| Repository | `BlueBower` |
+| Default branch | `main` (protected) |
+| Merge style | **Squash** — see "After a merge" below |
+
+## Language rule
+
+**PR titles, PR descriptions, and commit messages are English.** No CJK characters.
+See `CLAUDE.md` for the project-wide rule; a `commit-msg` hook and a CI job enforce
+the commit-message half mechanically.
+
+Write the description as prose that explains *why*, not a changelog of *what* — the
+diff already says what changed. Lead with the outcome. Call out anything a reviewer
+would otherwise have to rediscover: non-obvious constraints, failure modes you hit,
+decisions that look arbitrary without context.
+
+## Steps
+
+### 1. Check the working tree and branch state
+
+```bash
+git status --short
+git fetch origin --prune
+git log --oneline origin/main..HEAD    # what this PR would contain
+git log --oneline HEAD..origin/main    # what you are missing
+```
+
+**Before committing, confirm no secrets are staged.** `.env` is gitignored; verify
+with `git check-ignore -v .env`. Saved third-party pages (`data/rea-raw/`) are
+gitignored too — they must never be committed.
+
+### 2. Rebase onto `origin/main` if you are behind
+
+`main` merges are **squashed**, so after your previous PR merges, your local commits
+still exist as distinct objects while `main` has one squashed commit containing the
+same content. Rebasing normally would replay commits whose content is already there.
+
+Replay only the commits *after* the last already-merged one:
+
+```bash
+git rebase --onto origin/main <last-already-merged-sha> HEAD
+```
+
+⚠️ `git rebase --onto ... HEAD` can leave you on a **detached HEAD**. Check with
+`git branch --show-current` afterwards; if empty, move the branch pointer:
+
+```bash
+git branch -f <branch> HEAD && git checkout <branch>
+```
+
+⚠️ **Never run `git reset --hard` without first confirming which branch you are on.**
+A `git checkout` that aborts (because of uncommitted changes) leaves you on the old
+branch, and a following `reset --hard` then rewrites *that* branch instead.
+
+### 3. Commit
+
+Branch naming: `feat/<topic>`, `fix/<topic>`, `chore/<topic>`.
+
+```bash
+git checkout -b feat/<topic> origin/main   # or commit on the existing branch
+git add -A
+git commit -F- <<'EOF'
+<type>: <english subject line>
+
+<English body: why, not what. Wrap at ~80 columns.>
+
+Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
+EOF
+```
+
+### 4. Push
+
+```bash
+git push -u origin <branch>
+```
+
+### 5. Open the PR
+
+**Preferred — the Azure DevOps MCP server**, if its tools are loaded. Call
+`repo_pull_request_write`:
+
+```json
+{
+  "action": "create",
+  "project": "BlueBower",
+  "repositoryId": "BlueBower",
+  "sourceRefName": "refs/heads/<branch>",
+  "targetRefName": "refs/heads/main",
+  "title": "<english title>",
+  "description": "<english markdown, max 4000 chars>",
+  "isDraft": false
+}
+```
+
+`description` is capped at **4000 characters** — truncate before sending, or the
+call is rejected.
+
+**Fallback — the MCP tools are not loaded.** Do not just hand the user a link if a
+PAT is available; drive the server over stdio yourself. See
+`references/manual-mcp.md` in this skill directory for a working script and the
+exact JSON-RPC handshake.
+
+**Last resort** — no PAT available. Give the user the link:
+
+```
+https://dev.azure.com/DemoProjects2026/BlueBower/_git/BlueBower/pullrequestcreate?sourceRef=<branch>&targetRef=main
+```
+
+## Authentication
+
+The MCP server is configured in `.mcp.json` with `-a pat`. Three things people get
+wrong:
+
+1. **`PERSONAL_ACCESS_TOKEN` must be `base64(":" + PAT)`** — with a **leading colon**.
+   `dist/index.js` decodes it, splits on `:`, and drops the first field, so plain
+   `base64(PAT)` silently eats the token's first segment and auth fails with no
+   useful error.
+2. **Entra auth (`-a azcli` / `-a interactive`) does not work on this org.** It is
+   backed by a personal Microsoft account, so Entra identities never materialize
+   (`AadUserStateException`), and the MCP server's app registration rejects personal
+   accounts outright. PAT is the only working method here.
+3. **Valid domains are `repositories`, `pipelines`, `work`** — `builds` is not a
+   domain name; passing it is silently dropped with one line on stderr.
+
+## After a merge
+
+`main` moves forward with a **squashed** commit. Sync and clean up:
+
+```bash
+git checkout main && git pull
+git branch -d <merged-branch>
+```
+
+The remote branch is deleted automatically by the merge.
+
+## Common failures
+
+| Symptom | Cause |
+|---|---|
+| `TF402455` | Direct push to `main`. Use a PR. |
+| `Updates were rejected because a pushed branch tip is behind` | `main` moved (a PR merged). Fetch and rebase per step 2. |
+| `Failed request: (401)` | `PERSONAL_ACCESS_TOKEN` unset or missing the leading colon. |
+| `Identity ... has not been materialized` | Using Entra auth. Switch to `-a pat`. |
+| PR create returns a validation error | `description` over 4000 chars. |

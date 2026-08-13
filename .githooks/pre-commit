@@ -1,0 +1,58 @@
+#!/bin/sh
+# Lint staged Python before the commit is created. See CLAUDE.md > Checks.
+#
+# Only ruff runs here. pyright (10-30s) and pytest (needs Postgres) belong in CI —
+# a pre-commit hook that takes ten seconds is a hook people bypass with
+# `--no-verify`, which costs more than it saves. ruff on the staged subset is
+# tens of milliseconds.
+#
+# ⚠️ Same caveat as commit-msg: opt-in per clone, bypassable. Real enforcement
+# needs a server-side pipeline, which this repo does not have yet — the CI in
+# `.github/workflows/` never runs because the remote is Azure DevOps.
+#
+# Enable in a fresh clone:
+#     git config core.hooksPath .githooks
+
+set -e
+
+staged=$(git diff --cached --name-only --diff-filter=ACM -- '*.py')
+[ -n "$staged" ] || exit 0
+
+# Locate uv. Git Bash usually starts with a PATH that predates the WinGet install,
+# so fall back to the known location rather than failing the commit over it.
+if command -v uv >/dev/null 2>&1; then
+    uv=uv
+elif [ -x "$LOCALAPPDATA/Microsoft/WinGet/Packages/astral-sh.uv_Microsoft.Winget.Source_8wekyb3d8bbwe/uv.exe" ]; then
+    uv="$LOCALAPPDATA/Microsoft/WinGet/Packages/astral-sh.uv_Microsoft.Winget.Source_8wekyb3d8bbwe/uv.exe"
+else
+    echo "  pre-commit: uv not found, skipping ruff. Install uv or run 'uv run ruff check .' by hand." >&2
+    exit 0
+fi
+
+# ⚠️ ruff reads the WORKING TREE, not the index. If a staged file also has
+# unstaged edits, what ruff sees is not what is being committed. The rigorous fix
+# is `git stash push --keep-index` around the check, but a failed `stash pop`
+# can lose work — not a trade worth making inside a commit hook. Warn instead,
+# and let CI be the authority on the committed tree.
+partial=$(git diff --name-only -- $staged)
+if [ -n "$partial" ]; then
+    echo "  pre-commit: these files have unstaged edits — ruff is checking the" >&2
+    echo "              working tree, not exactly what you are committing:" >&2
+    printf '%s\n' "$partial" | sed 's/^/                /' >&2
+fi
+
+echo "  pre-commit: ruff on $(printf '%s\n' "$staged" | wc -l | tr -d ' ') staged file(s)"
+
+if ! "$uv" run ruff check $staged; then
+    echo "" >&2
+    echo "  ruff check failed. Fix, or run: uv run ruff check --fix $staged" >&2
+    exit 1
+fi
+
+if ! "$uv" run ruff format --check $staged; then
+    echo "" >&2
+    echo "  ruff format check failed. Run: uv run ruff format $staged" >&2
+    exit 1
+fi
+
+exit 0
