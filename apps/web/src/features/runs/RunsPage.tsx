@@ -42,24 +42,27 @@ export function RunsPage() {
           disabled={trigger.isPending}
           className="rounded bg-slate-800 px-3 py-1.5 text-sm text-white disabled:opacity-50"
         >
-          {trigger.isPending ? "入队中…" : "立即运行"}
+          {trigger.isPending ? "Enqueuing…" : "Run now"}
         </button>
         <p className="text-xs text-neutral-500">
           {/* §8.2 统一执行路径：这个按钮只往队列发消息，worker 是唯一执行入口 */}
-          只入队；worker 是唯一执行入口（定时触发走同一个队列）
+          Enqueues only; the worker is the sole execution path (scheduled triggers
+          go through the same queue)
         </p>
         {trigger.data && (
           <span className="font-mono text-xs text-neutral-600">
-            {trigger.data.run_id} · {trigger.data.enqueued} 条
+            {trigger.data.run_id} · {trigger.data.enqueued} queued
           </span>
         )}
       </section>
 
       <section>
-        <h2 className="mb-2 text-sm font-semibold">实时进度</h2>
+        <h2 className="mb-2 text-sm font-semibold">Live progress</h2>
         <div className="h-64 overflow-auto rounded border border-neutral-200 bg-neutral-950 p-3 font-mono text-xs text-neutral-200">
           {lines.length === 0 && (
-            <p className="text-neutral-500">等待事件…（worker 运行时会推送）</p>
+            <p className="text-neutral-500">
+              Waiting for events… (pushed while the worker runs)
+            </p>
           )}
           {lines.map((line, i) => (
             <div key={i} className="whitespace-nowrap">
@@ -80,18 +83,18 @@ export function RunsPage() {
       </section>
 
       <section>
-        <h2 className="mb-2 text-sm font-semibold">历史运行</h2>
+        <h2 className="mb-2 text-sm font-semibold">Run history</h2>
         <div className="overflow-x-auto">
           <table className="w-full min-w-[520px] text-sm">
             <thead className="text-left text-xs text-neutral-500">
               <tr>
                 <th className="py-1">run</th>
-                <th>时间</th>
-                <th>成本</th>
+                <th>Started</th>
+                <th>Cost</th>
                 <th>SCORED</th>
                 <th>DEGRADED</th>
                 <th>DEFERRED</th>
-                <th>轨迹</th>
+                <th>Trace</th>
               </tr>
             </thead>
             <tbody className="font-mono">

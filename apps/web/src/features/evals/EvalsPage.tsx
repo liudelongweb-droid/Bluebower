@@ -27,20 +27,21 @@ export function EvalsPage() {
   return (
     <div className="space-y-8">
       <section>
-        <h2 className="mb-1 text-sm font-semibold">消融实验</h2>
+        <h2 className="mb-1 text-sm font-semibold">Ablation study</h2>
         <p className="mb-3 text-xs text-neutral-500">
-          质量与成本并列 —— 「固定深度 vs 冲突驱动深度」是 agent 属性最直接的量化证据
+          Quality alongside cost — "fixed depth vs conflict-driven depth" is the most
+          direct quantitative evidence that this behaves as an agent
         </p>
         <div className="overflow-x-auto">
           <table className="w-full min-w-[560px] text-sm">
             <thead className="text-left text-xs text-neutral-500">
               <tr>
-                <th className="py-1">变体</th>
+                <th className="py-1">Variant</th>
                 <th>precision@10 (fit)</th>
                 <th>precision@10 (value)</th>
                 <th>Spearman</th>
-                <th>平均成本</th>
-                <th>调研触发率</th>
+                <th>Avg cost</th>
+                <th>Research rate</th>
               </tr>
             </thead>
             <tbody className="font-mono">
@@ -57,7 +58,7 @@ export function EvalsPage() {
               {(ablations.data ?? []).length === 0 && (
                 <tr>
                   <td colSpan={6} className="py-3 text-neutral-400">
-                    尚无消融数据 —— 阶段 7 产出
+                    No ablation data yet — produced in phase 7
                   </td>
                 </tr>
               )}
@@ -67,9 +68,12 @@ export function EvalsPage() {
       </section>
 
       <section>
-        <h2 className="mb-1 text-sm font-semibold">precision@10 时间序列（双轴）</h2>
+        <h2 className="mb-1 text-sm font-semibold">
+          precision@10 over time (dual axis)
+        </h2>
         <p className="mb-3 text-xs text-neutral-500">
-          按 rubric 版本着色 —— 否则曲线跳变分不清是模型变好了还是 rubric 换了
+          Coloured by rubric version — otherwise a jump in the curve is
+          indistinguishable between "the model got better" and "the rubric changed"
         </p>
         <div className="h-56 w-full overflow-x-auto">
           <ResponsiveContainer width="100%" height="100%" minWidth={360}>
@@ -85,20 +89,21 @@ export function EvalsPage() {
       </section>
 
       <section>
-        <h2 className="mb-1 text-sm font-semibold">每轮成本与缓存命中率</h2>
+        <h2 className="mb-1 text-sm font-semibold">Per-run cost and cache hit rate</h2>
         <p className="mb-3 text-xs text-neutral-500">
-          命中率是 §13 最大降本杠杆的健康指标 —— 接近 0 说明缓存前缀被污染了
+          The hit rate is the health metric for §13's biggest cost lever — near zero
+          means the cache prefix has been polluted
         </p>
         <div className="overflow-x-auto">
           <table className="w-full min-w-[520px] text-sm">
             <thead className="text-left text-xs text-neutral-500">
               <tr>
                 <th className="py-1">run</th>
-                <th>候选数</th>
-                <th>成本</th>
-                <th>输入 tok</th>
-                <th>输出 tok</th>
-                <th>缓存命中率</th>
+                <th>Candidates</th>
+                <th>Cost</th>
+                <th>Input tok</th>
+                <th>Output tok</th>
+                <th>Cache hit rate</th>
               </tr>
             </thead>
             <tbody className="font-mono">

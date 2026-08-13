@@ -19,7 +19,7 @@ export function ListingsPage() {
     queryFn: () => api.listings({ sort }),
   });
 
-  if (isLoading) return <p className="text-sm text-neutral-500">加载中…</p>;
+  if (isLoading) return <p className="text-sm text-neutral-500">Loading…</p>;
   if (error) return <p className="text-sm text-red-600">{String(error)}</p>;
 
   return (
@@ -35,7 +35,7 @@ export function ListingsPage() {
                 : "bg-neutral-100 text-neutral-700 hover:bg-neutral-200"
             }`}
           >
-            {{ fit: "按契合度", value: "按划算度", newest: "按最新" }[s]}
+            {{ fit: "By fit", value: "By value", newest: "Newest" }[s]}
           </button>
         ))}
       </div>
@@ -58,7 +58,7 @@ function ListingRow({ listing }: { listing: ListingCard }) {
         <h3 className="font-medium">
           {listing.address}
           <span className="ml-2 text-sm font-normal text-neutral-500">
-            {listing.beds} 卧 · {listing.baths} 卫 · {listing.property_type}
+            {listing.beds} bed · {listing.baths} bath · {listing.property_type}
           </span>
         </h3>
         {/* 两个分数正交，必须分开展示 —— 一套房可以「很划算但户型一般」 */}
@@ -87,23 +87,24 @@ function ListingRow({ listing }: { listing: ListingCard }) {
         onClick={() => setOpen((v) => !v)}
         className="mt-2 text-xs text-slate-600 underline"
       >
-        {open ? "收起理由" : "查看理由"}
+        {open ? "Hide rationale" : "Show rationale"}
       </button>
 
       {open && (
         <div className="mt-2 space-y-2 text-sm text-neutral-700">
           <p>
-            <strong>契合度：</strong>
+            <strong>Fit: </strong>
             {listing.fit_rationale}
           </p>
           <p>
-            <strong>划算度：</strong>
+            <strong>Value: </strong>
             {listing.value_rationale}
           </p>
           <footer className="text-xs text-neutral-400">
             {/* 归因字段 —— 让用户知道这个分数是按哪一版偏好/rubric 算的 */}
-            偏好 v{listing.preference_version} · rubric {listing.rubric_version.slice(0, 8)} ·
-            置信 {listing.confidence} · 挂牌 {listing.days_on_market} 天
+            Preference v{listing.preference_version} · rubric{" "}
+            {listing.rubric_version.slice(0, 8)} · confidence {listing.confidence} ·{" "}
+            {listing.days_on_market} days on market
           </footer>
         </div>
       )}

@@ -54,7 +54,10 @@ class DivergenceSignal(BaseModel):
         这是证据缺口，否则会把它当成「定价精准」这个正向信号来推理。
         """
         if self.asking_vs_median_pct is None:
-            return "无公开报价（Expressions of Interest / 联系中介），无法计算偏离"
+            return (
+                "no public asking price (Expressions of Interest / contact agent) "
+                "— deviation cannot be computed"
+            )
         return f"{self.asking_vs_median_pct:+.1f}%"
 
 

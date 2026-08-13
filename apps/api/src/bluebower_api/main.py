@@ -18,7 +18,8 @@ app = FastAPI(
     version="0.1.0",
     description=(
         "Melbourne property intelligence. "
-        "契约与前端 TS 类型同源 —— openapi-typescript 从本 schema 生成。"
+        "Contracts and the frontend TS types share one source — openapi-typescript "
+        "generates the latter from this schema."
     ),
     lifespan=lifespan,
     root_path="/api",

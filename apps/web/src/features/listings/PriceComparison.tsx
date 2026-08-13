@@ -29,8 +29,8 @@ interface PriceBar {
 export function PriceComparison({ listing }: { listing: ListingCard }) {
   const bars: PriceBar[] = (
     [
-      { name: "挂牌要价", value: listing.asking_price, fill: COLORS.asking },
-      { name: "区域中位价", value: listing.vic_median_price, fill: COLORS.median },
+      { name: "Asking", value: listing.asking_price, fill: COLORS.asking },
+      { name: "Suburb median", value: listing.vic_median_price, fill: COLORS.median },
       { name: "Domain AVM", value: listing.domain_avm_estimate, fill: COLORS.avm },
     ] satisfies Array<{ name: string; value: number | null; fill: string }>
   ).flatMap((b) => (b.value == null ? [] : [{ ...b, value: b.value }]));
@@ -38,7 +38,7 @@ export function PriceComparison({ listing }: { listing: ListingCard }) {
   if (bars.length < 2) {
     return (
       <p className="mt-2 text-xs text-neutral-400">
-        价格对比数据不足（需要至少两个来源）
+        Not enough price data to compare (at least two sources needed)
       </p>
     );
   }
@@ -48,19 +48,19 @@ export function PriceComparison({ listing }: { listing: ListingCard }) {
   return (
     <div className="mt-3">
       <div className="flex items-baseline gap-2 text-xs text-neutral-600">
-        <span>三源价格对比</span>
+        <span>Three-source price comparison</span>
         {delta != null && (
           <span
             className={
               delta > 0 ? "font-mono text-amber-700" : "font-mono text-emerald-700"
             }
           >
-            要价 vs 中位价 {delta > 0 ? "+" : ""}
+            Asking vs median {delta > 0 ? "+" : ""}
             {delta.toFixed(1)}%
           </span>
         )}
         {listing.domain_avm_estimate == null && (
-          <span className="text-neutral-400">· AVM 不可得</span>
+          <span className="text-neutral-400">· AVM unavailable</span>
         )}
       </div>
 

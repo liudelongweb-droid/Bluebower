@@ -26,7 +26,10 @@ class UserPreference(BaseModel):
     # ---- 软性权重（进 Valuation 的 rubric 前缀）----
     weights: dict[str, float] = Field(default_factory=dict)
     negative_constraints: list[str] = Field(default_factory=list)
-    """如 ["临主干道", "开放式厨房", "无自然采光"]。"""
+    """如 ["fronts a main road", "open-plan kitchen", "no natural light"]。
+
+    ⚠️ 这些字符串会被插进 Valuation 的 system 前缀，**是 prompt 文本，必须写英文**
+    （CLAUDE.md 语言规则）。"""
 
     # ---- 通知阈值（§5.1 两个正交的轴）----
     notify_fit_threshold: float = 80
@@ -55,5 +58,8 @@ class ValuationRubric(BaseModel):
     changed_at: datetime
     prompt: str
     anchors: dict[str, str] = Field(default_factory=dict)
-    """如 {"90": "满足全部硬性条件且通勤 <30min 且无 negative constraint",
-           "60": "满足硬性条件但有一项明显折扣"}。"""
+    """如 {"90": "meets every hard requirement, commute <30min, no negative constraint hit",
+           "60": "meets the hard requirements but with one clear drawback"}。
+
+    ⚠️ `prompt` 与 `anchors` 都直接进 Valuation 的 system 前缀，
+    **是 prompt 文本，必须写英文**（CLAUDE.md 语言规则）。"""

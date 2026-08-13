@@ -44,52 +44,60 @@ def build_client_tools(repo: Repo) -> list[Any]:
 
     @beta_async_tool
     async def get_suburb_medians(suburb: str, property_type: str) -> str:
-        """维州政府发布的某 suburb 某户型的中位成交价与四季度趋势。
+        """Median sale price and four-quarter trend published by the Victorian
+        government for a given suburb and property type.
 
-        当任何论断依赖本地市场基线时调用 —— 例如判断要价是否偏离、
-        或判断区域走势是上升还是下跌。数据为季度聚合，非逐笔成交。
+        Call this whenever a claim depends on the local market baseline — for
+        example to judge whether an asking price deviates, or whether the suburb
+        is trending up or down. The data is quarterly aggregate, not individual
+        sales.
         """
         with tool_span("get_suburb_medians"):
             from bluebower_contracts import PropertyType
 
             ctx = await repo.market_context(suburb, PropertyType(property_type))
             return (
-                f"{suburb} / {property_type}：中位价 AUD {ctx.vic_median_price:,}，"
-                f"四季度趋势 {ctx.vic_median_trend_4q:+.1%}，"
-                f"基线发布于 {ctx.baseline_published_at:%Y-%m-%d}"
+                f"{suburb} / {property_type}: median AUD {ctx.vic_median_price:,}, "
+                f"four-quarter trend {ctx.vic_median_trend_4q:+.1%}, "
+                f"baseline published {ctx.baseline_published_at:%Y-%m-%d}"
             )
 
     @beta_async_tool
     async def get_school_zones(address: str) -> str:
-        """该地址所属的公立学校校区（primary / secondary）。
+        """The public school zones (primary / secondary) this address falls in.
 
-        当要价高于区域中位价且需要判断溢价是否由学区解释时调用。
+        Call this when the asking price is above the suburb median and you need
+        to judge whether the premium is explained by the school zone.
         """
         with tool_span("get_school_zones"):
             # TODO(data): Domain Schools Data 是独立 package；
             # 备选是维州教育部的 school zones 开放数据集。待 §14.1 确认后接入。
-            return f"（学区数据源待接入）address={address}"
+            return f"(school zone data source not yet connected) address={address}"
 
     @beta_async_tool
     async def get_planning_data(address: str) -> str:
-        """该地址的规划分区、覆盖层（heritage / development overlay）与临街道路等级。
+        """Planning zone, overlays (heritage / development) and the road class of
+        the street this address fronts.
 
-        当需要判断「临主干道」「规划中的开发」「遗产限制」这类 red flag 时调用。
+        Call this when you need to judge red flags such as "fronts a main road",
+        "planned development nearby" or "heritage restrictions".
         """
         with tool_span("get_planning_data"):
             # TODO(data): VicPlan / Vicmap Planning 开放数据。
-            return f"（规划数据源待接入）address={address}"
+            return f"(planning data source not yet connected) address={address}"
 
     @beta_async_tool
     async def get_transport_access(address: str) -> str:
-        """最近的火车站/电车站与步行距离，以及到 CBD 的通勤时间估计。
+        """Nearest train/tram stop with walking distance, plus an estimated
+        commute time to the CBD.
 
-        当偏好里包含通勤要求、或需要解释溢价/折价时调用。
+        Call this when the preferences include a commute requirement, or when you
+        need to explain a premium or a discount.
         """
         with tool_span("get_transport_access"):
             # TODO(data): PTV 开放数据 + earthdistance（§5.6 陷阱 2：
             # 距离是度量的，走真实距离而非 embedding）
-            return f"（交通数据源待接入）address={address}"
+            return f"(transport data source not yet connected) address={address}"
 
     return [get_suburb_medians, get_school_zones, get_planning_data, get_transport_access]
 

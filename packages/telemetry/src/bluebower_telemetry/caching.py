@@ -54,37 +54,43 @@ def build_valuation_system(
 
 def _preference_profile(p: UserPreference) -> str:
     return (
-        f"# 买家画像（偏好版本 v{p.version}）\n"
-        f"预算：AUD {p.budget_min or 0:,}–{p.budget_max:,}\n"
-        f"最少 {p.min_beds} 卧 / {p.min_baths} 卫\n"
-        f"房型：{', '.join(p.property_types)}\n"
-        f"目标区域：{', '.join(p.target_suburbs)}\n"
-        f"权重：{p.weights}\n"
-        f"负向约束（命中即扣分并列入 red_flags）：{', '.join(p.negative_constraints) or '无'}\n"
+        f"# Buyer profile (preference version v{p.version})\n"
+        f"Budget: AUD {p.budget_min or 0:,}–{p.budget_max:,}\n"
+        f"At least {p.min_beds} bed / {p.min_baths} bath\n"
+        f"Property types: {', '.join(p.property_types)}\n"
+        f"Target suburbs: {', '.join(p.target_suburbs)}\n"
+        f"Weights: {p.weights}\n"
+        f"Negative constraints (each one hit costs points and goes into "
+        f"red_flags): {', '.join(p.negative_constraints) or 'none'}\n"
     )
 
 
 def _rubric_block(r: ValuationRubric) -> str:
-    anchors = "\n".join(f"  {score} 分 = {desc}" for score, desc in sorted(r.anchors.items()))
+    anchors = "\n".join(f"  {score} = {desc}" for score, desc in sorted(r.anchors.items()))
     return (
-        f"# 评分 rubric（version {r.version_hash}）\n"
+        f"# Scoring rubric (version {r.version_hash})\n"
         f"{r.prompt}\n\n"
-        f"## 分数锚点 —— 评分必须是绝对的，不是与本批其他房源相对的\n{anchors}\n\n"
-        "同一套房源在不同批次、不同轮次评出的分数必须可比：去重规则依赖"
-        "「分数较上次通知提高 +10」，且库中并存来自十几个批次的分数并被一起排序。\n"
+        "## Score anchors — scoring must be absolute, never relative to the "
+        f"other listings in this batch\n{anchors}\n\n"
+        "Scores for the same listing across different batches and different runs "
+        'must be comparable: the dedup rule depends on "score is +10 above the '
+        'last notification", and scores from a dozen batches coexist in the '
+        "database and get ranked together.\n"
     )
 
 
 def _market_baseline(m: MarketContext) -> str:
     avm = (
-        f"Domain AVM 估价：AUD {m.domain_avm_estimate:,}\n"
+        f"Domain AVM estimate: AUD {m.domain_avm_estimate:,}\n"
         if m.domain_avm_estimate is not None
-        else "Domain AVM：不可得（该 package 未启用）—— 依赖政府基线与调研发现作为对照源\n"
+        else "Domain AVM: unavailable (package not enabled) — rely on the "
+        "government baseline and the research findings as the comparison source\n"
     )
     return (
-        f"# {m.suburb} 市场基线（{m.property_type}）\n"
-        f"维州政府同区同户型中位价：AUD {m.vic_median_price:,}\n"
-        f"近四季度趋势：{m.vic_median_trend_4q:+.1%}\n"
+        f"# {m.suburb} market baseline ({m.property_type})\n"
+        f"Victorian government median for this suburb and property type: "
+        f"AUD {m.vic_median_price:,}\n"
+        f"Trend over the last four quarters: {m.vic_median_trend_4q:+.1%}\n"
         f"{avm}"
-        f"基线发布时间：{m.baseline_published_at:%Y-%m-%d}\n"
+        f"Baseline published: {m.baseline_published_at:%Y-%m-%d}\n"
     )

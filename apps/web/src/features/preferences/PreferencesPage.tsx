@@ -46,7 +46,7 @@ export function PreferencesPage() {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["preferences"] }),
   });
 
-  if (!data) return <p className="text-sm text-neutral-500">加载中…</p>;
+  if (!data) return <p className="text-sm text-neutral-500">Loading…</p>;
 
   const merged = { ...data, ...draft };
   const widened = merged.budget_max > data.budget_max || merged.min_beds < data.min_beds;
@@ -54,12 +54,13 @@ export function PreferencesPage() {
   return (
     <div className="max-w-xl space-y-6">
       <p className="text-xs text-neutral-500">
-        当前偏好版本 v{data.version}。保存后存量房源评分将失效并重新排队 ——
-        10 分钟 debounce 后生效，所以连续调整不会重复计费。
+        Current preference version v{data.version}. Saving invalidates the scores of
+        existing listings and requeues them — this takes effect after a 10-minute
+        debounce, so adjusting several times in a row is not billed repeatedly.
       </p>
 
       <Slider
-        label="预算上限 (AUD)"
+        label="Budget cap (AUD)"
         value={merged.budget_max}
         min={400_000}
         max={3_000_000}
@@ -68,7 +69,7 @@ export function PreferencesPage() {
         onChange={(budget_max) => setDraft((d) => ({ ...d, budget_max }))}
       />
       <Slider
-        label="最少卧室"
+        label="Minimum bedrooms"
         value={merged.min_beds}
         min={1}
         max={6}
@@ -77,7 +78,7 @@ export function PreferencesPage() {
         onChange={(min_beds) => setDraft((d) => ({ ...d, min_beds }))}
       />
       <Slider
-        label="通知阈值 · fit"
+        label="Notify threshold · fit"
         value={merged.notify_fit_threshold}
         min={50}
         max={100}
@@ -86,7 +87,7 @@ export function PreferencesPage() {
         onChange={(v) => setDraft((d) => ({ ...d, notify_fit_threshold: v }))}
       />
       <Slider
-        label="通知阈值 · value"
+        label="Notify threshold · value"
         value={merged.notify_value_threshold}
         min={50}
         max={100}
@@ -105,15 +106,17 @@ export function PreferencesPage() {
         >
           {widened ? (
             <>
-              <strong>这是一次放宽。</strong>
-              之前被硬过滤淘汰的房源会重新进入候选池，且它们**没有既有调研可复用** ——
-              这是最贵的重评方向，会消耗多轮预算逐步补完。
+              <strong>This is a widening.</strong> Listings previously eliminated by
+              the hard filter re-enter the candidate pool, and they have{" "}
+              <strong>no existing research to reuse</strong> — the most expensive
+              direction to re-score, worked through gradually across several runs
+              of budget.
             </>
           ) : (
             <>
-              <strong>这是一次收窄。</strong>
-              不合格的存量房源会被硬过滤免费清出（零模型成本），
-              只有仍合格的房源需要重跑 Valuation。
+              <strong>This is a narrowing.</strong> Listings that no longer qualify
+              are cleared out by the hard filter for free (zero model cost); only
+              the ones still qualifying need Valuation re-run.
             </>
           )}
         </div>
@@ -124,7 +127,7 @@ export function PreferencesPage() {
         disabled={save.isPending || Object.keys(draft).length === 0}
         className="rounded bg-slate-800 px-4 py-1.5 text-sm text-white disabled:opacity-40"
       >
-        {save.isPending ? "保存中…" : "保存（产生新版本）"}
+        {save.isPending ? "Saving…" : "Save (creates a new version)"}
       </button>
     </div>
   );

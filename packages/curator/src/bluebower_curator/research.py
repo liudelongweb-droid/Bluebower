@@ -28,20 +28,27 @@ log = logging.getLogger(__name__)
 WALL_CLOCK_TIMEOUT_S = 180.0
 """单房源墙钟超时。checkpoint 的 48h TTL 是这个数的约 1000 倍余量。"""
 
-_SYSTEM = """你在调查一套墨尔本房源，目标是**解释或推翻一个已量化的矛盾**。
+_SYSTEM = """You are investigating a Melbourne property listing. Your goal is to
+**explain or refute an already-quantified contradiction**.
 
-矛盾已由确定性代码算出并给你 —— 不要重算。你的任务是找出它的原因。
+The contradiction has been computed by deterministic code and handed to you — do
+not recompute it. Your task is to find out what causes it.
 
-## 何时停止
-当你能解释这个矛盾，或判断继续检索不会带来新信息时，**就停下来输出结论**。
-不要为了看起来勤奋而多调工具；也不要在证据不足时假装有结论 ——
-那种情况把疑问写进 unresolved_questions。
+## When to stop
+Once you can explain the contradiction, or you judge that further searching will
+not yield new information, **stop and output your conclusion**.
+Do not make extra tool calls to look diligent; and do not manufacture a
+conclusion when the evidence is thin — in that case write the open questions
+into unresolved_questions.
 
-## 输出要求
-每条 finding 必须带 source（URL 或工具名）—— 无法溯源的论断不要写。
-premium_attribution 只写你**有证据支持**的溢价解释。
-red_flags 写你发现的实质风险（临主干道、遗产限制、规划中的开发、结构问题暗示）。
-confidence 反映证据的充分程度，不是你的语气。
+## Output requirements
+Every finding must carry a source (URL or tool name) — do not write claims you
+cannot trace.
+premium_attribution: only explanations for the premium that you **have evidence
+for**.
+red_flags: the substantive risks you found (fronting a main road, heritage
+overlay, planned development nearby, hints of structural problems).
+confidence reflects how sufficient the evidence is, not how assertive you sound.
 """
 
 
@@ -49,25 +56,25 @@ def _user_prompt(state: CandidateState) -> str:
     listing = state["listing"]
     div = require_divergence(state)
     triage = state.get("triage")
-    focus = ", ".join(triage.focus_areas) if triage else "（无特定方向）"
+    focus = ", ".join(triage.focus_areas) if triage else "(no particular direction)"
 
-    return f"""## 要解释的矛盾
-要价 vs 区域同户型中位价：{div.median_delta_text}
-区域趋势：{div.trend_direction}
-挂牌天数 / 区域中位：{div.days_on_market_vs_median:.2f}
-divergence_score：{div.divergence_score}
+    return f"""## The contradiction to explain
+Asking vs suburb median for this property type: {div.median_delta_text}
+Suburb trend: {div.trend_direction}
+Days on market / suburb median: {div.days_on_market_vs_median:.2f}
+divergence_score: {div.divergence_score}
 
-## 分诊给出的关注方向
+## Focus areas from triage
 {focus}
-分诊理由：{triage.reason if triage else "—"}
+Triage reasoning: {triage.reason if triage else "—"}
 
-## 房源
-{listing.address}，{listing.suburb}
-{listing.beds} 卧 {listing.baths} 卫，类型 {listing.property_type}，土地 {listing.land_size_sqm or "未列出"} sqm
-要价：{f"AUD {listing.asking_price:,}" if listing.asking_price else listing.price_guide_text or "未标价"}
+## Listing
+{listing.address}, {listing.suburb}
+{listing.beds} bed, {listing.baths} bath; type {listing.property_type}; land {listing.land_size_sqm or "not listed"} sqm
+Asking: {f"AUD {listing.asking_price:,}" if listing.asking_price else listing.price_guide_text or "no price listed"}
 
-## 描述原文
-{listing.description or "（无描述）"}
+## Description (verbatim)
+{listing.description or "(no description)"}
 """
 
 
@@ -99,7 +106,7 @@ async def research_node(
             "research": ResearchReport(
                 listing_id=listing_id,
                 confidence="low",
-                unresolved_questions=["调研超时，未完成"],
+                unresolved_questions=["Research timed out before completing."],
                 degraded=True,
             ),
             "research_rounds": rounds + 1,
@@ -129,4 +136,3 @@ def _to_report(listing_id: str, message: Any) -> ResearchReport:
             findings=[Finding(claim=text[:2000], source="research_agent", confidence="medium")],
             confidence="medium",
         )
-

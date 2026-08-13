@@ -29,26 +29,32 @@ from bluebower_contracts import (
 )
 from bluebower_telemetry import ROUTES, InstrumentedAnthropic, attributes, node_span, tracer
 
-_SYSTEM = """你在为一个墨尔本买房者做房源分诊。
+_SYSTEM = """You are triaging property listings for a Melbourne home buyer.
 
-给你的数值信号**已由代码算好**——不要重新计算或质疑它们，直接使用。
-你的任务是判断：**这套房源里有没有数值信号解释不了的东西？**
+The numeric signals you are given are **already computed in code** — do not
+recompute or second-guess them, just use them.
+Your task is to judge: **is there anything in this listing that the numeric
+signals cannot explain?**
 
-触发调研（needs_research=true）的典型情形：
-- 描述里出现暗示特殊情况的措辞：deceased estate、sold as is、mortgagee in
-  possession、renovator's delight、development potential STCA、under instructions
-- 要价与区域中位价严重偏离，且描述里找不到明显理由
-- 描述刻意含糊、回避关键信息（未提朝向/未提土地/未提年代）
+Trigger research (needs_research=true) when, typically:
+- The description contains wording hinting at a special situation: deceased
+  estate, sold as is, mortgagee in possession, renovator's delight, development
+  potential STCA, under instructions
+- The asking price deviates sharply from the suburb median and the description
+  gives no obvious reason
+- The description is deliberately vague, dodging key facts (no aspect, no land
+  size, no era)
 
-**不要**触发调研的典型情形：
-- 偏离能被房源属性直接解释（大宅落在公寓为主的区、地块远大于中位）
-- 各项数值都在正常范围且描述平实完整
+Do **not** trigger research when, typically:
+- The deviation is directly explained by the listing's own attributes (a large
+  house in a suburb of apartments, a block far above the median size)
+- Every figure sits in a normal range and the description is plain and complete
 
-另外输出两个字段供检索层使用：
-- feature_tags：中性特征标签，**剥掉一切营销词汇**。
-  写 "north facing"、"period features"、"main road frontage"、"renovator"，
-  不写 "stunning"、"sought-after"、"entertainer's delight"
-- neutral_summary：一到两句中性描述，只保留可核查的事实
+Also emit two fields for the retrieval layer:
+- feature_tags: neutral feature labels, with **all marketing language stripped**.
+  Write "north facing", "period features", "main road frontage", "renovator";
+  not "stunning", "sought-after", "entertainer's delight"
+- neutral_summary: one or two neutral sentences keeping only checkable facts
 """
 
 
@@ -58,27 +64,27 @@ def _user_prompt(state: CandidateState, pref: UserPreference) -> str:
     market = state["market"]
 
     avm_line = (
-        f"要价 vs Domain AVM：{div.asking_vs_avm_pct:+.1f}%"
+        f"Asking vs Domain AVM: {div.asking_vs_avm_pct:+.1f}%"
         if div.asking_vs_avm_pct is not None
-        else "Domain AVM：不可得"
+        else "Domain AVM: unavailable"
     )
-    return f"""## 数值信号（代码算好，直接用）
-要价 vs {listing.suburb} 同户型中位价（AUD {market.vic_median_price:,}）：{div.median_delta_text}
+    return f"""## Numeric signals (computed in code — use as given)
+Asking vs {listing.suburb} median for this property type (AUD {market.vic_median_price:,}): {div.median_delta_text}
 {avm_line}
-区域四季度趋势：{div.trend_direction}（{market.vic_median_trend_4q:+.1%}）
-挂牌天数 / 区域中位：{div.days_on_market_vs_median:.2f}
-divergence_score：{div.divergence_score}
+Suburb four-quarter trend: {div.trend_direction} ({market.vic_median_trend_4q:+.1%})
+Days on market / suburb median: {div.days_on_market_vs_median:.2f}
+divergence_score: {div.divergence_score}
 
-## 房源
-{listing.address}，{listing.beds} 卧 {listing.baths} 卫 {listing.carspaces} 车位
-类型：{listing.property_type}，土地：{listing.land_size_sqm or "未列出"} sqm
-要价：{f"AUD {listing.asking_price:,}" if listing.asking_price else listing.price_guide_text or "未标价"}
+## Listing
+{listing.address} — {listing.beds} bed, {listing.baths} bath, {listing.carspaces} car
+Type: {listing.property_type}; land: {listing.land_size_sqm or "not listed"} sqm
+Asking: {f"AUD {listing.asking_price:,}" if listing.asking_price else listing.price_guide_text or "no price listed"}
 
-## 描述原文
-{listing.description or "（无描述）"}
+## Description (verbatim)
+{listing.description or "(no description)"}
 
-## 买家偏好摘要
-预算 AUD {pref.budget_min or 0:,}–{pref.budget_max:,}；负向约束：{", ".join(pref.negative_constraints) or "无"}
+## Buyer preference summary
+Budget AUD {pref.budget_min or 0:,}–{pref.budget_max:,}; negative constraints: {", ".join(pref.negative_constraints) or "none"}
 """
 
 
@@ -105,4 +111,3 @@ async def triage_node(
     span.end()
 
     return {"triage": decision}  # type: ignore[return-value]
-

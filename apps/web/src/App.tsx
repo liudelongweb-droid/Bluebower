@@ -11,10 +11,10 @@ import { RunsPage } from "./features/runs/RunsPage";
 import { AppLink, useCurrentPath, type AppRoute } from "./lib/navigation";
 
 const NAV: ReadonlyArray<{ to: AppRoute; label: string }> = [
-  { to: "/", label: "房源看板" },
-  { to: "/evals", label: "评估看板" },
-  { to: "/runs", label: "运行进度" },
-  { to: "/preferences", label: "偏好" },
+  { to: "/", label: "Listings" },
+  { to: "/evals", label: "Evals" },
+  { to: "/runs", label: "Runs" },
+  { to: "/preferences", label: "Preferences" },
 ];
 
 export function App() {

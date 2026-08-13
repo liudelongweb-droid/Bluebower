@@ -69,3 +69,7 @@ Thumbs.db
 # ───────────────────────────────── 本地覆盖
 docker-compose.override.yml
 infra/k8s/**/*.local.yaml
+
+# Claude Code 的 settings.local.json 是每台机器的私货：家目录绝对路径、
+# 本机 PowerShell 路径，还攒过 API key 片段。共享配置应放 .claude/settings.json。
+.claude/settings.local.json

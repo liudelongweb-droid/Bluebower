@@ -56,7 +56,7 @@ DEFAULT_URL = os.getenv(
 
 NOW = datetime.now(UTC)
 SEEDED_AT = NOW - timedelta(hours=2)  # ← 越过 10 分钟 debounce
-RUBRIC_HASH = "sha256:poc0001"
+RUBRIC_HASH = "sha256:poc0002"  # ← rubric 转英文，内容变了，hash 必须跟着变
 
 # ══════════════════════════════════════════════════════════ 偏好
 PREFERENCE = {
@@ -69,7 +69,12 @@ PREFERENCE = {
     "min_land_size_sqm": None,
     "blacklist_keywords": [],
     "weights": {"commute": 0.3, "land": 0.25, "condition": 0.25, "school": 0.2},
-    "negative_constraints": ["临主干道", "高压线 200m 内", "无车位"],
+    # 进 prompt 的数据 —— 按 CLAUDE.md 的语言规则必须是英文
+    "negative_constraints": [
+        "fronts a main road",
+        "within 200m of high-voltage power lines",
+        "no car space",
+    ],
     "notify_fit_threshold": 75,
     "notify_value_threshold": 70,
     "notify_score_delta": 10,
@@ -78,16 +83,19 @@ PREFERENCE = {
     "price_drop_abs_aud": 25_000,
 }
 
-RUBRIC_PROMPT = """按以下锚点绝对打分，不得相对于本批其他房源。
-fit_score 衡量与买家偏好的契合度，与价格无关；
-value_score 衡量相对市场证据的划算程度。两者正交，不可合并。"""
+# rubric 的 prompt 与 anchors 都会被插进 Valuation 的 system 前缀 —— 是 prompt 文本，故英文
+RUBRIC_PROMPT = """Score absolutely against the anchors below, never relative to
+the other listings in this batch.
+fit_score measures how well the property matches the buyer's preferences and is
+independent of price; value_score measures how good the price is against market
+evidence. The two are orthogonal and must not be merged."""
 
 RUBRIC_ANCHORS = {
-    "90": "满足全部硬性条件，通勤 <30min，无 negative constraint 命中，房况良好",
-    "75": "满足硬性条件，有一项明显不足（如单卫、需翻新、通勤偏远）",
-    "60": "满足硬性条件但有两项以上折扣，或存在一个未解决的 red flag",
-    "40": "勉强满足硬性条件，命中一项 negative constraint",
-    "20": "多项 negative constraint 命中，或证据严重不足",
+    "90": "Meets every hard requirement, commute <30min, no negative constraint hit, good condition",
+    "75": "Meets the hard requirements with one clear shortcoming (single bathroom, needs renovation, long commute)",
+    "60": "Meets the hard requirements but with two or more drawbacks, or one unresolved red flag",
+    "40": "Barely meets the hard requirements, hits one negative constraint",
+    "20": "Several negative constraints hit, or the evidence is seriously insufficient",
 }
 
 # ══════════════════════════════════════════════════════════ 市场基线（构造，非官方 VPSR）
@@ -103,6 +111,9 @@ BASELINES: dict[str, list[int]] = {
 
 # ══════════════════════════════════════════════════════════ 房源
 # 每条对应一种 divergence 情形 —— 让 Triage 的分诊决策有真实分歧可判。
+#
+# 下面按列对齐读起来才像张表，ruff 会把它拆成一行一个键（每条 11 行），故关掉格式化。
+# fmt: off
 LISTINGS: list[dict] = [
     {
         "id": "poc-0001", "address": "14 Spring St", "suburb": "Reservoir",
@@ -159,6 +170,7 @@ LISTINGS: list[dict] = [
         "agency": "Love & Co",
     },
 ]
+# fmt: on
 
 
 async def seed(conn: asyncpg.Connection) -> None:
@@ -192,7 +204,12 @@ async def seed(conn: asyncpg.Connection) -> None:
                          (suburb, property_type, quarter, median_price, sale_count, published_at)
                        VALUES ($1,$2,$3,$4,$5,$6)
                        ON CONFLICT (suburb, property_type, quarter) DO NOTHING""",
-                    suburb, ptype, quarter, int(price * factor), 40 + offset * 3, published,
+                    suburb,
+                    ptype,
+                    quarter,
+                    int(price * factor),
+                    40 + offset * 3,
+                    published,
                 )
                 rows += 1
     log.info("seeded market_baseline: %d rows", rows)
@@ -208,15 +225,27 @@ async def seed(conn: asyncpg.Connection) -> None:
                VALUES ($1,'seed',$1,$2,$3,NULL,$4,$5,$6,$7,$8,NULL,NULL,
                        'still_listed',$9,$10)
                ON CONFLICT (id) DO NOTHING""",
-            item["id"], item["address"], item["suburb"], item["beds"], item["baths"],
-            item["cars"], item["type"], item["land"], first_seen, NOW,
+            item["id"],
+            item["address"],
+            item["suburb"],
+            item["beds"],
+            item["baths"],
+            item["cars"],
+            item["type"],
+            item["land"],
+            first_seen,
+            NOW,
         )
         await conn.execute(
             """INSERT INTO listing_snapshot
                  (listing_id, snapshot_at, asking_price, price_guide_text, status,
                   description, agency, auction_date, next_inspection_at, change_kind)
                VALUES ($1,$2,$3,NULL,'still_listed',$4,$5,$6,NULL,'NEW')""",
-            item["id"], first_seen, item["price"], item["desc"], item["agency"],
+            item["id"],
+            first_seen,
+            item["price"],
+            item["desc"],
+            item["agency"],
             date.today() + timedelta(days=14),
         )
     log.info("seeded %d listings (+ snapshots)", len(LISTINGS))
