@@ -8,6 +8,8 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from bluebower_contracts import (
+    CriterionAssessment,
+    CriterionSet,
     Lane,
     MarketContext,
     NormalizedListing,
@@ -140,6 +142,93 @@ class Repo:
         return UserPreference.model_validate(
             {**row["payload"], "version": row["version"], "changed_at": row["changed_at"]}
         )
+
+    async def coordinates_for(self, listing_ids: list[str]) -> dict[str, tuple[float, float]]:
+        """批量取坐标。**一次查询，不是一房源一次。**
+
+        路由是按元素计费的矩阵查询，必须整批一起发；那就要求坐标也整批拿到。
+        缺坐标的房源不在返回值里 —— 调用方据此把 proximity / within_zone 记成
+        `UNKNOWN`，而不是拿一个假坐标去算。
+        """
+        if not listing_ids:
+            return {}
+        async with self._pool.acquire() as conn:
+            rows = await conn.fetch(
+                "SELECT id, latitude, longitude FROM listing "
+                "WHERE id = ANY($1::text[]) AND latitude IS NOT NULL AND longitude IS NOT NULL",
+                listing_ids,
+            )
+        return {r["id"]: (float(r["latitude"]), float(r["longitude"])) for r in rows}
+
+    async def current_criteria(self) -> CriterionSet | None:
+        """当前准则集。**没有配置时返回 None 而不是抛错。**
+
+        与 `current_preference` 的行为刻意不同：偏好是系统运行的前提（缺了连硬过滤
+        都做不了），而准则是叠加在上面的打分机制。既有部署没有准则集也应当照常跑完
+        一轮，只是不产出准则判定 —— 让新功能的缺席变成致命错误是没有道理的。
+        """
+        async with self._pool.acquire() as conn:
+            row = await conn.fetchrow(
+                "SELECT version, changed_at, payload FROM criterion_set "
+                "ORDER BY version DESC LIMIT 1"
+            )
+        if row is None:
+            return None
+        return CriterionSet.model_validate(
+            {
+                "version": row["version"],
+                "changed_at": row["changed_at"],
+                "criteria": row["payload"],
+            }
+        )
+
+    async def save_assessments(
+        self,
+        listing_id: str,
+        assessments: list[CriterionAssessment],
+        *,
+        run_id: str,
+        criterion_set_version: int,
+    ) -> None:
+        """写入一个房源的全部准则判定。
+
+        **先删后插**：判定是「这一版准则对这个房源的当前结论」，不是 append-only 的
+        事件流。同一准则集版本下重跑应当覆盖而非堆积 —— 否则 `GROUP BY criterion_key`
+        的覆盖率统计会把同一条准则数很多遍。跨版本的历史由
+        `criterion_set_version` 区分，仍然留着。
+        """
+        if not assessments:
+            return
+        now = datetime.now(UTC)
+        rows = [
+            (
+                listing_id,
+                run_id,
+                criterion_set_version,
+                item.criterion_key,
+                item.verdict.value,
+                item.score,
+                item.evidence,
+                now,
+            )
+            for item in assessments
+        ]
+        async with self._pool.acquire() as conn, conn.transaction():
+            await conn.execute(
+                "DELETE FROM criterion_assessment "
+                "WHERE listing_id = $1 AND criterion_set_version = $2",
+                listing_id,
+                criterion_set_version,
+            )
+            await conn.executemany(
+                """
+                INSERT INTO criterion_assessment (
+                    listing_id, run_id, criterion_set_version, criterion_key,
+                    verdict, score, evidence, assessed_at
+                ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+                """,
+                rows,
+            )
 
     async def current_rubric(self) -> ValuationRubric:
         async with self._pool.acquire() as conn:

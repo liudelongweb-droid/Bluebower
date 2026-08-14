@@ -1,0 +1,82 @@
+"""为一批候选组装 `DerivedFacts`。design.md §3.1 / §5。
+
+**为什么不在 `_dispatch` 里逐个候选做**：两个数据源的成本结构完全不同。
+
+  学区   本地点查，实测 0.2ms / 6 次 —— 逐个做无所谓
+  路由   矩阵接口**按元素计费**，一次请求覆盖全部候选 × 一个目的地
+
+逐个候选调路由不只是慢，是把 1 次请求变成 N 次，费用与延迟同步放大。所以整批
+在 dispatch 之前算好，再按 listing_id 分发下去。
+
+这也是「执行用代码」那条线的位置：查什么、查几次、查不到怎么办，全是确定性决策，
+不需要模型参与。
+"""
+
+from __future__ import annotations
+
+import logging
+
+import httpx
+from bluebower_collector import ZoneIndex, fetch_travel_matrix
+from bluebower_contracts import CriterionKind, CriterionSet, ProximityCriterion
+from bluebower_curator import DerivedFacts
+from bluebower_memory import Repo
+
+log = logging.getLogger(__name__)
+
+
+async def derive_facts(
+    repo: Repo,
+    criteria: CriterionSet,
+    listing_ids: list[str],
+    *,
+    zones: ZoneIndex | None = None,
+) -> dict[str, DerivedFacts]:
+    """整批候选 → 每个 listing_id 的 `DerivedFacts`。
+
+    没有坐标的房源仍然返回一个空 `DerivedFacts`：那样 proximity 与 within_zone
+    落在 `UNKNOWN` 上，而不是**从判定列表里消失** —— 后者会让
+    `aggregate_fit` 把那条准则当成「不存在」而非「判不了」，两者对分母的影响不同。
+    """
+    facts = {listing_id: DerivedFacts() for listing_id in listing_ids}
+
+    kinds = {c.kind for c in criteria.criteria}
+    needs_geo = bool(kinds & {CriterionKind.PROXIMITY, CriterionKind.WITHIN_ZONE})
+    if not needs_geo:
+        return facts
+
+    points = await repo.coordinates_for(listing_ids)
+    missing = len(listing_ids) - len(points)
+    if missing:
+        log.warning(
+            "%d/%d 个候选没有坐标 —— 它们的地理类准则将记为 UNKNOWN", missing, len(listing_ids)
+        )
+    if not points:
+        return facts
+
+    # ── 学区：本地点查
+    if zones is not None and CriterionKind.WITHIN_ZONE in kinds:
+        for listing_id, (latitude, longitude) in points.items():
+            hits = zones.lookup(latitude, longitude)
+            facts[listing_id].school_zones = [zone.school_name for zone in hits]
+            facts[listing_id].school_zone_year = hits[0].boundary_year if hits else None
+    elif CriterionKind.WITHIN_ZONE in kinds:
+        log.info("准则集含 within_zone 但未提供学区索引 —— 该准则将记为 UNKNOWN")
+
+    # ── 路由：每条 proximity 准则一次矩阵请求
+    proximity = [c for c in criteria.criteria if isinstance(c, ProximityCriterion)]
+    if proximity:
+        async with httpx.AsyncClient() as client:
+            for criterion in proximity:
+                quotes = await fetch_travel_matrix(client, points, criterion)
+                for listing_id, quote in quotes.items():
+                    facts[listing_id].travel_minutes[criterion.key] = quote.minutes
+                if quotes:
+                    log.info(
+                        "proximity %r: %d/%d 条候选取到行程时间",
+                        criterion.key,
+                        len(quotes),
+                        len(points),
+                    )
+
+    return facts

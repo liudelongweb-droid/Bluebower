@@ -56,7 +56,9 @@ class Listing(Base):
     __tablename__ = "listing"
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
-    source: Mapped[str] = mapped_column(String(32), default="domain_api", server_default="domain_api")
+    source: Mapped[str] = mapped_column(
+        String(32), default="domain_api", server_default="domain_api"
+    )
     source_id: Mapped[str] = mapped_column(String(64))
     address: Mapped[str] = mapped_column(Text)
     suburb: Mapped[str] = mapped_column(String(64), index=True)
@@ -103,7 +105,14 @@ class ListingSnapshot(Base):
     """§5.1.1 的输入源时间戳之一：`scored_at < listing_at` ⇒ 房源侧失效。"""
 
     asking_price: Mapped[int | None] = mapped_column(Integer)
-    price_guide_text: Mapped[str | None] = mapped_column(String(64))
+    price_guide_text: Mapped[str | None] = mapped_column(Text)
+    """中介的价格原文，**给模型看的那份**。
+
+    ⚠️ 曾经是 `String(64)`，实测装不下：EOI 房源的文案是「截止时间 + 指示价区间」
+    拼起来的，最长 91 字符（`Expressions of Interest Close Tue 18 Aug 3.00pm —
+    Indicative price: $2,100,000 - $2,300,000`）。这类文案没有可靠的长度上限 ——
+    中介想写多长就多长 —— 所以用 Text 而不是换一个更大的 varchar。
+    """
     status: Mapped[str] = mapped_column(String(16))
     description: Mapped[str | None] = mapped_column(Text)
     agency: Mapped[str | None] = mapped_column(String(128))
@@ -124,6 +133,59 @@ class UserPreferenceRow(Base):
     payload: Mapped[JsonDict] = mapped_column()
     """UserPreference 契约的 model_dump()。整块存 —— 偏好字段会频繁增删，
     拆列会让每次产品迭代都产生迁移。"""
+
+
+class CriterionSetRow(Base):
+    """用户自定义准则集（版本化）。契约见 `bluebower_contracts.criteria`。
+
+    **与 `user_preference` 分表而非塞进它的 payload**：两者的变更节奏不同。改一个
+    通知阈值不该让所有房源的准则判定失效，而增删一条准则必须让 fit_score 重算 ——
+    合表会把这两件事绑死，且 `eval_run.rubric_version` 再也分不清曲线跳变的来源。
+    """
+
+    __tablename__ = "criterion_set"
+
+    version: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    changed_at: Mapped[datetime] = mapped_column(index=True)
+    payload: Mapped[JsonList] = mapped_column()
+    """`CriterionSet.criteria` 的 model_dump()。整块存 —— 准则是**用户自定义**的，
+    条数与形状都不固定，拆列意味着每加一种准则类型就要迁移一次。"""
+
+
+class CriterionAssessmentRow(Base):
+    """单条准则对单个房源的判定。
+
+    **独立成表而不是塞进 `listing_valuation` 的 JSON**：eval 要按准则聚合 ——
+    「school 这条准则在多少房源上判不出来」「哪条准则的覆盖率最低」都是
+    `GROUP BY criterion_key` 的一句 SQL，而在 JSON 里做同样的事既慢又难读。
+    覆盖率本身是 §7 的指标之一。
+    """
+
+    __tablename__ = "criterion_assessment"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    listing_id: Mapped[str] = mapped_column(ForeignKey("listing.id"), index=True)
+    run_id: Mapped[str] = mapped_column(String(64), index=True)
+    criterion_set_version: Mapped[int] = mapped_column(Integer)
+    criterion_key: Mapped[str] = mapped_column(String(64), index=True)
+
+    verdict: Mapped[str] = mapped_column(String(12))
+    """satisfied / unsatisfied / unknown。"""
+    score: Mapped[float | None] = mapped_column(Float)
+    evidence: Mapped[str] = mapped_column(Text)
+    assessed_at: Mapped[datetime] = mapped_column()
+
+    __table_args__ = (
+        # 契约层的 `CriterionAssessment` 校验器已经拦过一次，但**本项目所有写入都是
+        # 裸 SQL**，绕过 Pydantic 轻而易举。把这条不变式钉在数据库上：
+        # UNKNOWN 表示「判不了」，它带分数就说明有人把「不知道」当成了一档分数，
+        # 而那正是 `aggregate_fit` 的归一化最不能容忍的事。
+        CheckConstraint(
+            "(verdict = 'unknown') = (score IS NULL)",
+            name="ck_assessment_unknown_has_no_score",
+        ),
+        Index("ix_assessment_listing_version", "listing_id", "criterion_set_version"),
+    )
 
 
 class ValuationRubricRow(Base):

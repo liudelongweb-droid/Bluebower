@@ -166,7 +166,9 @@ def upgrade() -> None:
         sa.ForeignKeyConstraint(["eval_run_id"], ["eval_run.id"]),
         sa.PrimaryKeyConstraint("id"),
     )
-    op.create_index(op.f("ix_eval_metric_eval_run_id"), "eval_metric", ["eval_run_id"], unique=False)
+    op.create_index(
+        op.f("ix_eval_metric_eval_run_id"), "eval_metric", ["eval_run_id"], unique=False
+    )
     op.create_table(
         "feedback",
         sa.Column("id", sa.BigInteger(), autoincrement=True, nullable=False),

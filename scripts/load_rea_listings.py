@@ -128,19 +128,39 @@ async def main() -> None:
     parser.add_argument("directory", type=Path)
     args = parser.parse_args()
 
-    best = {}
+    best: dict[str, NormalizedListing] = {}
+    skipped_related = 0
     for page in iter_listing_pages(args.directory):
         for listing in parse_saved_page(page):
+            # **只收主房源。**
+            #
+            # `relatedListings` 是 REA 的**推荐位** —— 站内导流的商业行为，不是市场
+            # 可比样本。它凭什么把这几套排在一起，我们不知道也不该假设。
+            #
+            # 数据上它们也确实是存根：没有描述、没有 geocode、没有
+            # `price.information`。Valuation 靠描述判 semantic 准则与 red flags，
+            # 地理类准则靠坐标，而市场基线走的是 `market_baseline`（VPSR），
+            # 根本不查 listing 表 —— 三条路它都喂不上。
+            #
+            # 收进来的代价是实打实的：它们在 commute / school / price 上全判不了，
+            # 于是退出归一化分母、躲掉这三条准则的扣分，反而**排到真实房源前面** ——
+            # 实测 541 Waverley 以 40% 覆盖率拿到 87.5 分登顶。
+            if not listing.description:
+                skipped_related += 1
+                continue
             prior = best.get(listing.source_id)
             if prior is None or len(listing.description or "") > len(prior.description or ""):
                 best[listing.source_id] = listing
-    log.info("解析出 %d 条房源", len(best))
+    log.info("解析出 %d 条主房源（跳过 %d 条 related 存根）", len(best), skipped_related)
     await _enrich_land_size(best)
 
     pool = await create_pool(os.environ["DATABASE_URL"])
     async with pool.acquire() as conn, conn.transaction():
-        # 顺序有讲究：外键指向 listing，先清引用方
+        # 顺序有讲究：外键指向 listing，先清引用方。
+        # ⚠️ 新增带 FK 的表时必须同步加进这个列表 —— `criterion_assessment` 就是
+        # 漏了一次，重跑时报 ForeignKeyViolationError 而不是无声出错，算是走运。
         for table in (
+            "criterion_assessment",
             "listing_valuation",
             "research_report",
             "candidate_state",

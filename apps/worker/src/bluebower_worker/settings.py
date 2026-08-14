@@ -20,6 +20,11 @@ class WorkerSettings(BaseSettings):
     # 不要为了调试重放拉长它 —— 那个需求由 §5.1 的存量重评覆盖，数据在领域表里。
     checkpoint_ttl_hours: int = 48
 
+    school_zones_zip: str = "data/school-zones/school_zones.zip"
+    """学区边界 ZIP（CC BY 4.0）。**文件不存在时 within_zone 准则记 UNKNOWN，
+    不报错** —— 11MB 的第三方数据不进版本库，缺它不该让整轮跑不起来。
+    取得方式见 packages/collector/school_zones.py 的 download_dataset。"""
+
     incremental_batch_size: int = 32
     backfill_limit: int = 200
 

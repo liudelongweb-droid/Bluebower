@@ -19,15 +19,17 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
+from bluebower_collector import ZoneIndex
 from bluebower_contracts import (
     CandidateState,
+    CriterionSet,
     Lane,
     StaleCandidate,
     TerminalState,
     UserPreference,
     ValuationRubric,
 )
-from bluebower_curator import passes_hard_filter
+from bluebower_curator import DerivedFacts, evaluate_deterministic, passes_hard_filter
 from bluebower_memory import (
     Queue,
     Repo,
@@ -39,6 +41,7 @@ from bluebower_telemetry import InstrumentedAnthropic, PostgresRedisSpanProcesso
 from langgraph.checkpoint.base import BaseCheckpointSaver
 
 from .checkpointer import build_checkpointer
+from .derive import derive_facts
 from .graph import build_graph, thread_id
 
 log = logging.getLogger(__name__)
@@ -79,6 +82,7 @@ class Orchestrator:
         redis_url: str,
         checkpoint_ttl_hours: int = 48,
         backfill_limit: int = 200,
+        zones: ZoneIndex | None = None,
     ) -> None:
         self._repo = repo
         self._queue = queue
@@ -89,6 +93,9 @@ class Orchestrator:
         self._redis_url = redis_url
         self._ttl_hours = checkpoint_ttl_hours
         self._backfill_limit = backfill_limit
+        self._zones = zones
+        """学区索引由装配层加载（数据文件不进版本库）。为 None 时 within_zone
+        准则记 `UNKNOWN` —— 缺一份可选数据不该让整轮跑不起来。"""
 
     async def run_once(self, run_id: str | None = None) -> RunReport:
         run_id = run_id or f"run_{datetime.now(UTC):%Y%m%dT%H%M%S}_{uuid.uuid4().hex[:6]}"
@@ -110,6 +117,19 @@ class Orchestrator:
 
         # ❸ ─────────────────────────────── 排序：lane 优先，lane 内按陈旧时长
         candidates = sort_for_dispatch(candidates)
+
+        # ❸' ────────────────────────────── 准则判定所需的派生事实（整批一次）
+        # 必须在 dispatch 循环**之前**：路由是按元素计费的矩阵查询，一次请求覆盖
+        # 全部候选，逐个候选调会把 1 次请求变成 N 次。见 derive.py。
+        criteria = await self._repo.current_criteria()
+        facts: dict[str, DerivedFacts] = {}
+        if criteria and candidates:
+            facts = await derive_facts(
+                self._repo,
+                criteria,
+                [c.listing_id for c in candidates],
+                zones=self._zones,
+            )
 
         # ❹ ─────────────────────────────── 逐个 dispatch
         saver, saver_cm = await build_checkpointer(self._redis_url, ttl_hours=self._ttl_hours)
@@ -139,6 +159,8 @@ class Orchestrator:
                     preference=preference,
                     rubric=rubric,
                     saver=saver,
+                    criteria=criteria,
+                    facts=facts.get(candidate.listing_id),
                 )
                 match terminal:
                     case TerminalState.SCORED:
@@ -217,6 +239,8 @@ class Orchestrator:
         preference: UserPreference,
         rubric: ValuationRubric,
         saver: BaseCheckpointSaver[Any],
+        criteria: CriterionSet | None = None,
+        facts: DerivedFacts | None = None,
     ) -> TerminalState:
         listing_id = candidate.listing_id
         try:
@@ -232,6 +256,20 @@ class Orchestrator:
                 detail=str(exc),
             )
             return TerminalState.FAILED
+
+        # 准则判定 —— 零模型成本的确定性计算，所以放在图之外、模型调用之前。
+        # **暂不参与 fit_score**：现阶段与模型打分并行产出，两套结果都落库以便对比。
+        # 切换由后续改动完成（要动 Valuation 的 prompt 拼装与 §13 缓存前缀）。
+        if criteria is not None:
+            assessments = evaluate_deterministic(
+                criteria.criteria, listing.model_dump(), facts or DerivedFacts()
+            )
+            await self._repo.save_assessments(
+                listing_id,
+                assessments,
+                run_id=run_id,
+                criterion_set_version=criteria.version,
+            )
 
         graph = build_graph(
             client=self._client,

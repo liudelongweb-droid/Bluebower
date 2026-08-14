@@ -9,8 +9,10 @@ from __future__ import annotations
 import asyncio
 import logging
 import sys
+from pathlib import Path
 
 from anthropic import AsyncAnthropic
+from bluebower_collector import ZoneIndex
 from bluebower_curator import build_research_tools
 from bluebower_memory import (
     DB_PUBSUB,
@@ -59,6 +61,16 @@ async def run() -> int:
 
     client = InstrumentedAnthropic(AsyncAnthropic(api_key=settings.anthropic_api_key or None))
 
+    # 启动期一次性加载：读 2.3MB GeoJSON 约 42ms，且此刻事件循环里没有别的任务
+    # 在等 —— 为它引入 anyio.Path 只会让「这是同步 IO」这件事变得不明显。
+    zones = None
+    zones_zip = Path(settings.school_zones_zip)
+    if zones_zip.exists():  # noqa: ASYNC240
+        zones = ZoneIndex.from_zip(zones_zip)
+        log.info("学区索引已加载：%d 个学区（%s）", len(zones), zones_zip)
+    else:
+        log.info("未找到 %s —— within_zone 准则将记为 UNKNOWN", zones_zip)
+
     orchestrator = Orchestrator(
         repo=repo,
         queue=queue,
@@ -68,6 +80,7 @@ async def run() -> int:
         budget_cap_usd=settings.run_budget_cap_usd,
         redis_url=settings.redis_url,
         checkpoint_ttl_hours=settings.checkpoint_ttl_hours,
+        zones=zones,
         backfill_limit=settings.backfill_limit,
     )
 
