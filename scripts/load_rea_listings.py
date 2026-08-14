@@ -3,8 +3,15 @@
     uv run python scripts/load_rea_listings.py "C:\\path\\to\\saved-pages"
 
 清掉种子里那批构造房源 —— 真实数据到位后它们只会污染看板。
-偏好同时改成与实际搜索一致（Balwyn North / house / 3 房起），否则真实房源
+偏好同时改成与实际搜索一致（house / 3 房起 / 380sqm 起），否则真实房源
 会在 A 阶段硬过滤就被淘汰，一条也进不了图。
+
+土地面积缺失时用 Vicmap 地籍补全（见 `_enrich_land_size`）—— REA 的
+`propertySizes.land` 实测 6 条里缺 1 条，而它是 `land` 准则的输入。
+
+suburb 一条目前**不参与过滤**（`target_suburbs` 为空列表）：候选已跨
+Balwyn North / Malvern East / Mont Albert North 三区，锁死单一 suburb 会把
+一半主房源在 A 阶段挡掉。
 """
 
 from __future__ import annotations
@@ -17,6 +24,9 @@ import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import httpx
+from bluebower_collector import find_parcels
+from bluebower_contracts import NormalizedListing
 from bluebower_memory import create_pool
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -42,11 +52,20 @@ PREFERENCE = {
     "min_beds": 3,
     "min_baths": 1.0,
     "property_types": ["house"],  # 只做独立屋 —— VPSR 也只加载了 house 基线
-    "target_suburbs": ["Balwyn North"],
-    "min_land_size_sqm": 500,
+    # 暂不按 suburb 过滤。**空列表才是「全部放行」** —— `passes_hard_filter` 里是
+    # `if pref.target_suburbs and ...`，空列表直接短路掉这一条。
+    # ⚠️ 别写成 ["all"]：那会被当作一个字面 suburb 名去比对，结果是一条都过不了。
+    "target_suburbs": [],
+    # 心理阈值是 400，这里留 20sqm buffer：地块面积由地籍多边形反算，与官方登记值
+    # 本就有零点几个百分点的出入（57 Relowe 实测 399 / PropTrack 报 400）。
+    # 卡在 400 会让边界房源随数据更新在 PASS/FAIL 间无声横跳。
+    "min_land_size_sqm": 380,
     "blacklist_keywords": [],
     "weights": {"commute": 0.3, "land": 0.25, "condition": 0.25, "school": 0.2},
-    "negative_constraints": ["临主干道", "高压线 200m 内", "无车位"],
+    # ⚠️ 会被插进 Valuation 的 system 前缀 —— 是 prompt 文本，必须英文（CLAUDE.md 语言规则）。
+    # 原先还有一条「高压线 200m 内」，已删：没有能对齐到房源坐标的公开高压线走廊
+    # GIS 数据，中介也绝不会在描述里写，模型对它只能幻觉 —— 留着只往 fit_score 注噪音。
+    "negative_constraints": ["fronts a main road", "no off-street parking"],
     "notify_fit_threshold": 75,
     "notify_value_threshold": 70,
     "notify_score_delta": 10,
@@ -54,6 +73,54 @@ PREFERENCE = {
     "price_drop_pct": 0.05,
     "price_drop_abs_aud": 25_000,
 }
+
+
+LAND_SIZE_DISAGREEMENT = 0.05
+"""地籍反算与中介标注的差异超过这个比例就值得看一眼。
+
+正常出入在 0.5% 以内（实测 5 条对照里 4 条如此）。超过 5% 通常意味着房产跨了
+多个地块，或者中介标的是建筑面积 —— 两种都会让 `land` 准则的输入失真。
+"""
+
+
+async def _enrich_land_size(best: dict[str, NormalizedListing]) -> None:
+    """用 Vicmap 地籍补 REA 缺失的土地面积，并交叉校验已有的那些。
+
+    **只补不覆盖**：Vicmap 是权威登记数据，但它的单位是「地块」，而 REA 标注的是
+    「这套房子的土地」—— 一套房产跨多个地块时两者本就不该相等。缺失时用地籍值
+    显然更好；已有值时保留原值并把差异记进日志，而不是替人做决定。
+    """
+    points = {
+        sid: (listing.latitude, listing.longitude)
+        for sid, listing in best.items()
+        if listing.latitude is not None and listing.longitude is not None
+    }
+    if not points:
+        log.warning("没有任何房源带坐标 —— 跳过地籍补全")
+        return
+
+    async with httpx.AsyncClient() as client:
+        parcels = await find_parcels(client, points)
+    log.info("Vicmap 地籍命中 %d/%d", len(parcels), len(points))
+
+    for sid, parcel in parcels.items():
+        listing = best[sid]
+        if listing.land_size_sqm is None:
+            best[sid] = listing.model_copy(update={"land_size_sqm": parcel.area_sqm})
+            log.info(
+                "  补全 %s: %d sqm (SPI %s)", listing.address[:40], parcel.area_sqm, parcel.spi
+            )
+        elif (
+            abs(parcel.area_sqm - listing.land_size_sqm) / listing.land_size_sqm
+            > LAND_SIZE_DISAGREEMENT
+        ):
+            log.warning(
+                "  %s: 中介标 %d sqm，地籍 %d sqm —— 差异 %.1f%%，保留中介值",
+                listing.address[:40],
+                listing.land_size_sqm,
+                parcel.area_sqm,
+                (parcel.area_sqm - listing.land_size_sqm) / listing.land_size_sqm * 100,
+            )
 
 
 async def main() -> None:
@@ -68,13 +135,22 @@ async def main() -> None:
             if prior is None or len(listing.description or "") > len(prior.description or ""):
                 best[listing.source_id] = listing
     log.info("解析出 %d 条房源", len(best))
+    await _enrich_land_size(best)
 
     pool = await create_pool(os.environ["DATABASE_URL"])
     async with pool.acquire() as conn, conn.transaction():
         # 顺序有讲究：外键指向 listing，先清引用方
-        for table in ("listing_valuation", "research_report", "candidate_state",
-                      "listing_embedding", "feedback", "watchlist",
-                      "notification_state", "listing_snapshot", "listing"):
+        for table in (
+            "listing_valuation",
+            "research_report",
+            "candidate_state",
+            "listing_embedding",
+            "feedback",
+            "watchlist",
+            "notification_state",
+            "listing_snapshot",
+            "listing",
+        ):
             await conn.execute(f"DELETE FROM {table}")
         log.info("清空旧房源（含构造的种子数据）")
 
@@ -87,25 +163,45 @@ async def main() -> None:
                      (id, source, source_id, address, suburb, postcode, beds, baths,
                       carspaces, property_type, land_size_sqm, latitude, longitude,
                       status, first_seen_at, last_seen_at)
-                   VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,NULL,NULL,$12,$13,$14)""",
-                listing_id, listing.source, listing.source_id, listing.address,
-                listing.suburb, listing.postcode, listing.beds, listing.baths,
-                listing.carspaces, listing.property_type.value, listing.land_size_sqm,
-                listing.status.value, first_seen, NOW,
+                   VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)""",
+                listing_id,
+                listing.source,
+                listing.source_id,
+                listing.address,
+                listing.suburb,
+                listing.postcode,
+                listing.beds,
+                listing.baths,
+                listing.carspaces,
+                listing.property_type.value,
+                listing.land_size_sqm,
+                # 坐标原先写死 NULL，proximity / within_zone 两类准则因此完全无法判定。
+                # 只有主房源带 geocode，related 条目为 NULL —— 列可空正是为此。
+                listing.latitude,
+                listing.longitude,
+                listing.status.value,
+                first_seen,
+                NOW,
             )
             await conn.execute(
                 """INSERT INTO listing_snapshot
                      (listing_id, snapshot_at, asking_price, price_guide_text, status,
                       description, agency, auction_date, next_inspection_at, change_kind)
                    VALUES ($1,$2,$3,$4,$5,$6,$7,NULL,NULL,'NEW')""",
-                listing_id, first_seen, listing.asking_price, listing.price_guide_text,
-                listing.status.value, listing.description, listing.agency,
+                listing_id,
+                first_seen,
+                listing.asking_price,
+                listing.price_guide_text,
+                listing.status.value,
+                listing.description,
+                listing.agency,
             )
 
         # 偏好回拨 2 小时 —— staleness 查询有 10 分钟 debounce，用 now() 会查不到候选
         await conn.execute(
             "INSERT INTO user_preference (changed_at, payload) VALUES ($1, $2)",
-            NOW - timedelta(hours=2), PREFERENCE,
+            NOW - timedelta(hours=2),
+            PREFERENCE,
         )
 
     async with pool.acquire() as conn:
@@ -123,14 +219,19 @@ async def main() -> None:
         ):
             delta = (
                 f"{(row['asking_price'] - row['median_price']) / row['median_price'] * 100:+6.1f}%"
-                if row["asking_price"] and row["median_price"] else "    —"
+                if row["asking_price"] and row["median_price"]
+                else "    —"
             )
             log.info(
                 "  %-16s %-13s %d床 %ssqm  ask=%-10s vs median=%-10s %s  desc=%s",
-                row["id"], row["suburb"], row["beds"], row["land_size_sqm"],
+                row["id"],
+                row["suburb"],
+                row["beds"],
+                row["land_size_sqm"],
                 f"{row['asking_price']:,}" if row["asking_price"] else "—",
                 f"{row['median_price']:,}" if row["median_price"] else "—",
-                delta, row["desc_len"] or 0,
+                delta,
+                row["desc_len"] or 0,
             )
     await pool.close()
 

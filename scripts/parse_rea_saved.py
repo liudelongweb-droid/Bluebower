@@ -10,11 +10,24 @@
 
   实测发现页面里的 `ld+json` 是**过期的** —— REA 是 SPA，`<head>` 里的 schema.org
   标记由服务端首次渲染，客户端路由跳转时不更新。从房源 A 点进房源 B 保存下来，
-  head 里留的仍是 A 的地址和 id，而 `.details.listing` 是 B 的。
+  head 里留的仍是 A 的地址和 id。
 
   照 `ld+json` 解析会拼出「A 的地址 + B 的价格描述」这种科学怪人记录，而且
-  **不会报错** —— 两边都是合法 JSON。所以那个看起来最干净、最标准化的来源，
-  恰恰是这个页面里最不可信的。
+  **不会报错** —— 两边都是合法 JSON。
+
+⚠️ **`ArgonautExchange` 得的是同一种病，这里原先的结论只对了一半。**
+
+  它同样是服务端首屏写入的内联 `<script>`，同样不随客户端路由更新。站内点击
+  跳转到房源 B 再另存，标题、URL、文件名**全都正确变成 B**，但内联数据仍是 A。
+  实测七个文件名互不相同的页面，解析出的主房源全是同一条（`8 Jolie Vue Road`）。
+  七分之六的数据根本不在文件里 —— 不是解析漏了，是压根没保存下来。
+
+  这类错误最坏的地方是**静默通过**：字段齐全、类型正确、去重后条数看着也合理。
+  所以 `parse_saved_page` 里加了文件名与主房源地址的一致性校验（见该函数）。
+
+  **正确的另存方式**：每个房源页面按 F5 刷新（触发一次完整文档请求 = 重新 SSR）
+  后再另存；不要在站内点击跳转后直接另存。存「网页，仅 HTML」即可 ——
+  描述与坐标都在内联 payload 里，不依赖任何子资源。
 
 `ArgonautExchange` 是三层嵌套的转义 JSON（对象 → `urqlClientCache` 字符串 →
 每个 cache entry 的 `data` 字符串），逐层 `json.loads` 剥开。
@@ -141,6 +154,13 @@ def _to_listing(node: dict[str, Any]) -> NormalizedListing | None:
     land = ((node.get("propertySizes") or {}).get("land")) or {}
     price_display = (node.get("price") or {}).get("display")
 
+    # REA 自己的地理编码，比事后拿地址去第三方 geocoding 更准且零请求。
+    # ⚠️ 只有主房源（`.details.listing`）有这一节，relatedListings 的条目没有 ——
+    # 所以每个房源都需要有它自己的一页，这与上面「每页单独 SSR」是同一个要求。
+    # 这两列是 proximity / within_zone 两类准则的前提：没有点就无法算通勤时间，
+    # 也无法判断是否落在学区多边形内。
+    geocode = display.get("geocode") or {}
+
     # 区间取中值填 asking_price（硬过滤要它），原文进 price_guide_text（模型看它）。
     # 见 _parse_price 的说明 —— 留 None 会让预算上限完全失效。
     exact = _parse_price(price_display)
@@ -158,6 +178,8 @@ def _to_listing(node: dict[str, Any]) -> NormalizedListing | None:
         carspaces=feat("parkingSpaces"),
         property_type=PropertyType((node.get("propertyType") or {}).get("id") or "house"),
         land_size_sqm=_int_or_none(land.get("displayValue")),
+        latitude=geocode.get("latitude"),
+        longitude=geocode.get("longitude"),
         description=None,  # 由调用方从 PropertyDescriptionComponent 填入
         agency=(node.get("listingCompany") or {}).get("name"),
         listed_at=datetime.now(UTC),
@@ -191,10 +213,29 @@ def iter_listing_pages(directory: Path) -> list[Path]:
     `saved_resource.html` 之类）。全都扫一遍会刷满警告且毫无收获。
     """
     return sorted(
-        p
-        for p in directory.rglob("*.html")
-        if not any(part.endswith("_files") for part in p.parts)
+        p for p in directory.rglob("*.html") if not any(part.endswith("_files") for part in p.parts)
     )
+
+
+def _address_from_filename(path: Path) -> str | None:
+    """从 REA 的默认另存文件名里取出 shortAddress。
+
+        `8 Jolie Vue Road, Balwyn North, Vic 3104 - House for Sale - realestate.com.au.html`
+         ^^^^^^^^^^^^^^^^ 第一个逗号之前
+
+    文件名被改过（认不出 `realestate.com.au` 这段）就返回 None —— 校验放弃总好过
+    误报，因为误报会让人开始忽略这条日志。
+    """
+    if "realestate.com.au" not in path.name:
+        return None
+    head = path.stem.split(",")[0].strip()
+    return head or None
+
+
+def _norm_address(value: str) -> str:
+    """比地址只看「压掉空白 + 忽略大小写」—— 单位号写法（`2/14` vs `2 / 14`）
+    在同一个来源内部是一致的，不需要更聪明的归一化。"""
+    return " ".join(value.split()).casefold()
 
 
 def parse_saved_page(html_path: Path) -> list[NormalizedListing]:
@@ -210,7 +251,26 @@ def parse_saved_page(html_path: Path) -> list[NormalizedListing]:
 
     out: list[NormalizedListing] = []
     details = payload.get("details") or {}
-    if main := _to_listing(details.get("listing") or {}):
+    main_node = details.get("listing") or {}
+
+    # ── 陈旧 payload 检测（见模块 docstring 的 ⚠️ 段）
+    #
+    # 站内点击跳转后另存，文件名会正确地变成新房源，内联数据却停在首屏那一条。
+    # 不校验的话整页会被当成合法数据收下 —— 七个页面产出同一条房源且不报错。
+    # 这里宁可整页丢弃：related 条目来自同一份陈旧 payload，同样不可信。
+    expected = _address_from_filename(html_path)
+    actual = ((main_node.get("address") or {}).get("display") or {}).get("shortAddress")
+    if expected and actual and _norm_address(expected) != _norm_address(actual):
+        log.error(
+            "%s: 内联数据是「%s」的，与文件名对不上 —— 整页丢弃。\n"
+            "        这是站内点击跳转后另存造成的。请打开该房源页按 F5 刷新"
+            "（触发重新 SSR）后再另存，存「网页，仅 HTML」即可。",
+            html_path.name,
+            actual,
+        )
+        return []
+
+    if main := _to_listing(main_node):
         out.append(main.model_copy(update={"description": _description(payload)}))
     for item in (details.get("relatedListings") or {}).get("items") or []:
         if related := _to_listing(item):

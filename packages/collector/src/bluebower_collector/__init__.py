@@ -5,5 +5,6 @@ Agentic 部分只有一处：**维州政府季度数据的 schema 自愈**。
 """
 
 from .vic_sales import ParseResult, parse_vpsr
+from .vicmap import Parcel, fetch_parcel, find_parcels
 
-__all__ = ["ParseResult", "parse_vpsr"]
+__all__ = ["Parcel", "ParseResult", "fetch_parcel", "find_parcels", "parse_vpsr"]
