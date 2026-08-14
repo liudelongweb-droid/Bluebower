@@ -60,11 +60,12 @@ SUBURB_HEADER_ALIASES = ("locality", "suburb", "suburb/locality")
 """suburb 列**有**列名，别名匹配对它仍然有效。中位价列没有，见模块 docstring。"""
 
 _MONTH_TO_QUARTER = {
-    "jan-mar": "Q1", "apr-jun": "Q2", "jul-sep": "Q3", "oct-dec": "Q4",
+    "jan-mar": "Q1",
+    "apr-jun": "Q2",
+    "jul-sep": "Q3",
+    "oct-dec": "Q4",
 }
-_PERIOD_RE = re.compile(
-    r"(jan-mar|apr-jun|jul-sep|oct-dec)\s*(\d{4})", re.IGNORECASE
-)
+_PERIOD_RE = re.compile(r"(jan-mar|apr-jun|jul-sep|oct-dec)\s*(\d{4})", re.IGNORECASE)
 
 
 @dataclass(frozen=True, slots=True)
@@ -165,7 +166,8 @@ def parse_vpsr(
     located = _locate_header(grid)
     if located is None:
         return ParseResult(
-            [], source_hash,
+            [],
+            source_hash,
             [f"no suburb column in first {HEADER_SCAN_ROWS} rows; shape={grid.shape}"],
             [],
         )
@@ -174,7 +176,8 @@ def parse_vpsr(
     periods = _map_periods(grid, range(first_data_row))
     if not periods:
         return ParseResult(
-            [], source_hash,
+            [],
+            source_hash,
             [f"no period columns recognised in header rows 0..{first_data_row - 1}"],
             [],
         )
@@ -182,7 +185,8 @@ def parse_vpsr(
     wanted = {c: q for c, q in periods.items() if quarter is None or q == quarter}
     if not wanted:
         return ParseResult(
-            [], source_hash,
+            [],
+            source_hash,
             [f"quarter {quarter!r} not in file; available={sorted(set(periods.values()))}"],
             sorted(set(periods.values())),
         )
@@ -222,6 +226,10 @@ def parse_vpsr(
 
     log.info(
         "parsed %s: %d baselines across %d quarters (%d suburbs), %d violations",
-        path.name, len(baselines), len(wanted), suburb_rows, len(violations),
+        path.name,
+        len(baselines),
+        len(wanted),
+        suburb_rows,
+        len(violations),
     )
     return ParseResult(baselines, source_hash, violations, sorted(set(wanted.values())))

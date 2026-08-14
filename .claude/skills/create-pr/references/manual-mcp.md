@@ -22,6 +22,24 @@ Upgrading Node does not help — the restriction is in every current release. Pa
 (common right after `nvm install`, because the installer only writes the registry),
 a bare `npx` is not found. Use `C:\nvm4w\nodejs\npx.cmd`.
 
+**A cold `npx` can exceed a 120 s timeout.** The first run after the package cache
+is evicted spends most of its time resolving and unpacking, and the script prints
+`TIMEOUT` having never sent `tools/call`. Give it 180 s, and treat a timeout as
+*probably nothing happened* rather than *certainly nothing happened* — verify
+before retrying, or you risk a duplicate PR:
+
+```js
+send({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: {
+  name: 'repo_pull_request',
+  arguments: { action: 'list', project: 'BlueBower',
+               repositoryId: 'BlueBower', status: 'Active' },
+}});
+```
+
+Azure DevOps does reject a second active PR for the same source/target pair, so a
+retry that *succeeds* proves the first attempt did not create anything. It is the
+retry that *fails* with a duplicate error that tells you to go look.
+
 ## Script
 
 Save to a scratch directory — **never commit it**, and never put the PAT inside it.
@@ -100,6 +118,20 @@ $env:PERSONAL_ACCESS_TOKEN = [Convert]::ToBase64String(
 node create-pr.js
 ```
 
+From Git Bash, reading the raw PAT out of `.env` (see the skill's Authentication
+section for why it lives there):
+
+```bash
+PAT=$(grep '^AZURE_DEVOPS_PAT=' .env | cut -d= -f2- | tr -d '\r\n')
+export PERSONAL_ACCESS_TOKEN=$(printf ':%s' "$PAT" | base64 -w0)
+unset PAT
+cd "$SCRATCHPAD" && PATH="/c/nvm4w/nodejs:$PATH" node create_pr.js
+```
+
+Keep the script in the scratchpad, not the repo. Do not pipe the run through
+`grep -v` to tidy the output — buffering can swallow the result line and leave you
+unable to tell success from timeout.
+
 A successful call returns `pullRequestId`; the PR is then at
 `https://dev.azure.com/DemoProjects2026/BlueBower/_git/BlueBower/pullrequest/<id>`.
 
@@ -108,3 +140,16 @@ A successful call returns `pullRequestId`; the PR is then at
 Swap the `tools/call` for `{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}`.
 Useful for checking which tools a domain set exposes — `tools/list` works before the
 PAT is validated, so it also distinguishes "server did not start" from "auth failed".
+
+With `repositories pipelines work` the server exposes 18 tools. The ones that matter
+here:
+
+| Tool | Use |
+|---|---|
+| `repo_pull_request_write` | create / update a PR |
+| `repo_pull_request` | `get` one, `list` them, `list_by_commits` |
+| `repo_pull_request_thread_write` | PR comments |
+| `repo_branch`, `repo_file`, `repo_search_commits` | read-side |
+
+`tools/list` also returns each tool's `inputSchema`, which is faster than guessing
+argument names — that is how the capitalised `status` enum turned up.

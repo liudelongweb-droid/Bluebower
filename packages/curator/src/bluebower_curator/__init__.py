@@ -8,6 +8,15 @@ persist     唯一提交点
 """
 
 from .divergence import compute_divergence, divergence_node, passes_hard_filter
+from .evaluate import (
+    MODEL_JUDGED_KINDS,
+    DerivedFacts,
+    evaluate_criterion,
+    evaluate_deterministic,
+    evaluate_proximity,
+    evaluate_threshold,
+    evaluate_within_zone,
+)
 from .persist import persist_node
 from .research import research_node
 from .tools import build_research_tools
@@ -15,9 +24,16 @@ from .triage import triage_node
 from .valuation import valuation_node
 
 __all__ = [
+    "MODEL_JUDGED_KINDS",
+    "DerivedFacts",
     "build_research_tools",
     "compute_divergence",
     "divergence_node",
+    "evaluate_criterion",
+    "evaluate_deterministic",
+    "evaluate_proximity",
+    "evaluate_threshold",
+    "evaluate_within_zone",
     "passes_hard_filter",
     "persist_node",
     "research_node",

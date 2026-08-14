@@ -137,6 +137,47 @@ def _parse_price(display: str | None) -> int | None:
     return sum(values) // len(values)
 
 
+def _resolve_price(price_node: dict[str, Any]) -> tuple[int | None, str | None]:
+    """按可信度降序取价格，返回 `(asking_price, price_guide_text)`。
+
+    **顺序是规则，不是实现细节：**
+
+      1. `price.display` —— 中介的明码标价。有数字就用它，不再往下看。
+      2. `price.information.formattedDisplay` —— REA 从 price guide 提取的指示价
+         （`Indicative price: $1,980,000 - $2,080,000`）。EOI / 拍卖房源走这条。
+      3. 都没有 → `None`，由上层决定是否引入**第三方估值**。
+
+    **第三层与前两层性质不同，所以不在本函数里。** 前两条都是 REA 给出的、来自
+    卖方的价格信息；第三方估值（Domain API 的 property price estimate —— 已采纳的
+    数据源，`DOMAIN_API_KEY` 目前为空）是别人对这套房子的看法，不是要价。把它填进
+    `asking_price` 会让「预算上限」这条硬过滤的语义悄悄变成「估值上限」。
+    它应当作为**独立的价格信号**进 `compute_divergence` 的三源对账，
+    price 准则若要用它，走准则自己的 fallback 并在 evidence 里注明依据更弱。
+
+    **而且实测下来第三层还没有真实需求。** 13 条解析结果里只有 1 条两层都取不到，
+    且它是 related 条目 —— 那类 payload 简略到**连 `price.information` 这个键都
+    不存在**（与它同样缺 `geocode` 是一个原因）。所以「这套房子查不到价格」几乎总是
+    「这套房子还没被单独另存过」，正确的解法是补存一页，而不是引入第三方估值。
+
+    ⚠️ 不读第 2 条的代价不是「少一个字段」，是**排序被系统性带偏**：缺价格的房源
+    在 price 准则上判不出来，于是退出归一化分母、躲过那条准则的扣分 —— 而 EOI
+    恰恰常对应高价。实测 6 条主房源里 2 条走这条路径，其中一条因此虚高到榜首
+    （93.9 / 40% 覆盖），补上指示价后落到第二（73.9 / 60%）。
+    """
+    display = price_node.get("display")
+    if (exact := _parse_price(display)) is not None:
+        return exact, display
+
+    indicative = (price_node.get("information") or {}).get("formattedDisplay")
+    if indicative and (exact := _parse_price(indicative)) is not None:
+        # `**` 是 REA 的 markdown 强调，留着会进 prompt。两段都保留：
+        # 「是 EOI」和「指示价多少」对模型是两条不同的信息。
+        clean = indicative.replace("**", "").strip()
+        return exact, f"{display} — {clean}" if display else clean
+
+    return None, display
+
+
 def _to_listing(node: dict[str, Any]) -> NormalizedListing | None:
     """`.details.listing` 或 `relatedListings.items[i]` → 契约模型。"""
     addr = node.get("address") or {}
@@ -152,7 +193,8 @@ def _to_listing(node: dict[str, Any]) -> NormalizedListing | None:
         return int((features.get(name) or {}).get("value") or 0)
 
     land = ((node.get("propertySizes") or {}).get("land")) or {}
-    price_display = (node.get("price") or {}).get("display")
+    price_node = node.get("price") or {}
+    price_display = price_node.get("display")
 
     # REA 自己的地理编码，比事后拿地址去第三方 geocoding 更准且零请求。
     # ⚠️ 只有主房源（`.details.listing`）有这一节，relatedListings 的条目没有 ——
@@ -161,9 +203,7 @@ def _to_listing(node: dict[str, Any]) -> NormalizedListing | None:
     # 也无法判断是否落在学区多边形内。
     geocode = display.get("geocode") or {}
 
-    # 区间取中值填 asking_price（硬过滤要它），原文进 price_guide_text（模型看它）。
-    # 见 _parse_price 的说明 —— 留 None 会让预算上限完全失效。
-    exact = _parse_price(price_display)
+    exact, price_display = _resolve_price(price_node)
 
     return NormalizedListing(
         source="rea_saved",

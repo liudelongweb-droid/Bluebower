@@ -117,6 +117,12 @@ git push -u origin <branch>
 `description` is capped at **4000 characters** — truncate before sending, or the
 call is rejected.
 
+Two enum details the schema does not make obvious:
+
+- `repo_pull_request` (read) takes `action: get | list | list_by_commits`.
+- Its `status` values are **capitalised**: `Active`, `Abandoned`, `Completed`,
+  `NotSet`, `All`. Lowercase `active` is rejected — loudly, at least.
+
 **Fallback — the MCP tools are not loaded.** Do not just hand the user a link if a
 PAT is available; drive the server over stdio yourself. See
 `references/manual-mcp.md` in this skill directory for a working script and the
@@ -143,6 +149,48 @@ wrong:
    accounts outright. PAT is the only working method here.
 3. **Valid domains are `repositories`, `pipelines`, `work`** — `builds` is not a
    domain name; passing it is silently dropped with one line on stderr.
+
+### Where the PAT lives
+
+`.mcp.json` reads `${PERSONAL_ACCESS_TOKEN:-}` from the **environment**, and Claude
+Code does not load `.env` before spawning MCP servers. So a PAT sitting in `.env`
+leaves the server with an empty string, and it exits during startup:
+
+```
+pat: PERSONAL_ACCESS_TOKEN environment variable is not set or empty
+Fatal error in main() ... server exited 1
+```
+
+No tools ever register, which looks identical to "the MCP server is not configured".
+The `:-` default is what makes it silent. To tell the two apart, run the probe in
+`references/manual-mcp.md` — `tools/list` answers before the PAT is validated, so a
+successful listing means the package downloaded and the server started, and the
+problem is purely auth.
+
+Two ways to supply it:
+
+- **User-level environment variable** (survives restarts, makes the in-session MCP
+  tools work — preferred):
+  ```powershell
+  $pat = '<the PAT>'
+  setx PERSONAL_ACCESS_TOKEN ([Convert]::ToBase64String(
+      [Text.Encoding]::UTF8.GetBytes(":" + $pat)))
+  ```
+  Restart Claude Code afterwards.
+- **`AZURE_DEVOPS_PAT` in `.env`** (gitignored) — the in-session MCP tools stay
+  unavailable, but the stdio fallback can read it per invocation. Store the **raw**
+  PAT; the encoding belongs in the caller, so the leading colon is in exactly one
+  place:
+  ```bash
+  PAT=$(grep '^AZURE_DEVOPS_PAT=' .env | cut -d= -f2- | tr -d '\r\n')
+  export PERSONAL_ACCESS_TOKEN=$(printf ':%s' "$PAT" | base64 -w0)
+  unset PAT
+  ```
+  `tr -d '\r\n'` is not optional on Windows — a trailing CR corrupts the base64 and
+  auth fails with the same unhelpful 401 as a missing colon.
+
+Never echo either value. A correctly encoded token is roughly `4/3` the length of
+the raw PAT (84 → 116), which is enough to sanity-check without printing it.
 
 ## After a merge
 

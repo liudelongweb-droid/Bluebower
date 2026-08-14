@@ -73,3 +73,7 @@ infra/k8s/**/*.local.yaml
 # Claude Code 的 settings.local.json 是每台机器的私货：家目录绝对路径、
 # 本机 PowerShell 路径，还攒过 API key 片段。共享配置应放 .claude/settings.json。
 .claude/settings.local.json
+
+# 学区 ZIP（CC BY 4.0，11MB，年度更新）—— 随时可从 education.vic.gov.au 重新取得，
+# 放进版本库只会拖慢 clone。见 packages/collector/school_zones.py
+data/school-zones/
