@@ -19,6 +19,8 @@ from .agents import (
 )
 from .criteria import (
     JUDGE_BY_KIND,
+    NEEDS_COORDINATES,
+    NEEDS_ZONE_LOOKUP,
     Criterion,
     CriterionAssessment,
     CriterionKind,
@@ -34,6 +36,7 @@ from .criteria import (
     Verdict,
     WeightSource,
     WithinZoneCriterion,
+    ZoneQualityCriterion,
     aggregate_fit,
 )
 from .listing import (
@@ -66,6 +69,8 @@ from .state import (
 
 __all__ = [
     "JUDGE_BY_KIND",
+    "NEEDS_COORDINATES",
+    "NEEDS_ZONE_LOOKUP",
     "CandidateInput",
     "CandidateState",
     "Criterion",
@@ -108,6 +113,7 @@ __all__ = [
     "WatchlistEntry",
     "WeightSource",
     "WithinZoneCriterion",
+    "ZoneQualityCriterion",
     "aggregate_fit",
     "require",
     "require_divergence",

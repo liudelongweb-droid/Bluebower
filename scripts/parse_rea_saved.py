@@ -178,6 +178,31 @@ def _resolve_price(price_node: dict[str, Any]) -> tuple[int | None, str | None]:
     return None, display
 
 
+def _image_templates(node: dict[str, Any]) -> list[str]:
+    """`media.images[].templatedUrl` —— 房源照片，按页面顺序。
+
+    键路径是**实测**出来的，不是猜的：同一张主图在 payload 里出现了四处
+    （`MediaOverviewComponent` / `MediaOverviewComponentV2` / `media.mainImage` /
+    `media.images[0]`），其中 `details.listing.media.images` 是唯一一处
+    「按顺序、完整、且只含房源照片」的列表。组件那两处混着户型图，
+    `mainImage` 只有一张。
+
+    URL 带 `{size}` 占位符，原样保留 —— 填什么尺寸是展示层的事（见契约注释）。
+    实测 6 页每页 11–24 张。
+
+    ⚠️ `media.floorplans` 就在旁边，形状相同（`.gif` 居多）。没有一并取是
+    刻意的：多一个字段就要多一列、多一次迁移、多一处渲染。
+    """
+    media = node.get("media") or {}
+    out: list[str] = []
+    for item in media.get("images") or []:
+        url = item.get("templatedUrl")
+        # 只收模板形式：偶发的定死尺寸 URL 会让展示层的尺寸替换变成无声的空操作
+        if isinstance(url, str) and "{size}" in url:
+            out.append(url)
+    return out
+
+
 def _to_listing(node: dict[str, Any]) -> NormalizedListing | None:
     """`.details.listing` 或 `relatedListings.items[i]` → 契约模型。"""
     addr = node.get("address") or {}
@@ -220,6 +245,7 @@ def _to_listing(node: dict[str, Any]) -> NormalizedListing | None:
         land_size_sqm=_int_or_none(land.get("displayValue")),
         latitude=geocode.get("latitude"),
         longitude=geocode.get("longitude"),
+        image_templates=_image_templates(node),
         description=None,  # 由调用方从 PropertyDescriptionComponent 填入
         agency=(node.get("listingCompany") or {}).get("name"),
         listed_at=datetime.now(UTC),
@@ -338,13 +364,17 @@ def main() -> None:
     log.info("去重后 %d 条房源:", len(best))
     for listing in sorted(best.values(), key=lambda item: item.address):
         desc = f"{len(listing.description)} 字符描述" if listing.description else "无描述"
+        # 图片数要能一眼看到：取图失败是**静默**的（键路径变了就是空列表），
+        # 不打出来就只能等前端一片空白时才发现。
+        photos = f"{len(listing.image_templates):2} 图" if listing.image_templates else " 无图"
         log.info(
-            "  %-34s %s | %d床%.0f卫 %ssqm | %-20s | %s",
+            "  %-34s %s | %d床%.0f卫 %ssqm | %s | %-20s | %s",
             listing.address[:34],
             (listing.price_guide_text or "—").ljust(23),
             listing.beds,
             listing.baths,
             listing.land_size_sqm or "?",
+            photos,
             (listing.agency or "—")[:20],
             desc,
         )

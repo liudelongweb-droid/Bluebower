@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import json
 import logging
-from typing import Any, TypeVar
+from typing import Any, TypeVar, cast
 
 from anthropic import AsyncAnthropic
 from anthropic.types import Message
@@ -19,7 +19,7 @@ from opentelemetry.trace import Status, StatusCode
 from pydantic import BaseModel
 
 from . import attributes as A
-from .caching import min_cacheable_tokens
+from .caching import CACHE_TTL_1H, CACHE_TTL_5M, min_cacheable_tokens
 from .pricing import ModelRoute, compute_cost_usd, unit_price
 from .setup import tracer
 
@@ -135,9 +135,28 @@ class InstrumentedAnthropic:
         `ValueError: Streaming is required...`。实测 4/4 候选全部死在这里 ——
         而且死在 triage 判定「需要调研」**之后**，也就是钱已经花了才失败。
         流式下每次迭代给的是一个 stream 而不是 Message，故下面兼容两种形状。
+
+        ## 缓存（§13）
+
+        这个循环是**全系统最贵的一段**，而且贵在一个隐蔽的地方：工具循环的输入是
+        二次增长的。第 N 轮要重发前 N-1 轮的全部内容，其中包括 web_search 返回的
+        整页搜索结果 —— 五轮下来，同一份搜索结果被全价重发了四次。实测 Research
+        吃掉近一半成本（265K input token，**零命中**）。
+
+        `parse()` 那条路径的前缀由 `caching.build_valuation_system` 打好断点送进来，
+        工具循环这条路径此前**一个断点都没有**。这里补两个，各管一个复用维度：
+
+          · system 前缀（tools + system）—— 20 个候选之间完全相同，跨房源复用，1h TTL
+          · tool_result 滚动断点 —— 单房源内跨轮次复用，5m TTL
+
+        为什么滚动而不是每轮各打一个：`cache_control` 每请求上限 4 个，跑到第五轮
+        就会 400。滚动断点始终只保留最新的那一个，而它覆盖的前缀恰好包含此前所有轮次。
         """
         history = list(messages)
         restarts = 0
+        system = _cache_system_prefix(system)
+        # 上一轮打了断点的 block，下一轮把它摘掉再打新的（见下方 _roll_breakpoint）
+        breakpoint_block: dict[str, Any] | None = None
 
         with tracer().start_as_current_span(span_name) as span:
             self._set_request_attrs(span, route, self._build_kwargs(route, history, system))
@@ -159,9 +178,17 @@ class InstrumentedAnthropic:
                     last = message
                     # runner 自己也维护一份历史但不暴露 —— 必须自己镜像才能重启
                     history.append({"role": "assistant", "content": message.content})
-                    tool_response = runner.generate_tool_call_response()
+                    # ⚠️ 异步 runner 的这个方法是 `async def` —— 漏掉 await 不会报错，
+                    # 只会把一个**从未被 await 的 coroutine** 塞进 history：
+                    # `is not None` 恒真，pause_turn 重启时那个 coroutine 会被当成
+                    # 一条消息发出去。pause_turn 本就少见，所以这个 bug 一直没浮出来。
+                    # 结果在 runner 内部有缓存，await 它不会让工具重跑一遍。
+                    tool_response = await runner.generate_tool_call_response()
                     if tool_response is not None:
-                        history.append(tool_response)
+                        breakpoint_block = _roll_breakpoint(tool_response, breakpoint_block)
+                        # cast 而不是 dict(...)：镜像的历史要和 runner 指向**同一个**
+                        # 对象，滚动断点才是在改真正发出去的那份请求。
+                        history.append(cast("dict[str, Any]", tool_response))
                     self._accumulate_usage(span, message, route)
 
                 if last is None or last.stop_reason != "pause_turn":
@@ -290,6 +317,76 @@ class InstrumentedAnthropic:
         span.set_attribute(A.COST_USD, attrs.get(A.COST_USD, 0.0) + cost)
         span.set_attribute(A.UNIT_PRICE_IN, price.input_per_mtok)
         span.set_attribute(A.UNIT_PRICE_OUT, price.output_per_mtok)
+
+
+def _cache_system_prefix(
+    system: list[dict[str, Any]] | str | None,
+) -> list[dict[str, Any]] | str | None:
+    """把 system 提升为块列表，并在最后一块上打 `cache_control`。
+
+    渲染顺序是 tools → system → messages，所以打在最后一个 system 块上的断点
+    **把工具定义一起缓存了** —— 而工具定义在一批候选里逐字相同，是唯一跨房源
+    可复用的部分。
+
+    调用方已经自己打过断点（`build_valuation_system` 那条路）就不动，
+    否则会把同一个前缀切成两段，白占一个断点名额。
+
+    ⚠️ 断点低于模型的最小可缓存长度会**静默失效** —— 不报错，
+    `cache_creation_input_tokens` 就是 0。Research 走 Sonnet 5，阈值 1024 token。
+    实测（`count_tokens`）：system 332 + 四个客户端工具 = **1374 token**，
+    尚未计入 web_search / web_fetch 的定义（服务端工具，count_tokens 不收）。
+    过线，所以这个断点是真的在缓存，不是摆设。
+
+    这个数字会随工具面变化。若日后砍掉客户端工具导致前缀跌破 1024，兜底的是
+    下面那个滚动断点：它覆盖的前缀包含 tools + system，量级远超阈值。
+    """
+    if system is None:
+        return None
+    blocks: list[dict[str, Any]] = (
+        [{"type": "text", "text": system}]
+        if isinstance(system, str)
+        else [dict(block) for block in system]
+    )
+    if not blocks or any("cache_control" in block for block in blocks):
+        return system
+    blocks[-1]["cache_control"] = CACHE_TTL_1H
+    return blocks
+
+
+def _roll_breakpoint(
+    tool_response: Any,
+    previous: dict[str, Any] | None,
+) -> dict[str, Any] | None:
+    """把滚动断点移到本轮 tool_result 的最后一块上，并摘掉上一轮的。
+
+    **为什么改这个对象就能生效**：`generate_tool_call_response()` 的结果在 runner
+    内部是缓存的（`_cached_tool_call_response`），紧接着 runner 会把**同一个对象**
+    `append_messages()` 进它自己的消息历史。也就是说这里拿到的不是副本，改它就是
+    在改 runner 下一轮要发出去的请求体。SDK 把它作为 result modification 钩子明确
+    支持，`cache_control` 正是文档举的例子。
+
+    只要不调 `append_messages()` / `set_messages_params()`，runner 的
+    `_messages_modified` 保持 False，它仍会照常把这条消息接进历史 —— 单纯改字段
+    不会打断它自己的流程。
+
+    **为什么打在 tool_result 而不是 assistant turn**：一来 assistant 的 content 是
+    pydantic 块、不好塞字段；二来 tool_result 排在 assistant turn **之后**，同一个
+    断点顺带把这一轮的模型输出（含 web_search 整页结果）一起圈进了缓存前缀。
+
+    形状不认识就原样返回上一轮的断点 —— 缓存是优化，SDK 换了形状也只该少省点钱，
+    不该让整条 Research 挂掉。
+    """
+    content = tool_response.get("content") if isinstance(tool_response, dict) else None
+    if not isinstance(content, list) or not content:
+        return previous
+    last = content[-1]
+    if not isinstance(last, dict):
+        return previous
+    if previous is not None:
+        # 每请求最多 4 个 cache_control，累加到第五轮就会 400
+        previous.pop("cache_control", None)
+    last["cache_control"] = CACHE_TTL_5M
+    return last
 
 
 def _truncate(text: str, limit: int = 100_000) -> str:

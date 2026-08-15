@@ -26,6 +26,7 @@ WITH inputs AS (
          p.changed_at        AS pref_at,
          b.published_at      AS baseline_at,
          r.changed_at        AS rubric_at,
+         c.changed_at        AS criteria_at,
          s.snapshot_at       AS listing_at,
          s.id                AS snapshot_id
   FROM listing l
@@ -40,6 +41,13 @@ WITH inputs AS (
   ) b ON TRUE
   CROSS JOIN (SELECT changed_at FROM user_preference   ORDER BY version DESC   LIMIT 1) p
   CROSS JOIN (SELECT changed_at FROM valuation_rubric  ORDER BY changed_at DESC LIMIT 1) r
+  -- ⚠️ **LEFT JOIN，不是 CROSS JOIN。** 准则集是可选的（`current_criteria()` 返回
+  -- None 是合法状态，见 routers/preferences）。用 CROSS JOIN 的话，没配准则的部署
+  -- 会让这个子查询为空，进而**整张失效表变空** —— 表现是「worker 每次都说没有候选」，
+  -- 而不是任何一处报错。GREATEST 会跳过 NULL，所以 criteria_at 为空不影响其余维度。
+  LEFT JOIN LATERAL (
+        SELECT changed_at FROM criterion_set ORDER BY version DESC LIMIT 1
+  ) c ON TRUE
   WHERE l.status = 'still_listed'                    -- ① 状态过滤（§5.1.3）
     AND p.changed_at < now() - $1::interval          -- ② debounce（§5.1.1）
 )
@@ -49,14 +57,15 @@ SELECT i.listing_id,
        COALESCE(v.scored_at < i.pref_at,     FALSE)            AS pref_stale,
        COALESCE(v.scored_at < i.baseline_at, FALSE)            AS baseline_stale,
        COALESCE(v.scored_at < i.rubric_at,   FALSE)            AS rubric_stale,
+       COALESCE(v.scored_at < i.criteria_at, FALSE)            AS criteria_stale,
        COALESCE(v.scored_at < now() - $2::interval, FALSE)     AS ttl_expired,
        EXTRACT(EPOCH FROM (
-           now() - GREATEST(i.pref_at, i.baseline_at, i.rubric_at, i.listing_at)
+           now() - GREATEST(i.pref_at, i.baseline_at, i.rubric_at, i.criteria_at, i.listing_at)
        )) / 3600.0                                            AS stale_for_hours
 FROM inputs i
 LEFT JOIN listing_valuation v ON v.listing_id = i.listing_id
 WHERE v.scored_at IS NULL
-   OR v.scored_at < GREATEST(i.pref_at, i.baseline_at, i.rubric_at, i.listing_at)
+   OR v.scored_at < GREATEST(i.pref_at, i.baseline_at, i.rubric_at, i.criteria_at, i.listing_at)
    OR v.scored_at < now() - $2::interval
 ORDER BY stale_for_hours DESC NULLS FIRST
 LIMIT $3
@@ -99,6 +108,7 @@ async def find_stale(conn: SqlConn, cfg: StalenessConfig | None = None) -> list[
             pref_stale=row["pref_stale"],
             baseline_stale=row["baseline_stale"],
             rubric_stale=row["rubric_stale"],
+            criteria_stale=row["criteria_stale"],
             ttl_expired=row["ttl_expired"],
             stale_for_hours=row["stale_for_hours"],
         )

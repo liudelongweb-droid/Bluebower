@@ -7,6 +7,9 @@ dependencies = [
     "bluebower-contracts",
     "bluebower-memory",
     "bluebower-telemetry",
+    # `deps.py` 直接构造 AsyncAnthropic（自由输入的解构是 API 里唯一的模型调用）。
+    # 经 bluebower-telemetry 也能传递拿到，但直接 import 就该直接声明。
+    "anthropic>=0.121",
     "fastapi>=0.115",
     "uvicorn[standard]>=0.34",
     "sse-starlette>=2.2",

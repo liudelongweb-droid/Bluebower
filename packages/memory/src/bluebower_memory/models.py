@@ -26,6 +26,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
@@ -115,6 +116,18 @@ class ListingSnapshot(Base):
     """
     status: Mapped[str] = mapped_column(String(16))
     description: Mapped[str | None] = mapped_column(Text)
+
+    image_templates: Mapped[JsonList] = mapped_column(JSONB, server_default=text("'[]'::jsonb"))
+    """房源照片的 URL 模板（含 `{size}` 占位符）。契约见 `NormalizedListing`。
+
+    **放快照而不是 `listing`**：中介会换图、加图，而快照本来就是「这一刻这套房子
+    长什么样」的 append-only 记录。放 listing 表则每次换图都在原地覆盖，
+    和价格历史不可篡改的语义打架。
+
+    ⚠️ `server_default` 不能省 —— 本项目所有写入都是裸 SQL，`default=` 那个
+    Python 侧默认值永远不会触发，列会是 NULL 而不是 `[]`。
+    """
+
     agency: Mapped[str | None] = mapped_column(String(128))
     auction_date: Mapped[date | None] = mapped_column()
     next_inspection_at: Mapped[datetime | None] = mapped_column()

@@ -25,6 +25,7 @@ from bluebower_contracts import (
     ThresholdCriterion,
     Verdict,
     WithinZoneCriterion,
+    ZoneQualityCriterion,
 )
 
 log = logging.getLogger(__name__)
@@ -172,6 +173,75 @@ def evaluate_within_zone(
     )
 
 
+def evaluate_zone_quality(
+    criterion: ZoneQualityCriterion, facts: DerivedFacts
+) -> CriterionAssessment:
+    """落在哪个学区 + 那个学校有多好。**四态，不是二态。**
+
+    这条准则存在的全部意义在于区分中间两行 —— 而它们都长得像「没拿到分」：
+
+        school_zones is None    没查过                 UNKNOWN
+        school_zones == []      查了，不在任何学区内     UNSATISFIED（这是事实，不是缺数据）
+        在学区内，但表里没有     没有这所学校的数据       UNKNOWN（默认）或 unlisted_score
+        在学区内，表里有         查表得分                SATISFIED
+
+    第 2 行与第 3 行合并是最容易犯的错：前者是关于**房子**的事实（它确实不在任何
+    学区里），后者是关于**我们**的事实（这张表没覆盖到）。把后者也判成 0 分，
+    等于让评分表的覆盖范围去决定房源的好坏，而覆盖范围只反映编表人的精力。
+
+    落在多个学区时取**最高分**：多学区通常是边界重叠或不同年级层，买家能选好的
+    那所，按最差的算会低估这套房子。
+    """
+    if facts.school_zones is None:
+        return _pending(criterion, f"zone dataset {criterion.dataset!r} is not loaded yet")
+
+    boundary = f" ({facts.school_zone_year} boundary)" if facts.school_zone_year else ""
+
+    if not facts.school_zones:
+        return CriterionAssessment(
+            criterion_key=criterion.key,
+            verdict=Verdict.UNSATISFIED,
+            score=0.0,
+            evidence=f"falls outside every zone in {criterion.dataset}{boundary}",
+        )
+
+    scored = [
+        (name, criterion.zone_scores[name])
+        for name in facts.school_zones
+        if name in criterion.zone_scores
+    ]
+
+    if not scored:
+        actual = ", ".join(facts.school_zones)
+        if criterion.unlisted_score is None:
+            # 未评分 ≠ 差。说清是**表**没覆盖到，而不是这套房子的问题。
+            return _pending(
+                criterion,
+                f"falls within {actual}{boundary}, which is not rated in {criterion.source_note}",
+            )
+        return CriterionAssessment(
+            criterion_key=criterion.key,
+            verdict=Verdict.SATISFIED if criterion.unlisted_score > 0 else Verdict.UNSATISFIED,
+            score=criterion.unlisted_score,
+            evidence=(
+                f"falls within {actual}{boundary}, unrated in {criterion.source_note} "
+                f"— scored at the configured {criterion.unlisted_score:.2f} for unrated zones"
+            ),
+        )
+
+    name, score = max(scored, key=lambda pair: pair[1])
+    others = [n for n, _ in scored if n != name]
+    also = f" (also in {', '.join(others)})" if others else ""
+    return CriterionAssessment(
+        criterion_key=criterion.key,
+        verdict=Verdict.SATISFIED if score > 0 else Verdict.UNSATISFIED,
+        score=round(score, 4),
+        evidence=(
+            f"falls within {name}{boundary}, rated {score:.2f} in {criterion.source_note}{also}"
+        ),
+    )
+
+
 def evaluate_proximity(criterion: ProximityCriterion, facts: DerivedFacts) -> CriterionAssessment:
     """旅行时间。越小越好，所以 `ideal_minutes .. max_minutes` 构成衰减区间。"""
     minutes = facts.travel_minutes.get(criterion.key)
@@ -224,6 +294,8 @@ def evaluate_criterion(
             return evaluate_proximity(criterion, facts)
         case WithinZoneCriterion():
             return evaluate_within_zone(criterion, facts)
+        case ZoneQualityCriterion():
+            return evaluate_zone_quality(criterion, facts)
         case SemanticCriterion():
             return _pending(criterion, "awaiting model judgement")
         case _:  # pragma: no cover

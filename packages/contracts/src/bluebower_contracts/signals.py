@@ -95,6 +95,12 @@ StaleReason = Literal[
     "preference_change",
     "quarterly_baseline",
     "rubric_change",
+    # 准则集换版本。与 rubric_change 同一档复用（只重跑 Valuation），分开归因是
+    # 因为「曲线为什么跳变」要能区分改了 prompt 和改了准则。
+    # ⚠️ 只能用 # 注释：在 Literal 的元素之间写字符串字面量，那串字会**变成联合的
+    # 一个成员** —— 相邻字符串在 Python 里自动拼接，紧跟其后的 "ttl_expired" 会被
+    # 粘进同一个字面量，于是 Literal 里既多了一个假成员，又少了 ttl_expired。
+    "criteria_change",
     "ttl_expired",
 ]
 
@@ -126,6 +132,7 @@ class ReusePlan(BaseModel):
         pref_stale: bool,
         baseline_stale: bool,
         rubric_stale: bool,
+        criteria_stale: bool = False,
         ttl_expired: bool,
         stale_for_hours: float | None = None,
         force_full: bool = False,
@@ -155,12 +162,23 @@ class ReusePlan(BaseModel):
                 reason="quarterly_baseline",
                 stale_for_hours=stale_for_hours,
             )
-        # pref / rubric：divergence 是纯算术与二者无关；research 是客观事实
-        # → 只重跑 Valuation。rubric 这一条对成本影响很大（Prompt CI 会频繁触发）。
+        # pref / rubric / criteria：divergence 是纯算术，与三者都无关；research 是
+        # 客观事实 → 只重跑 Valuation。rubric 与 criteria 这两条对成本影响很大
+        # （Prompt CI 与准则编辑都会频繁触发）。
+        #
+        # 准则失效落在这一档而不是 force_full：改一条准则不会让「这套房子多大、
+        # 中介怎么写的、调研查到了什么」这些事实变化，只是重新判定与重新解释。
+        reason = (
+            "criteria_change"
+            if criteria_stale
+            else "rubric_change"
+            if rubric_stale
+            else "preference_change"
+        )
         return cls(
             reuse_divergence=True,
             reuse_research=True,
-            reason="rubric_change" if rubric_stale else "preference_change",
+            reason=reason,
             stale_for_hours=stale_for_hours,
         )
 

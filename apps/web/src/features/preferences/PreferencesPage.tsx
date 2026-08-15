@@ -8,6 +8,7 @@
  * 收窄 vs 放宽的成本差异很大（§5.1.2），所以要给用户提示。
  */
 
+import { CriteriaEditor } from "./CriteriaEditor";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { config } from "../../config";
@@ -52,7 +53,11 @@ export function PreferencesPage() {
   const widened = merged.budget_max > data.budget_max || merged.min_beds < data.min_beds;
 
   return (
-    <div className="max-w-xl space-y-6">
+    <div className="max-w-xl space-y-10">
+      <CriteriaEditor />
+
+      <section className="space-y-6">
+      <h2 className="text-[22px] font-semibold tracking-[-0.015em]">Hard filters</h2>
       <p className="text-xs text-neutral-500">
         Current preference version v{data.version}. Saving invalidates the scores of
         existing listings and requeues them — this takes effect after a 10-minute
@@ -129,6 +134,7 @@ export function PreferencesPage() {
       >
         {save.isPending ? "Saving…" : "Save (creates a new version)"}
       </button>
+      </section>
     </div>
   );
 }

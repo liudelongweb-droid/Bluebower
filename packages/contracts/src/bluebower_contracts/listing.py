@@ -56,6 +56,22 @@ class NormalizedListing(BaseModel):
     """Triage（§3.1.1）与 embedding（§5.6）的唯一文本来源。
     ⚠️ Domain API 是否返回此字段待在 portal 内确认（design.md §14.1）。"""
 
+    image_templates: list[str] = Field(default_factory=list[str])
+    """房源照片的 URL **模板**，形如
+    `https://i2.au.reastatic.net/{size}/<hash>/image.jpg`。
+
+    **存模板而不是存定死尺寸的 URL**：`{size}` 该填什么是展示层的决定 ——
+    列表缩略图要 `360x270`，展开的大图要 `800x600`，同一份数据都能供。
+    在采集期挑一个尺寸写死，等于让「换个尺寸」变成一次重新解析。
+
+    ⚠️ **这些 URL 只由浏览器加载，不由我们的程序取。** CLAUDE.md 禁的是
+    programmatic fetch；`<img src>` 是浏览器渲染行为，且我们不落盘、不转存，
+    正好也满足「不把第三方房源内容提交进仓库」。批量拉图缓存到本地会越过这条线。
+
+    户型图在同一个 `media` 节点下（`floorplans`），提取成本为零 ——
+    需要时加一个字段即可，这里刻意不顺手带上。
+    """
+
     agency: str | None = None
     listed_at: datetime
     status: ListingStatus = ListingStatus.STILL_LISTED

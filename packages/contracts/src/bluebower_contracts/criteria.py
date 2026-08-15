@@ -50,6 +50,8 @@ class CriterionKind(StrEnum):
     """到某个地点的旅行时间。代码判（路由 API）。前端：地图选点 + 交通方式 + 时刻。"""
     WITHIN_ZONE = "within_zone"
     """点是否落在某个多边形内（学区、规划叠加层）。代码判。前端：数据集 + 区域搜索。"""
+    ZONE_QUALITY = "zone_quality"
+    """点落在哪个多边形内，**以及那个多边形有多好**。代码判。前端：数据集 + 评分表。"""
     SEMANTIC = "semantic"
     """只能从非结构化文本读出来的性质。**模型判**。前端：自由文本框 + 低可靠度标记。"""
 
@@ -209,6 +211,63 @@ class WithinZoneCriterion(_Base):
     """命中其中任意一个即算满足。**英文**（数据源本身就是英文）。"""
 
 
+class ZoneQualityCriterion(_Base):
+    """房源落在哪个学区，**以及那个学校有多好**。
+
+    ## 与 `within_zone` 的区别是问题本身，不是参数
+
+    `within_zone` 问「在不在我给的这个集合里」—— 它要求用户**事先就知道哪些学校
+    好**，而那恰恰是他想让系统回答的事。后果是二值：Balwyn High 满分，隔壁
+    Koonung 零分，而两者的真实差距根本不是 1 和 0。
+
+    这条问「你落在的学区，学校排到什么位置」。用户只需要说「越好越好」，
+    好坏由 `zone_scores` 回答。
+
+    ⚠️ `within_zone` 没有被取代 —— 「必须在某个特定学区」「不能落在洪泛叠加层里」
+    仍然是二值问题，那种时候用它是对的。
+
+    ## 评分表为什么是准则自带的数据，而不是代码里的常量
+
+    维州教育部**不发布官方排名**（政策立场就是反对排名），能拿到的都是第三方按
+    VCE 成绩自行编制的榜单：方法各异、逐年变动、ToS 各不相同。把某一家某一年的
+    排名写进代码，等于把一个有争议、会过期、且可能不可再分发的判断固化成程序逻辑。
+
+    放进准则则一切都对上了：它随准则集版本化（改评分表 = 新版本 = 全量重评，
+    与改权重同一套语义），用户能改，`source_note` 说明它从哪来，
+    而代码只做查表和打分 —— 数值在代码里算，判断在数据里。
+    """
+
+    kind: Literal[CriterionKind.ZONE_QUALITY] = CriterionKind.ZONE_QUALITY
+    dataset: str
+    """如 `vic_school_zone_2026_secondary`。与 `within_zone` 同一份多边形数据。"""
+
+    zone_scores: dict[str, float] = Field(min_length=1)
+    """区域名 → `[0, 1]` 的质量分。键必须与数据集里的名字**逐字一致**
+    （`School_Name` 字段），否则查不到 —— 前端应当从数据集里选，而不是让人手打。"""
+
+    source_note: str
+    """这张表的来源与年份，**英文**，会进 evidence 与 prompt。
+
+    必填不是形式主义：一个 0.95 与一个 0.6 的差值会直接改变房源排序，而读到
+    「Balwyn 0.95」的人有权知道这是谁在哪一年按什么口径给的。
+    """
+
+    unlisted_score: float | None = Field(default=None, ge=0.0, le=1.0)
+    """落在表外区域时给什么分。**默认 `None` = 判为 `UNKNOWN`。**
+
+    这是刻意的默认值。表外意味着「我没有这所学校的数据」，不是「这所学校差」——
+    给 0 分会让评分表覆盖不到的区域被系统性淘汰，而覆盖范围只反映编表人的精力。
+    确实想表达「表外一律算差」时再显式设 0.0。
+    """
+
+    @model_validator(mode="after")
+    def _scores_in_range(self) -> ZoneQualityCriterion:
+        bad = {name: value for name, value in self.zone_scores.items() if not 0.0 <= value <= 1.0}
+        if bad:
+            raise ValueError(f"zone_scores must be within [0, 1], got {bad}")
+        return self
+
+
 class SemanticCriterion(_Base):
     """只能从非结构化文本读出来的性质。**唯一由模型判定的类型。**
 
@@ -222,7 +281,11 @@ class SemanticCriterion(_Base):
 
 
 Criterion = Annotated[
-    ThresholdCriterion | ProximityCriterion | WithinZoneCriterion | SemanticCriterion,
+    ThresholdCriterion
+    | ProximityCriterion
+    | WithinZoneCriterion
+    | ZoneQualityCriterion
+    | SemanticCriterion,
     Field(discriminator="kind"),
 ]
 
@@ -231,9 +294,31 @@ JUDGE_BY_KIND: dict[CriterionKind, Judge] = {
     CriterionKind.THRESHOLD: Judge.CODE,
     CriterionKind.PROXIMITY: Judge.CODE,
     CriterionKind.WITHIN_ZONE: Judge.CODE,
+    CriterionKind.ZONE_QUALITY: Judge.CODE,
     CriterionKind.SEMANTIC: Judge.MODEL,
 }
 """**大多数准则不需要模型。** 这张表是那句话的具体形式，也是成本模型的输入。"""
+
+
+NEEDS_ZONE_LOOKUP: frozenset[CriterionKind] = frozenset(
+    {CriterionKind.WITHIN_ZONE, CriterionKind.ZONE_QUALITY}
+)
+"""需要「这个坐标落在哪些多边形里」的准则类型。
+
+⚠️ **这个集合必须住在契约里，不能由消费方各自硬编码。** 加 `ZONE_QUALITY` 时
+`derive.py` 里那两处 `CriterionKind.WITHIN_ZONE in kinds` 就漏掉了 —— 后果是
+学区压根不被查询，`school_zones` 保持 `None`，整条准则判 `UNKNOWN` 后退出
+归一化分母。分数看起来完全正常，只是那 0.15 的权重悄悄消失了。
+
+`assert_never` 守得住 `match` 分派，守不住集合运算：`kinds & {...}` 里少一个
+成员，类型检查一句话都不会说。所以把「哪些类型属于这一类」这个知识收在定义
+类型的地方，消费方引用它。
+"""
+
+NEEDS_COORDINATES: frozenset[CriterionKind] = frozenset(
+    {CriterionKind.PROXIMITY} | NEEDS_ZONE_LOOKUP
+)
+"""需要房源经纬度才能判的准则类型。缺坐标时它们记 `UNKNOWN` 而非从列表消失。"""
 
 
 # ══════════════════════════════════════════════ 自由输入的解构

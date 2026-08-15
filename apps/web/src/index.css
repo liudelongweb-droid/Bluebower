@@ -48,6 +48,16 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+/* ⚠️ Tailwind v4 的 preflight 把 `button` 的 cursor 重置成 `default`（v3 是
+   `pointer`）。这是刻意的 —— 它对齐了原生 HTML 行为 —— 但对做成卡片、开关、
+   分段控件的按钮来说，少了指针反馈会让人不确定那里能不能点。
+   逐个加 `cursor-pointer` 必然会漏，所以在这里一次修好。 */
+button:not(:disabled),
+[role="button"]:not(:disabled),
+summary {
+  cursor: pointer;
+}
+
 /* 所有数字用等宽字形：排序切换时数值不会左右抖动，也让分数列自然对齐。 */
 .tnum {
   font-variant-numeric: tabular-nums;
@@ -75,6 +85,54 @@ body {
 }
 .collapsible > * {
   overflow: hidden;
+}
+
+/* 条形从左侧长出来。用 scaleX 而不是动画 width：目标宽度是运行时算出来的
+   （权重 × 得分），CSS 关键帧写不出那个值，而 scaleX(0→1) 与终点宽度无关。
+   顺带 transform 走合成层，不像 width 那样每帧触发 layout。 */
+@keyframes meter-grow {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+.meter-grow {
+  transform-origin: left center;
+  animation: meter-grow 0.8s var(--ease-fluid) both;
+}
+
+/* 环形分数的描边生长。`stroke-dashoffset` 从满周长收到目标值 ——
+   起点由内联 style 给出，因为它同样依赖运行时的分数。 */
+@keyframes ring-draw {
+  from {
+    stroke-dashoffset: var(--ring-circumference);
+  }
+}
+.ring-draw {
+  animation: ring-draw 1s var(--ease-fluid) both;
+}
+
+/* 卡片 hover 光晕。**和阴影是两件事**：阴影负责「抬起来」，这层负责「亮起来」。
+   分开做的原因是，只靠加深阴影去换更强的存在感，颜色会先发脏 ——
+   顶部渗入的一层极淡强调色能在不加重的前提下把卡片提亮。 */
+.glow::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: radial-gradient(
+    120% 80% at 50% 0%,
+    color-mix(in srgb, var(--color-accent) 9%, transparent),
+    transparent 70%
+  );
+  opacity: 0;
+  transition: opacity 0.5s var(--ease-fluid);
+  pointer-events: none;
+}
+.glow:hover::before {
+  opacity: 1;
 }
 
 /* 尊重系统的「减弱动态效果」。动效是装饰，不是信息 ——

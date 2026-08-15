@@ -63,6 +63,16 @@ CACHE_TTL_1H: dict[str, Any] = {"type": "ephemeral", "ttl": "1h"}
 Opus 5 的最小可缓存前缀是 512 token（Opus 4.8 为 1024），本前缀远超此值。
 """
 
+CACHE_TTL_5M: dict[str, Any] = {"type": "ephemeral"}
+"""默认 TTL。用在**同一次 agentic loop 内跨轮次**的滚动断点上。
+
+与 1h 的取舍完全相反，因为复用的时间尺度不同：工具循环的相邻两轮只隔几秒到几十秒，
+5 分钟绰绰有余，而写入只要 1.25 倍而不是 2 倍。1h 那 2 倍写入要靠 20 次读取摊平，
+一个只跑三四轮的循环摊不平。
+
+两次读取即回本（1.25 + 0.1 < 2），所以哪怕循环只跑两轮也不亏。
+"""
+
 
 def build_valuation_system(
     preference: UserPreference,

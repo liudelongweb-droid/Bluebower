@@ -89,6 +89,14 @@ ROUTES: Final[dict[str, ModelRoute]] = {
     "acquisition_normalize": ModelRoute(MODEL_HAIKU, None, 8_000),
     "acquisition_repair": ModelRoute(MODEL_SONNET, "medium", 32_000),
     "triage": ModelRoute(MODEL_HAIKU, None, 2_000),
+    # 自由输入 → 结构化准则（§5.1.1 的 CriterionProposal）。**唯一一条由用户
+    # 直接触发的模型调用**，不属于任何一次 run —— 用户在输入框前等着，所以
+    # max_tokens 压到 8k：一个 proposal 而已，给多了只会让思考更久。
+    #
+    # 不用 Haiku：这条路真正的价值在于模型敢说「这条准则做不出来」，而那是个
+    # 需要世界知识的判断（有没有公开数据能对齐、中介会不会写进描述）。
+    # 判断力不够的模型会一律给出看起来合理的准则，那正是 rejection 路径要防的事。
+    "criterion_proposal": ModelRoute(MODEL_SONNET, "medium", 8_000),
     "research": ModelRoute(MODEL_SONNET, "medium", 32_000),
     "valuation": ModelRoute(MODEL_OPUS, "high", 32_000),
     "quality_agent": ModelRoute(MODEL_SONNET, "medium", 32_000),

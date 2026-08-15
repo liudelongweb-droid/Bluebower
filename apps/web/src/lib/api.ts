@@ -23,13 +23,23 @@ export interface ListingCard {
   beds: number;
   baths: number;
   property_type: string;
+  /** 区间房源为**中值** —— 排序与硬过滤用它，画图用下面的 low/high。 */
   asking_price: number | null;
+  price_guide_text: string | null;
+  /** 指示价区间。明码标价或无价房源为 null，此时数轴上只有一个要价点。 */
+  price_low: number | null;
+  price_high: number | null;
+  /** 照片 URL 模板，含 `{size}` 占位符 —— 见 `ListingPhotos`，尺寸由展示层替换。 */
+  image_templates: string[];
   fit_score: number;
   value_score: number;
   fit_rationale: string;
   value_rationale: string;
   red_flags: string[];
+  /** 模型对自己这次判断的置信度。与准则覆盖率是两回事 —— 见 `Confidence`。 */
   confidence: string;
+  /** 这次评分依据的调研是否降级（超时 / 工具上限）⇒ 用部分数据评的分。 */
+  research_degraded: boolean;
   vic_median_price: number | null;
   domain_avm_estimate: number | null;
   asking_vs_median_pct: number | null;
@@ -47,6 +57,118 @@ export interface AssessmentRow {
   evidence: string;
   weight: number;
   label: string;
+}
+
+/**
+ * 准则。**按 `kind` 判别的联合**，与 `packages/contracts/criteria.py` 一一对应。
+ *
+ * 上一版把字段全写成可选，理由是「前端只读展示 + 改权重」。开始编辑参数之后那个
+ * 取舍就不成立了：按 kind 出控件本来就是一个 switch，而联合能让每个分支里的字段
+ * 是**必需**的 —— 少写一路 `c.max_minutes ?? 0`，也就少一路把 undefined 当 0
+ * 存回数据库的机会。
+ *
+ * ⚠️ 那一版还漏了 `destination_lat/lon`、`weekday`、`from_destination`、
+ * `ideal_minutes`、`dataset`。此前没出事只是因为 PUT 用 `{...c}` 整体回传，
+ * 漏声明的字段被原样带了回去 —— 一旦开始逐字段构造对象，漏一个就是丢一个。
+ */
+interface CriterionBase {
+  key: string;
+  label: string;
+  weight: number;
+  weight_source: string;
+  weight_rationale: string | null;
+  veto: boolean;
+}
+
+export interface ThresholdCriterion extends CriterionBase {
+  kind: "threshold";
+  /** `NormalizedListing` 上的字段名，如 `land_size_sqm`。改它等于换一条准则，只读。 */
+  field: string;
+  floor: number | null;
+  ceiling: number | null;
+  /** 满分点。留空则退化为二值判定。 */
+  ideal: number | null;
+}
+
+export type TravelMode = "driving" | "transit" | "walking" | "cycling";
+
+export interface ProximityCriterion extends CriterionBase {
+  kind: "proximity";
+  destination_label: string;
+  destination_lat: number;
+  destination_lon: number;
+  mode: TravelMode;
+  weekday: boolean;
+  /** `HH:MM`。八点的 CBD 与周日中午能差一倍以上，所以它必填。 */
+  depart_at: string;
+  /** true = 算「目的地 → 房源」（下班回家）。有车流时两个方向并不对称。 */
+  from_destination: boolean;
+  max_minutes: number;
+  ideal_minutes: number | null;
+}
+
+export interface WithinZoneCriterion extends CriterionBase {
+  kind: "within_zone";
+  /** 如 `vic_school_zone_2026_secondary`。带年份 —— 边界逐年重划。只读。 */
+  dataset: string;
+  /** 命中任意一个即算满足。 */
+  zone_names: string[];
+}
+
+/**
+ * 落在哪个区 + 那个区有多好。与 `within_zone` 的区别是**问题本身**：
+ * 后者问「在不在我给的集合里」，要求你事先知道哪个学校好；这条问
+ * 「你落在的学区，学校排到什么位置」。
+ */
+export interface ZoneQualityCriterion extends CriterionBase {
+  kind: "zone_quality";
+  dataset: string;
+  /** 区域名 → [0,1]。键必须与数据集里的 `School_Name` **逐字一致**。 */
+  zone_scores: Record<string, number>;
+  /** 这张表的来源与年份 —— 一个 0.95 会直接改变排序，读的人有权知道谁给的。 */
+  source_note: string;
+  /** 落在表外区域给什么分。null = 判 UNKNOWN（默认，也是对的默认）。 */
+  unlisted_score: number | null;
+}
+
+export interface SemanticCriterion extends CriterionBase {
+  kind: "semantic";
+  /** 判定标准，直接进 prompt —— 按 CLAUDE.md 的语言规则必须是英文。 */
+  description: string;
+}
+
+export type Criterion =
+  | ThresholdCriterion
+  | ProximityCriterion
+  | WithinZoneCriterion
+  | ZoneQualityCriterion
+  | SemanticCriterion;
+
+export interface CriterionSet {
+  version: number;
+  changed_at: string;
+  criteria: Criterion[];
+}
+
+/**
+ * 一句自由输入的解构结果。**`criterion` 与 `rejection_reason` 恰好一个非空** ——
+ * 契约层有 validator 强制这个异或，前端可以放心按「有哪个用哪个」渲染。
+ *
+ * 拒绝不是错误路径。模型说「这条准则做不出来」和它给出一条准则同等重要：
+ * 没有这条路，它只会编一条永远在幻觉的准则，而那个判定看起来完全合理。
+ */
+export interface CriterionProposal {
+  /** 用户原话，原样回显 —— 可能是中文，它不进 prompt 的指令部分。 */
+  original_text: string;
+  criterion: Criterion | null;
+  rejection_reason: string | null;
+}
+
+/** 数据集里可选的区域名。用来把「手打学校名」换成「从名单里选」。 */
+export interface ZoneCatalog {
+  dataset: string;
+  boundary_year: string | null;
+  names: string[];
 }
 
 export interface MetricPoint {
@@ -103,6 +225,33 @@ export const api = {
   /** 展开卡片时才拉 —— 判定明细是 6 条/房源，列表页全量取会白拿一堆没人看的数据。 */
   assessments: (listingId: string) =>
     get<AssessmentRow[]>(`/listings/${encodeURIComponent(listingId)}/assessments`),
+
+  criteria: () => get<CriterionSet | null>("/criteria"),
+
+  /** 某数据集里可选的区域名。名字必须与数据集逐字一致，所以前端应当**选**而不是打。 */
+  zones: (dataset: string) => get<ZoneCatalog>("/zones", { dataset }),
+
+  /** 解构一句自由输入。**只返回提案，不落库** —— 用户看过、补全参数后才随
+      整集 PUT 一起保存。503 = API 进程没配 ANTHROPIC_API_KEY。 */
+  proposeCriterion: async (text: string) => {
+    const res = await fetch(`${config.apiBaseUrl}/api/criteria/propose`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ text }),
+    });
+    if (!res.ok) throw new Error(`${res.status} ${await res.text()}`);
+    return res.json() as Promise<CriterionProposal>;
+  },
+
+  updateCriteria: async (criteria: Criterion[]) => {
+    const res = await fetch(`${config.apiBaseUrl}/api/criteria`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ criteria }),
+    });
+    if (!res.ok) throw new Error(`${res.status} ${await res.text()}`);
+    return res.json() as Promise<CriterionSet>;
+  },
 
   metrics: (name?: string) =>
     get<MetricPoint[]>("/evals/metrics", name ? { name } : undefined),

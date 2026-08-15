@@ -18,7 +18,12 @@ import logging
 
 import httpx
 from bluebower_collector import ZoneIndex, fetch_travel_matrix
-from bluebower_contracts import CriterionKind, CriterionSet, ProximityCriterion
+from bluebower_contracts import (
+    NEEDS_COORDINATES,
+    NEEDS_ZONE_LOOKUP,
+    CriterionSet,
+    ProximityCriterion,
+)
 from bluebower_curator import DerivedFacts
 from bluebower_memory import Repo
 
@@ -42,7 +47,9 @@ async def derive_facts(
     facts = {listing_id: DerivedFacts() for listing_id in listing_ids}
 
     kinds = {c.kind for c in criteria.criteria}
-    needs_geo = bool(kinds & {CriterionKind.PROXIMITY, CriterionKind.WITHIN_ZONE})
+    # 集合来自契约，不在这里硬编码 —— 加 zone_quality 时这两处正是漏掉的地方，
+    # 而漏掉的表现是学区不查、准则静默判 UNKNOWN、权重悄悄退出分母。
+    needs_geo = bool(kinds & NEEDS_COORDINATES)
     if not needs_geo:
         return facts
 
@@ -56,13 +63,16 @@ async def derive_facts(
         return facts
 
     # ── 学区：本地点查
-    if zones is not None and CriterionKind.WITHIN_ZONE in kinds:
+    wants_zones = bool(kinds & NEEDS_ZONE_LOOKUP)
+    if zones is not None and wants_zones:
         for listing_id, (latitude, longitude) in points.items():
             hits = zones.lookup(latitude, longitude)
+            # 查过但没命中要留下**空列表**而不是 None：前者是「这个坐标不在任何
+            # 学区内」（一个关于房子的事实），后者是「没查过」。两者的判定不同。
             facts[listing_id].school_zones = [zone.school_name for zone in hits]
             facts[listing_id].school_zone_year = hits[0].boundary_year if hits else None
-    elif CriterionKind.WITHIN_ZONE in kinds:
-        log.info("准则集含 within_zone 但未提供学区索引 —— 该准则将记为 UNKNOWN")
+    elif wants_zones:
+        log.info("准则集含学区类准则但未提供学区索引 —— 这些准则将记为 UNKNOWN")
 
     # ── 路由：每条 proximity 准则一次矩阵请求
     proximity = [c for c in criteria.criteria if isinstance(c, ProximityCriterion)]
