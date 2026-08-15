@@ -14,6 +14,7 @@ from .agents import (
     HistoricalComparison,
     ResearchReport,
     TriageDecision,
+    ValuationJudgement,
     ValuationResult,
 )
 from .criteria import (
@@ -27,6 +28,7 @@ from .criteria import (
     Judge,
     ProximityCriterion,
     SemanticCriterion,
+    SemanticVerdict,
     ThresholdCriterion,
     TravelMode,
     Verdict,
@@ -90,6 +92,7 @@ __all__ = [
     "ResearchReport",
     "ReusePlan",
     "SemanticCriterion",
+    "SemanticVerdict",
     "StaleCandidate",
     "StaleReason",
     "TerminalState",
@@ -98,6 +101,7 @@ __all__ = [
     "TrendDirection",
     "TriageDecision",
     "UserPreference",
+    "ValuationJudgement",
     "ValuationResult",
     "ValuationRubric",
     "Verdict",

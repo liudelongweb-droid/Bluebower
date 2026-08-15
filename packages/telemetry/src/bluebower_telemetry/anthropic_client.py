@@ -19,6 +19,7 @@ from opentelemetry.trace import Status, StatusCode
 from pydantic import BaseModel
 
 from . import attributes as A
+from .caching import min_cacheable_tokens
 from .pricing import ModelRoute, compute_cost_usd, unit_price
 from .setup import tracer
 
@@ -144,9 +145,7 @@ class InstrumentedAnthropic:
 
             while True:
                 kwargs = self._build_kwargs(route, history, system)
-                runner = self._client.beta.messages.tool_runner(
-                    tools=tools, stream=True, **kwargs
-                )
+                runner = self._client.beta.messages.tool_runner(tools=tools, stream=True, **kwargs)
 
                 last: Message | None = None
                 async for item in runner:
@@ -240,12 +239,28 @@ class InstrumentedAnthropic:
         if response.stop_reason:
             span.set_attribute(A.GEN_AI_RESPONSE_FINISH_REASONS, [response.stop_reason])
 
-        # §13 的降本杠杆监控：缓存读为 0 说明前缀被污染了
-        # （最常见污染源是把 datetime.now() 或 run_id 拼进了 system prompt）
-        if cache_read == 0 and usage.input_tokens > 1024:
+        # §13 的降本杠杆监控。三个条件缺一不可，否则告警会在正常路径上反复响：
+        #
+        #   cache_read == 0    读不到
+        #   cache_write == 0   **也没在写** —— 每个新前缀的第一次调用必然是
+        #                      「写入、无读取」，那是缓存正常工作的样子而非污染
+        #   input > 该模型的最小可缓存长度
+        #                      —— 阈值原本写死 1024，于是每次 Triage（Haiku 4.5，
+        #                      前缀 1200–1600 token）都触发。但 Haiku 4.5 的最小值是
+        #                      4096，那个前缀本来就缓存不了，报的是不存在的问题。
+        #
+        # 噪音告警比没有告警更糟：它会让真正的污染（datetime.now() / run_id 进了
+        # system prompt）淹没在每轮十几条 WARNING 里。
+        if (
+            cache_read == 0
+            and cache_write == 0
+            and usage.input_tokens > min_cacheable_tokens(route.model)
+        ):
             log.warning(
-                "cache_read_input_tokens=0 with %d uncached input tokens — prefix polluted?",
+                "%s: no cache read or write with %d input tokens (min cacheable %d) — prefix polluted?",
+                route.model,
                 usage.input_tokens,
+                min_cacheable_tokens(route.model),
             )
 
     def _accumulate_usage(self, span: Any, message: Message, route: ModelRoute) -> None:

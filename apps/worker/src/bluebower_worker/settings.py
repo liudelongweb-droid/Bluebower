@@ -20,6 +20,14 @@ class WorkerSettings(BaseSettings):
     # 不要为了调试重放拉长它 —— 那个需求由 §5.1 的存量重评覆盖，数据在领域表里。
     checkpoint_ttl_hours: int = 48
 
+    google_routes_api_key: str = ""
+    """proximity 准则的旅行时间。**留空则该准则记 UNKNOWN，不报错。**
+
+    ⚠️ 必须在这里声明并逐层显式传递，不能让采集层自己去读 `os.environ`：
+    pydantic-settings 把 `.env` 读进 settings 对象，**不写回 os.environ**，
+    于是 `.env` 里配了 key、采集层却读不到，日志显示「未配置」而整轮静默失效。
+    实测就这么丢过一整轮的 commute 判定。学区 zip 走的是同一套显式注入。"""
+
     school_zones_zip: str = "data/school-zones/school_zones.zip"
     """学区边界 ZIP（CC BY 4.0）。**文件不存在时 within_zone 准则记 UNKNOWN，
     不报错** —— 11MB 的第三方数据不进版本库，缺它不该让整轮跑不起来。

@@ -12,7 +12,49 @@ from __future__ import annotations
 
 from typing import Any
 
-from bluebower_contracts import MarketContext, UserPreference, ValuationRubric
+from bluebower_contracts import (
+    CriterionKind,
+    CriterionSet,
+    MarketContext,
+    SemanticCriterion,
+    UserPreference,
+    ValuationRubric,
+)
+
+MIN_CACHEABLE_TOKENS: dict[str, int] = {
+    "claude-opus-5": 512,
+    "claude-fable-5": 512,
+    "claude-opus-4-8": 1024,
+    "claude-sonnet-5": 1024,
+    "claude-sonnet-4-6": 1024,
+    "claude-opus-4-7": 2048,
+    "claude-opus-4-6": 4096,
+    "claude-haiku-4-5": 4096,
+}
+"""最小可缓存前缀，**按模型而异且并不随代次单调**。
+
+低于这个长度时前缀**静默不缓存** —— 不报错，`cache_creation_input_tokens` 直接是 0。
+
+⚠️ 这张表存在的直接原因是一次误报：告警把阈值写死成 1024，于是每次 Triage 调用
+（Haiku 4.5，前缀 1200–1600 token）都触发「prefix polluted」。但 Haiku 4.5 的最小值
+是 **4096**，那个前缀本来就不可能被缓存 —— 告警报的是一个不存在的问题，而这种噪音
+会让真正的前缀污染被淹没。
+
+同一批候选里 Opus 5 的 valuation 前缀（约 4000 token）缓存命中良好，
+可见问题从来不在缓存本身，而在告警的判据。
+"""
+
+DEFAULT_MIN_CACHEABLE = 4096
+"""未知模型按最保守值处理 —— 宁可漏报也不要制造噪音告警。"""
+
+
+def min_cacheable_tokens(model: str) -> int:
+    """按模型前缀匹配 —— 模型 ID 可能带日期后缀（`claude-haiku-4-5-20251001`）。"""
+    for name, minimum in MIN_CACHEABLE_TOKENS.items():
+        if model.startswith(name):
+            return minimum
+    return DEFAULT_MIN_CACHEABLE
+
 
 CACHE_TTL_1H: dict[str, Any] = {"type": "ephemeral", "ttl": "1h"}
 """不用默认的 5 分钟：单个候选若触发 Research 可能耗时数分钟，20 个候选跑下来
@@ -26,30 +68,72 @@ def build_valuation_system(
     preference: UserPreference,
     rubric: ValuationRubric,
     market: MarketContext,
+    criteria: CriterionSet | None = None,
 ) -> list[dict[str, Any]]:
     """稳定前缀在前，`cache_control` 打在**最后一个稳定块**上。
 
     ⚠️ 禁止在此函数内引入任何随请求变化的东西 —— 时间戳、UUID、run_id。
     一个字节的变化会让整个前缀之后的缓存全部失效，而症状是静默的
     （`cache_read_input_tokens` 变 0，见 anthropic_client 的告警）。
+
+    **准则集放在前缀里是刻意的。** 它随版本变化，改一条准则会让整批缓存失效 ——
+    但那正是应该发生的事：准则变了，所有房源本来就要重评（§5.1 触发条件）。
+    换句话说，缓存的失效边界与重评的触发边界重合，这不是巧合而是同一个语义。
+    反过来把它放进 user 消息倒会让每次调用都带着完整准则定义，既贵又缓存不了。
     """
-    return [
-        {
-            "type": "text",
-            "text": _preference_profile(preference),
-        },
-        {
-            "type": "text",
-            "text": _rubric_block(rubric),
-        },
+    blocks: list[dict[str, Any]] = [
+        {"type": "text", "text": _preference_profile(preference)},
+        {"type": "text", "text": _rubric_block(rubric)},
+    ]
+    if criteria is not None:
+        blocks.append({"type": "text", "text": _criteria_block(criteria)})
+    blocks.append(
         {
             "type": "text",
             "text": _market_baseline(market),
             # 断点打在最后 —— tools → system → messages 的渲染顺序意味着
             # 这一个断点把 tools + 全部 system 块一起缓存了
             "cache_control": CACHE_TTL_1H,
-        },
-    ]
+        }
+    )
+    return blocks
+
+
+def _criteria_block(criteria: CriterionSet) -> str:
+    """告诉模型准则是什么、哪些归它判、以及**分数不归它算**。
+
+    确定性准则也要列出来（带权重）：模型写 `fit_rationale` 时需要知道这套房子
+    在土地、通勤、学区上各是什么情况，否则它只能就着描述空谈。但它们的判定结果
+    是随房源变化的，所以只在这里放**定义**，判定放 user 消息。
+    """
+    lines: list[str] = [f"# Scoring criteria (criteria version v{criteria.version})"]
+    lines.append(
+        "fit_score is computed in code as a weighted sum of these criteria. "
+        "**You do not produce fit_score.** Your job is to judge the semantic "
+        "criteria below and to explain what the combined verdicts mean.\n"
+    )
+
+    code_judged = [c for c in criteria.criteria if c.kind is not CriterionKind.SEMANTIC]
+    if code_judged:
+        lines.append("## Resolved in code (verdicts arrive with each listing)")
+        for c in code_judged:
+            veto = "  [veto — handled by the hard filter]" if c.veto else ""
+            lines.append(f"- {c.key} (weight {c.weight:.2f}): {c.label}{veto}")
+        lines.append("")
+
+    semantic = [c for c in criteria.criteria if isinstance(c, SemanticCriterion)]
+    if semantic:
+        lines.append("## Yours to judge — one verdict each, no scores")
+        for c in semantic:
+            lines.append(f"- {c.key} (weight {c.weight:.2f}): {c.description}")
+        lines.append(
+            "\nReturn `satisfied`, `unsatisfied`, or `unknown` for every one of "
+            "them. **`unknown` when the description does not say** — that is a "
+            "real answer, and a criterion nobody can judge is dropped from the "
+            "weighting rather than scored as zero. Guessing corrupts the score "
+            "in a way nothing downstream can detect.\n"
+        )
+    return "\n".join(lines)
 
 
 def _preference_profile(p: UserPreference) -> str:

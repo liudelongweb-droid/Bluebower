@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from bluebower_contracts import (
     CandidateState,
+    CriterionSet,
     Lane,
     UserPreference,
     ValuationRubric,
@@ -92,6 +93,7 @@ def build_graph(
     tools: list[Any],
     preference: UserPreference,
     rubric: ValuationRubric,
+    criteria: CriterionSet | None = None,
     run_id: str,
     listing_snapshot_id: int,
     checkpointer: BaseCheckpointSaver[Any],
@@ -116,6 +118,7 @@ def build_graph(
             rubric_version=rubric.version_hash,
             listing_snapshot_id=listing_snapshot_id,
             lane=lane,
+            criterion_set_version=criteria.version if criteria else None,
         )
 
     g = StateGraph(CandidateState)
@@ -124,7 +127,13 @@ def build_graph(
     g.add_node("research", functools.partial(research_node, client=client, tools=tools))
     g.add_node(
         "valuation",
-        functools.partial(valuation_node, client=client, preference=preference, rubric=rubric),
+        functools.partial(
+            valuation_node,
+            client=client,
+            preference=preference,
+            rubric=rubric,
+            criteria=criteria,
+        ),
     )
     g.add_node("persist", _persist)
 

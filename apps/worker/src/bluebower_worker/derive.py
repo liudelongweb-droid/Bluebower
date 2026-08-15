@@ -31,6 +31,7 @@ async def derive_facts(
     listing_ids: list[str],
     *,
     zones: ZoneIndex | None = None,
+    routes_api_key: str | None = None,
 ) -> dict[str, DerivedFacts]:
     """整批候选 → 每个 listing_id 的 `DerivedFacts`。
 
@@ -68,7 +69,9 @@ async def derive_facts(
     if proximity:
         async with httpx.AsyncClient() as client:
             for criterion in proximity:
-                quotes = await fetch_travel_matrix(client, points, criterion)
+                quotes = await fetch_travel_matrix(
+                    client, points, criterion, api_key=routes_api_key
+                )
                 for listing_id, quote in quotes.items():
                     facts[listing_id].travel_minutes[criterion.key] = quote.minutes
                 if quotes:

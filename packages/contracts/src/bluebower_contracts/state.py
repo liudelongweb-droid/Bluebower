@@ -20,6 +20,7 @@
 from typing import TypedDict, TypeVar
 
 from .agents import ResearchReport, TriageDecision, ValuationResult
+from .criteria import CriterionAssessment
 from .listing import MarketContext, NormalizedListing
 from .signals import DivergenceSignal, ReusePlan
 
@@ -48,6 +49,12 @@ class CandidateState(CandidateInput, total=False):
     triage: TriageDecision
     research: ResearchReport
     result: ValuationResult
+
+    assessments: list[CriterionAssessment]
+    """确定性准则判定，由外层在 dispatch 前算好（零模型成本）。
+
+    进 state 而不是让 valuation 自己算：判定需要学区索引与路由结果，那些是**整批**
+    准备的（路由按元素计费，必须批量），节点里拿不到也不该拿。"""
 
     research_rounds: int
     """§3.4：Valuation → Research 回调每候选最多一次。router D 读它。"""

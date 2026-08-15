@@ -47,6 +47,65 @@ class ListingCard(BaseModel):
     days_on_market: int
 
 
+class AssessmentRow(BaseModel):
+    """单条准则的判定 —— **fit_score 的可追溯性全在这里**。
+
+    看板只显示 84.7 是不够的：那个数字是加权和，而用户要问的是「哪条准则拉高了、
+    哪条拖后腿、哪条根本没判出来」。`evidence` 是模型与代码写下的具体依据
+    （"falls within Balwyn High School (2026 boundary)"），不是分类标签。
+    """
+
+    criterion_key: str
+    verdict: str
+    score: float | None
+    """`unknown` 时为 None —— 数据库的 CHECK 约束保证这两者一致。"""
+    evidence: str
+    weight: float
+    label: str
+
+
+@router.get("/{listing_id}/assessments", response_model=list[AssessmentRow])
+async def assessments(listing_id: str, pool: PoolDep) -> list[AssessmentRow]:
+    """某房源在**当前准则集版本**下的全部判定。
+
+    join 准则集是为了拿 `weight` 与 `label` —— 判定表只存 key，权重属于准则定义。
+    按权重降序：读的人先看到影响最大的那条。
+    """
+    async with pool.acquire() as conn:
+        rows = await conn.fetch(
+            """
+            WITH current AS (
+                SELECT version, payload FROM criterion_set ORDER BY version DESC LIMIT 1
+            ), defs AS (
+                SELECT c->>'key' AS key,
+                       (c->>'weight')::float8 AS weight,
+                       c->>'label' AS label
+                FROM current, jsonb_array_elements(current.payload) AS c
+            )
+            SELECT a.criterion_key, a.verdict, a.score, a.evidence,
+                   COALESCE(d.weight, 0) AS weight,
+                   COALESCE(d.label, a.criterion_key) AS label
+            FROM criterion_assessment a
+            JOIN current ON current.version = a.criterion_set_version
+            LEFT JOIN defs d ON d.key = a.criterion_key
+            WHERE a.listing_id = $1
+            ORDER BY COALESCE(d.weight, 0) DESC, a.criterion_key
+            """,
+            listing_id,
+        )
+    return [
+        AssessmentRow(
+            criterion_key=r["criterion_key"],
+            verdict=r["verdict"],
+            score=r["score"],
+            evidence=r["evidence"],
+            weight=r["weight"],
+            label=r["label"],
+        )
+        for r in rows
+    ]
+
+
 @router.get("", response_model=list[ListingCard])
 async def list_listings(
     pool: PoolDep,

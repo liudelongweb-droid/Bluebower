@@ -21,34 +21,41 @@ export function App() {
   const path = useCurrentPath();
 
   return (
-    <div className="min-h-screen bg-neutral-50 text-neutral-900">
-      <header className="border-b border-neutral-200 bg-white">
-        <div className="mx-auto flex max-w-5xl flex-wrap items-center gap-4 px-4 py-3">
-          <span className="font-semibold tracking-tight">
-            Blue<span className="text-sky-700">Bower</span>
+    <div className="min-h-screen">
+      {/* sticky + 毛玻璃：内容从下面滑过去时透出来，比实心条更有层次。
+          z-50 保证展开的卡片不会盖住它。 */}
+      <header className="glass sticky top-0 z-50 border-b border-hairline/60">
+        <div className="mx-auto flex max-w-5xl flex-wrap items-center gap-6 px-6 py-3.5">
+          <span className="text-[17px] font-semibold tracking-[-0.01em]">
+            Blue<span className="text-accent">Bower</span>
           </span>
-          <nav className="flex gap-1 text-sm">
-            {NAV.map((item) => (
-              <AppLink
-                key={item.to}
-                to={item.to}
-                className={`rounded px-2 py-1 ${
-                  path === item.to
-                    ? "bg-slate-800 text-white"
-                    : "text-neutral-600 hover:bg-neutral-100"
-                }`}
-              >
-                {item.label}
-              </AppLink>
-            ))}
+
+          <nav className="flex gap-1 text-[13px]">
+            {NAV.map((item) => {
+              const active = path === item.to;
+              return (
+                <AppLink
+                  key={item.to}
+                  to={item.to}
+                  className={`rounded-full px-3.5 py-1.5 transition-all duration-300 ease-fluid ${
+                    active
+                      ? "bg-ink text-white"
+                      : "text-ink-soft hover:bg-black/5 hover:text-ink"
+                  }`}
+                >
+                  {item.label}
+                </AppLink>
+              );
+            })}
           </nav>
-          <span className="ml-auto text-xs text-neutral-400">
+
+          <span className="ml-auto hidden text-[12px] text-ink-soft sm:block">
             Melbourne property intelligence
           </span>
         </div>
       </header>
 
-      <main className="mx-auto max-w-5xl px-4 py-6">
+      <main className="mx-auto max-w-5xl px-6 py-10">
         <Routes>
           <Route path="/" element={<ListingsPage />} />
           <Route path="/evals" element={<EvalsPage />} />

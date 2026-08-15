@@ -32,6 +32,7 @@ async def persist_node(
     rubric_version: str,
     listing_snapshot_id: int,
     lane: Lane = Lane.INCREMENTAL,
+    criterion_set_version: int | None = None,
 ) -> CandidateState:
     result = require_result(state)
     research = state.get("research")
@@ -39,6 +40,17 @@ async def persist_node(
     # 调研独立存表就是为了跨轮复用（§5.1.4）—— 偏好/rubric 变更时只重跑 Valuation
     if research is not None and research.findings:
         await repo.save_research(research, listing_snapshot_id=listing_snapshot_id)
+
+    # 完整判定集（确定性 + 模型的 semantic）覆盖写入。外层 dispatch 已经先存过
+    # 一次确定性部分 —— 那一次是为了让模型调用失败的候选也留下痕迹；这一次才是
+    # fit_score 真正的依据，两次同版本同房源，`save_assessments` 先删后插。
+    if criterion_set_version is not None and (assessments := state.get("assessments")):
+        await repo.save_assessments(
+            state["listing_id"],
+            assessments,
+            run_id=run_id,
+            criterion_set_version=criterion_set_version,
+        )
 
     await repo.save_valuation(
         result,

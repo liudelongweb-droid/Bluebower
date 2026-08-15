@@ -39,6 +39,16 @@ export interface ListingCard {
   days_on_market: number;
 }
 
+export interface AssessmentRow {
+  criterion_key: string;
+  verdict: "satisfied" | "unsatisfied" | "unknown";
+  score: number | null;
+  /** `unknown` 时为 null —— 数据库的 CHECK 约束保证这两者一致。 */
+  evidence: string;
+  weight: number;
+  label: string;
+}
+
 export interface MetricPoint {
   run_id: number;
   started_at: string;
@@ -89,6 +99,10 @@ async function get<T>(path: string, params?: Record<string, string | number>): P
 export const api = {
   listings: (params?: { sort?: string; min_fit?: number; min_value?: number }) =>
     get<ListingCard[]>("/listings", params as Record<string, string | number>),
+
+  /** 展开卡片时才拉 —— 判定明细是 6 条/房源，列表页全量取会白拿一堆没人看的数据。 */
+  assessments: (listingId: string) =>
+    get<AssessmentRow[]>(`/listings/${encodeURIComponent(listingId)}/assessments`),
 
   metrics: (name?: string) =>
     get<MetricPoint[]>("/evals/metrics", name ? { name } : undefined),

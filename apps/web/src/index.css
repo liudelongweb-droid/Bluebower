@@ -2,15 +2,89 @@
 @import "tailwindcss";
 
 @theme {
-  --font-sans: "Inter var", ui-sans-serif, system-ui, sans-serif;
+  /* 系统字体优先：Apple 平台拿到 SF Pro，其余回落。自托管字体会在首屏闪一次
+     字形（FOUT），而这个看板的第一印象就是排版，不值得为一个字体冒这个险。 */
+  --font-sans:
+    -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "Inter var",
+    ui-sans-serif, system-ui, sans-serif;
   --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
+
+  /* 苹果的标志性缓动：起步快、尾部长。「灵动」感几乎全部来自这条曲线 ——
+     它比 ease-out 更早发力、更晚停住，像有惯性的实体而不是被插值的数值。 */
+  --ease-fluid: cubic-bezier(0.32, 0.72, 0, 1);
+  --ease-exit: cubic-bezier(0.4, 0, 1, 1);
+
+  --color-ink: #1d1d1f;
+  --color-ink-soft: #6e6e73;
+  --color-canvas: #fbfbfd;
+  --color-hairline: #d2d2d7;
+  --color-accent: #0071e3;
+
+  --radius-card: 18px;
+
+  --animate-rise: rise 0.7s var(--ease-fluid) both;
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
 
 html {
   -webkit-text-size-adjust: 100%;
 }
 
-/* 页面 body 绝不横向滚动 —— 宽内容（表格、图表）在各自的 overflow 容器里滚 */
 body {
+  /* 页面 body 绝不横向滚动 —— 宽内容（表格、图表）在各自的 overflow 容器里滚 */
   overflow-x: hidden;
+  background: var(--color-canvas);
+  color: var(--color-ink);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* 所有数字用等宽字形：排序切换时数值不会左右抖动，也让分数列自然对齐。 */
+.tnum {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum";
+}
+
+/* 毛玻璃。`saturate` 是关键 —— 只 blur 会让底下的颜色发灰发死，
+   提饱和度才有那种「玻璃后面还有东西在」的通透感。 */
+.glass {
+  background: color-mix(in srgb, white 72%, transparent);
+  backdrop-filter: saturate(180%) blur(20px);
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+}
+
+/* 展开/折叠：对 grid 行做动画，可以给**自动高度**做过渡。
+   过去这件事必须上 JS 测量高度（或者用 max-height 猜一个上界，
+   猜小了截断、猜大了收起来发飘），现在纯 CSS 就够。 */
+.collapsible {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 0.45s var(--ease-fluid);
+}
+.collapsible[data-open="true"] {
+  grid-template-rows: 1fr;
+}
+.collapsible > * {
+  overflow: hidden;
+}
+
+/* 尊重系统的「减弱动态效果」。动效是装饰，不是信息 ——
+   关掉之后每一条内容都必须仍然可读、可达。 */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }

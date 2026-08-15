@@ -81,6 +81,7 @@ async def run() -> int:
         redis_url=settings.redis_url,
         checkpoint_ttl_hours=settings.checkpoint_ttl_hours,
         zones=zones,
+        routes_api_key=settings.google_routes_api_key,
         backfill_limit=settings.backfill_limit,
     )
 

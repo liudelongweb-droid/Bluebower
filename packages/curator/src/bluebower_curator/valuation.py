@@ -12,31 +12,47 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from bluebower_contracts import (
     CandidateState,
+    CriterionAssessment,
+    CriterionKind,
+    CriterionSet,
     UserPreference,
+    ValuationJudgement,
     ValuationResult,
     ValuationRubric,
+    Verdict,
+    aggregate_fit,
     require_divergence,
 )
 from bluebower_telemetry import ROUTES, InstrumentedAnthropic, build_valuation_system, node_span
 
-_TASK = """Give this listing two **orthogonal** scores.
+log = logging.getLogger(__name__)
 
-## fit_score (0–100) — how well it matches the buyer's preferences
-Layout, suburb, commute, negative constraints. Independent of price.
+_TASK = """Judge the semantic criteria, then explain the fit and price the listing.
+
+## semantic_verdicts — one per semantic criterion, no scores
+`satisfied`, `unsatisfied`, or `unknown`. **`unknown` when the description does
+not say.** A criterion nobody can judge leaves the weighting entirely; a guess
+becomes a number that nothing downstream can question.
+
+## fit_rationale — what the verdicts add up to
+fit_score is computed in code from the criterion verdicts and their weights, so
+**do not state a fit number and do not argue for one**. Explain what the
+combination means for this buyer: which criteria carry it, which drag it, and
+whether anything unresolved would change the picture.
 
 ## value_score (0–100) — how good the price is against market evidence
-Judge against the suburb sales baseline and trend, using the research findings to
-explain or refute the apparent deviation.
+This one is yours. Judge against the suburb sales baseline and trend, using the
+research findings to explain or refute the apparent deviation. It stays separate
+from fit: a property can be "great value but an indifferent layout", or "a
+perfect match but overpriced" — two different notifications, two different
+responses.
 
-The two scores must not be merged: a property can be "great value but an
-indifferent layout", or "a perfect match but overpriced" — those are two
-different notifications, with different reasons and different responses.
-
-## Scores must be absolute, never relative to the other listings in this batch
+## value_score must be absolute, never relative to the other listings in this batch
 Scores for the same property across different batches and different runs have to
 be comparable (the dedup rule depends on "+10 above last time", and scores from a
 dozen batches coexist in the database and get ranked together). Score strictly
@@ -93,11 +109,86 @@ divergence_score: {div.divergence_score}
 ## Research
 {research_block}
 
+## Criterion verdicts resolved in code
+{_assessment_block(state)}
+
 ## Description (verbatim)
 {listing.description or "(no description)"}
 
 {_TASK}
 """
+
+
+def _assessment_block(state: CandidateState) -> str:
+    """把确定性判定摆给模型看 —— 它写 `fit_rationale` 需要知道这套房子在土地、
+    通勤、学区上各是什么情况，否则只能就着描述空谈。
+
+    **连同 evidence 一起给**：「commute satisfied」远不如「19 min from Olympic
+    Blvd by driving at 20:00」有用，后者才让模型能写出具体的理由。
+    """
+    assessments = state.get("assessments") or []
+    if not assessments:
+        return "(none — criteria are not configured for this run)"
+    return "\n".join(
+        f"- {a.criterion_key}: {a.verdict.value}"
+        f"{f' ({a.score:.2f})' if a.score is not None else ''} — {a.evidence}"
+        for a in assessments
+    )
+
+
+MIN_COVERED_FOR_CONFIDENCE = 0.7
+"""覆盖率低于此值时把 confidence 压到 low，无论模型说什么。
+
+分数本身仍然有效（判得出来的那部分算得没错），但它建立在不到七成的准则上 ——
+那是证据不足，不是判断可靠。模型看不到覆盖率，所以这个降级必须由代码做。
+"""
+
+
+def _merge_semantic(
+    state: CandidateState, judgement: ValuationJudgement, criteria: CriterionSet
+) -> list[CriterionAssessment]:
+    """确定性判定 + 模型的 semantic 判定 = 完整判定集。
+
+    **模型漏答的 semantic 准则补成 `UNKNOWN`，而不是让它消失。** 消失会让
+    `aggregate_fit` 把那条准则当作「不存在」，它的权重从分母里静默蒸发；补成
+    UNKNOWN 则如实记为「判不了」，同样退出分母但会出现在 `unknown_keys` 里 ——
+    差别在于后者看得见。
+    """
+    merged = [a for a in (state.get("assessments") or []) if a.verdict is not Verdict.UNKNOWN]
+    resolved = {a.criterion_key for a in merged}
+
+    by_key = {v.criterion_key: v for v in judgement.semantic_verdicts}
+    for criterion in criteria.criteria:
+        if criterion.kind is not CriterionKind.SEMANTIC or criterion.key in resolved:
+            continue
+        verdict = by_key.get(criterion.key)
+        if verdict is None:
+            merged.append(
+                CriterionAssessment(
+                    criterion_key=criterion.key,
+                    verdict=Verdict.UNKNOWN,
+                    evidence="model returned no verdict for this criterion",
+                )
+            )
+            continue
+        merged.append(
+            CriterionAssessment(
+                criterion_key=criterion.key,
+                verdict=verdict.verdict,
+                # semantic 判定是二值的：满足即满分，不满足即零分。中间态由
+                # `UNKNOWN` 承载，而不是由模型给一个它算不准的小数。
+                score=None
+                if verdict.verdict is Verdict.UNKNOWN
+                else (1.0 if verdict.verdict is Verdict.SATISFIED else 0.0),
+                evidence=verdict.evidence,
+            )
+        )
+
+    # 未被模型覆盖、也不是 semantic 的 UNKNOWN（例如没接路由）要保留下来 ——
+    # 它们是覆盖率缺口的真实来源。
+    known = {a.criterion_key for a in merged}
+    merged.extend(a for a in (state.get("assessments") or []) if a.criterion_key not in known)
+    return merged
 
 
 @node_span("valuation")
@@ -107,22 +198,52 @@ async def valuation_node(
     client: InstrumentedAnthropic,
     preference: UserPreference,
     rubric: ValuationRubric,
+    criteria: CriterionSet | None = None,
     comparisons: list[Any] | None = None,
 ) -> CandidateState:
-    # 稳定前缀（偏好画像 + rubric + suburb 基线）打 cache_control，
+    # 稳定前缀（偏好画像 + rubric + 准则集 + suburb 基线）打 cache_control，
     # 单套房源数据放其后 —— 一批 20 套是 20 次调用共享同一前缀（§13）
-    system = build_valuation_system(preference, rubric, state["market"])
+    system = build_valuation_system(preference, rubric, state["market"], criteria)
 
-    result = await client.parse(
+    judgement = await client.parse(
         route=ROUTES["valuation"],
-        output_format=ValuationResult,
+        output_format=ValuationJudgement,
         system=system,
         messages=[{"role": "user", "content": _user_prompt(state)}],
         span_name="llm.valuation",
     )
 
-    # listing_id 由代码回填 —— 不信任模型复述标识符
-    result = result.model_copy(update={"listing_id": state["listing_id"]})
-    if comparisons:
-        result = result.model_copy(update={"comparisons": comparisons})
-    return {"result": result}  # type: ignore[return-value]
+    assessments = _merge_semantic(state, judgement, criteria) if criteria else []
+    fit = aggregate_fit(assessments, criteria.scoring_weights()) if criteria else None
+
+    rationale = judgement.fit_rationale
+    confidence = judgement.confidence
+    if fit is None or fit.value is None:
+        # 一条准则都判不出来。给 0 分是编造，但契约要求一个数 —— 所以把这件事
+        # 写进 rationale 并强制低置信度，让它在看板上无法被误读成「这房子很差」。
+        log.warning("%s: 没有任何准则可判，fit_score 无意义", state["listing_id"])
+        fit_score = 0.0
+        confidence = "low"
+        rationale = f"No criterion could be judged for this listing. {rationale}"
+    else:
+        fit_score = fit.value
+        if fit.covered_weight < MIN_COVERED_FOR_CONFIDENCE:
+            confidence = "low"
+            rationale = (
+                f"Based on {fit.covered_weight:.0%} of the criteria by weight "
+                f"({', '.join(fit.unknown_keys)} could not be judged). {rationale}"
+            )
+
+    result = ValuationResult(
+        # listing_id 由代码回填 —— 不信任模型复述标识符
+        listing_id=state["listing_id"],
+        fit_score=fit_score,
+        value_score=judgement.value_score,
+        fit_rationale=rationale,
+        value_rationale=judgement.value_rationale,
+        red_flags=judgement.red_flags,
+        comparisons=comparisons or [],
+        needs_more_research=judgement.needs_more_research,
+        confidence=confidence,
+    )
+    return {"result": result, "assessments": assessments}  # type: ignore[return-value]

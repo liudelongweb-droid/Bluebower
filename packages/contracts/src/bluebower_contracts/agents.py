@@ -7,6 +7,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from .criteria import SemanticVerdict
+
 
 class TriageDecision(BaseModel):
     """Triage 分类器 → Orchestrator。§3.1.1。
@@ -63,6 +65,33 @@ class HistoricalComparison(BaseModel):
     """「与你跳过的那套几乎相同，但便宜 $50k」—— 这半句是算术，不是相似度。"""
     similarity: float
     note: str
+
+
+class ValuationJudgement(BaseModel):
+    """Valuation 在**准则化打分**下的模型输出。§3.4 / §5。
+
+    **刻意不含 `fit_score`。** 它由 `aggregate_fit` 从准则判定算出，模型不该
+    输出一个会被丢弃的数字：字段留在 schema 里，模型就会花 token 去算它，
+    而 prompt 里「你给分」与「分数由代码算」两套说法并存只会让判定漂移。
+
+    `value_score` 仍归模型 —— 那是对「这个价格相对市场证据合不合理」的判断，
+    没有准则可以分解，也没有确定性数据能算出来。两个分数的来源不同，
+    正好对应它们本来就正交（§5.1）。
+    """
+
+    semantic_verdicts: list[SemanticVerdict] = Field(default_factory=list)
+    """每条 `semantic` 准则一个判定。缺项由代码补成 `UNKNOWN` ——
+    模型漏答不该让那条准则凭空消失（消失与判不了对归一化分母的影响不同）。"""
+
+    fit_rationale: str
+    """解释准则判定合起来意味着什么。**不要复述分数** —— 分数是算出来的。"""
+
+    value_score: float = Field(ge=0, le=100)
+    value_rationale: str
+    red_flags: list[str] = Field(default_factory=list)
+
+    needs_more_research: str | None = None
+    confidence: Literal["high", "medium", "low"] = "high"
 
 
 class ValuationResult(BaseModel):

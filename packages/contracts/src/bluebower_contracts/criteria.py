@@ -287,6 +287,23 @@ class CriterionAssessment(BaseModel):
         return self
 
 
+class SemanticVerdict(BaseModel):
+    """模型对一条 `semantic` 准则的判定。**只给 verdict，不给分数。**
+
+    模型判「这套房子的描述是否支持这条陈述」，代码用权重把它变成分数 ——
+    CLAUDE.md 的「models explain the numbers, they do not compute them」在这里
+    是具体的接口约束，不是口号。
+
+    `UNKNOWN` 必须是模型可选的输出：描述里没提，就该说没提。逼它在
+    satisfied / unsatisfied 之间二选一，等于要求它编造。
+    """
+
+    criterion_key: str
+    verdict: Verdict
+    evidence: str
+    """**英文**，引用描述里的原话最佳 —— 它会进 `fit_rationale` 与看板。"""
+
+
 class FitScore(BaseModel):
     """聚合结果。**`value` 可以是 None** —— 一条准则都判不出来时没有分数可言，
     给 0 是在编造信息。"""

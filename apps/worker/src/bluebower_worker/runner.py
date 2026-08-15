@@ -22,6 +22,7 @@ from typing import Any
 from bluebower_collector import ZoneIndex
 from bluebower_contracts import (
     CandidateState,
+    CriterionAssessment,
     CriterionSet,
     Lane,
     StaleCandidate,
@@ -83,6 +84,7 @@ class Orchestrator:
         checkpoint_ttl_hours: int = 48,
         backfill_limit: int = 200,
         zones: ZoneIndex | None = None,
+        routes_api_key: str = "",
     ) -> None:
         self._repo = repo
         self._queue = queue
@@ -94,6 +96,7 @@ class Orchestrator:
         self._ttl_hours = checkpoint_ttl_hours
         self._backfill_limit = backfill_limit
         self._zones = zones
+        self._routes_api_key = routes_api_key
         """学区索引由装配层加载（数据文件不进版本库）。为 None 时 within_zone
         准则记 `UNKNOWN` —— 缺一份可选数据不该让整轮跑不起来。"""
 
@@ -129,6 +132,7 @@ class Orchestrator:
                 criteria,
                 [c.listing_id for c in candidates],
                 zones=self._zones,
+                routes_api_key=self._routes_api_key or None,
             )
 
         # ❹ ─────────────────────────────── 逐个 dispatch
@@ -258,8 +262,13 @@ class Orchestrator:
             return TerminalState.FAILED
 
         # 准则判定 —— 零模型成本的确定性计算，所以放在图之外、模型调用之前。
-        # **暂不参与 fit_score**：现阶段与模型打分并行产出，两套结果都落库以便对比。
-        # 切换由后续改动完成（要动 Valuation 的 prompt 拼装与 §13 缓存前缀）。
+        # 结果既进 state（Valuation 据此写 fit_rationale，并由 aggregate_fit 算出
+        # fit_score）也落库（eval 要按准则聚合覆盖率）。
+        #
+        # ⚠️ 这里存的是**确定性部分**；semantic 判定要等模型返回，由 persist 节点
+        # 覆盖写入完整判定集。先存一次是为了让「模型调用失败」的候选仍留下可查的
+        # 判定记录 —— 否则失败的候选在 criterion_assessment 里完全没有痕迹。
+        assessments: list[CriterionAssessment] = []
         if criteria is not None:
             assessments = evaluate_deterministic(
                 criteria.criteria, listing.model_dump(), facts or DerivedFacts()
@@ -277,6 +286,7 @@ class Orchestrator:
             tools=list(self._tools),
             preference=preference,
             rubric=rubric,
+            criteria=criteria,
             run_id=run_id,
             listing_snapshot_id=snapshot_id,
             checkpointer=saver,
@@ -290,6 +300,7 @@ class Orchestrator:
             "market": market,
             "reuse": candidate.plan,
             "research_rounds": 0,
+            "assessments": assessments,
         }
 
         # 复用既有调研 —— 存量重评从昂贵变为可接受的关键（§5.1.4）
