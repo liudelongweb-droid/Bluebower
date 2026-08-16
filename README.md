@@ -4,9 +4,9 @@
 
 > The satin bowerbird collects only blue objects, and is famously, obsessively selective about what it keeps. This system works the same way: it gathers Melbourne listings from several sources, discards almost all of them, and presents a small curated set with an argument for why each one is worth your attention.
 
-<!-- TODO: badges — build status, license -->
+**Design docs:** [`document/design/`](document/design/) (written in Chinese) · **Status:** runs locally; the Azure manifests under [`infra/`](infra/) have never been applied, so there is no hosted demo yet.
 
-**Live demo:** <!-- TODO: URL --> · **Architecture:** [plans/design.md](plans/design.md)
+Sections below marked **Planned** are designed and referenced by the code but not implemented. They are labelled rather than omitted because the design doc is the interesting part and the gap is the honest state.
 
 ---
 
@@ -20,7 +20,9 @@ These three disagree constantly — and the disagreement is the signal. A proper
 
 BlueBower automates that investigation, scores what it finds against your stated preferences, and emails you only what survives.
 
-<!-- TODO: screenshot — dashboard with a listing showing the three-source price divergence -->
+> **Two of the three signals are live.** Domain's Price Estimation API is a separate package with its own approval, and no key has been obtained, so `domain_avm_estimate` is always `None` and the divergence calculation runs on asking price against the government baseline. The three-way arithmetic is written and tested; it is one connector away from being fed.
+
+<!-- TODO: screenshot — dashboard with a listing showing the price divergence -->
 
 ---
 
@@ -32,19 +34,38 @@ Most of this system is deterministic code. That is deliberate: an LLM call is no
 |---|---|---|
 | **Deterministic code** | No model | Hard filters, listing diff, price-divergence arithmetic, budget circuit-breaker, metric computation |
 | **Structured call** | One request, one schema-validated response | Triage (does this listing warrant investigation?), valuation scoring |
-| **True agent** | Tools + loop, model decides when to stop | Research (variable-depth investigation), schema self-repair |
+| **True agent** | Tools + loop, model decides when to stop | Research (variable-depth investigation), schema self-repair *(planned)* |
 
 Exactly two components are genuinely agentic. Both are agentic because their termination condition is a judgement the model owns — *"do I now understand this well enough to stop looking?"* — and neither can be expressed as a loop bound.
 
-<!-- TODO: architecture diagram -->
+```mermaid
+flowchart TB
+  subgraph sources[Sources]
+    s1[Domain API]
+    s2[VIC Property Sales Report]
+    s3[City of Melbourne · Vicmap · school zones]
+  end
+  sources --> col["<b>collector</b><br/>fetch · parse · normalise"]
+  col --> db[("<b>Postgres + pgvector</b><br/>snapshots · queue · traces · feedback")]
+  db --> wk["<b>worker</b><br/>LangGraph orchestrator, resumable"]
+  wk --> cur["<b>curator</b><br/>divergence → triage → research → valuation"]
+  cur --> db
+  db --> bow["<b>bower</b><br/>digest assembly · HTML render"]
+  db --> api["<b>api</b><br/>FastAPI"]
+  api --> web["<b>web</b><br/>React SPA"]
+```
+
+That is the package layout, drawn by hand and therefore coarse. The **exact** orchestrator topology — 10 edges, 4 conditional routers, including the loop where valuation asks research for more evidence — is exported from the compiled graph by `scripts/export_graph.py` and lives in [`02-orchestration.md`](document/design/02-orchestration.md). It cannot drift from the code, because it is generated from it.
 
 ### The Research agent
 
 Triggered only when signals conflict. Depth varies with the size of the contradiction: a clean listing resolves in two tool calls, an anomalous one may take a dozen. It terminates when it can explain the divergence or concludes further searching will not help.
 
-### Schema self-repair
+### Schema self-repair — **planned**
 
-Victorian Government sales data ships quarterly as spreadsheets whose column layout drifts between releases. When the parser fails validation, a repair agent inspects the new file structure, rewrites the parsing logic, verifies it against golden fixtures, and opens a pull request. It never writes to production directly.
+Victorian Government sales data ships quarterly as spreadsheets whose column layout drifts between releases. The design: when the parser fails validation, a repair agent inspects the new file structure, rewrites the parsing logic, verifies it against golden fixtures, and opens a pull request. It never writes to production directly.
+
+What exists today is the deterministic parser it would repair (`packages/collector/vic_sales.py`) and a model route reserved for it in the pricing table. The agent itself is not written.
 
 <!-- TODO: GIF — breaking the fixture, watching the repair agent fix itself -->
 
@@ -52,34 +73,42 @@ Victorian Government sales data ships quarterly as spreadsheets whose column lay
 
 ## Evaluation
 
-Every agent is evaluated independently against its own golden set. Prompt changes run through CI: if metrics regress, the build fails.
+Every agent is evaluated against its own golden set, on two axes with two different label sources — see [`eval/README.md`](eval/README.md) for why fit is a 1–10 subjective score and value is a sale price rather than a second score.
 
-| Component | Metric | Result |
+The harness, the metrics, and the regression gate are built: `python -m eval.run` scores a pipeline run against the golden set and writes an `eval_run` row; `python -m eval.gate` compares that run to the previous one of the same kind and exits non-zero if a gated metric has dropped past its threshold.
+
+**The numbers are deliberately not in this README yet.**
+
+| Component | Metric | Status |
 |---|---|---|
-| Valuation (fit) | precision@10 | <!-- TODO --> |
-| Valuation (value) | Spearman correlation | <!-- TODO --> |
-| `value_score` calibration | Predicted vs actual sale price | <!-- TODO --> |
-| Triage | Trigger precision / recall | <!-- TODO --> |
-| Notification | Open rate, fatigue rate | <!-- TODO --> |
-| Schema repair | Recovery success rate | <!-- TODO --> |
+| Valuation (fit) | Spearman ρ against hand-labelled 1–10 preference fit | Measured, not reportable |
+| Valuation (value) | Spearman ρ against realised sale price | Measured, not reportable |
+| Valuation (both) | precision@10 | Degenerate — the set is smaller than *k* |
+| Triage | Trigger precision / recall | Not implemented |
+| Notification | Open rate, fatigue rate | Needs delivery (see below) |
+| Schema repair | Recovery success rate | Not implemented |
+
+The golden set holds **four** labelled listings. A rank correlation over four points is noise dressed as a metric, and precision@10 with n ≤ k is arithmetically pinned. Publishing either would be worse than publishing nothing, so this table gets filled when the set passes 20 labelled listings — the collection of which is manual, because REA pages have to be saved by a human in a browser.
 
 ### Ablations
 
-What each component is actually worth, measured rather than asserted:
+What each component is worth, measured rather than asserted. `eval.run --variant` currently records a variant label without changing pipeline behaviour; each row below needs a real orchestrator switch, and each costs money to run.
 
 | Change | Effect | Cost delta |
 |---|---|---|
-| Without government market baseline | <!-- TODO --> | <!-- TODO --> |
-| Without retrieved feedback history | <!-- TODO --> | <!-- TODO --> |
-| Numeric threshold instead of LLM triage | <!-- TODO --> | <!-- TODO --> |
-| Fixed-depth instead of conflict-driven research | <!-- TODO --> | <!-- TODO --> |
+| Without government market baseline | — | — |
+| Without retrieved feedback history | — | — |
+| Numeric threshold instead of LLM triage | — | — |
+| Fixed-depth instead of conflict-driven research | — | — |
 
 ### Two automatic label sources
 
-Most LLM projects have only hand-labelled evaluation data. This one accrues ground truth on its own:
+Most LLM projects have only hand-labelled evaluation data. This one is designed to accrue ground truth on its own:
 
 1. **Notification engagement** — which emails get opened and acted on
-2. **Actual sale prices** — watched properties eventually sell, and the Victorian Government publishes the price, which directly scores the original valuation
+2. **Actual sale prices** — watched properties eventually sell, and the price directly scores the original valuation
+
+Both are currently manual entries. The Victorian Government publishes suburb medians, not individual transactions, so a sale price is typed in after the fact rather than backfilled — the seam is there, waiting on a per-transaction source.
 
 ---
 
@@ -87,59 +116,99 @@ Most LLM projects have only hand-labelled evaluation data. This one accrues grou
 
 | | |
 |---|---|
-| Cost per run | <!-- TODO --> |
-| Median latency | <!-- TODO --> |
+| Cost accounting | Per model call, attributed to a span: input/output tokens, cache hits, USD. Every call goes through `InstrumentedAnthropic`; the raw SDK is never called directly |
+| Budget breaker | Deterministic middleware. A run that exceeds `RUN_BUDGET_CAP_USD` is stopped by code, not by asking a model to be frugal |
 | Model routing | Haiku 4.5 for extraction and triage, Sonnet 5 for research, Opus 5 for valuation |
-| Idle compute cost | Zero — the worker scales to zero between runs |
+| Idle compute cost | Zero by design — the worker scales to zero between runs (KEDA, not yet deployed) |
+| Headline cost/latency | Recorded per run in the span table; not yet aggregated here, for the same reason as the metrics above |
 
-Cost control is deterministic middleware, not a model decision. A separate offline agent analyses traces and *proposes* routing changes; it cannot apply them.
+A separate offline agent is specified to analyse traces and *propose* routing changes; it cannot apply them. It is one of the four routes in the pricing table with no call sites yet.
 
 ---
 
 ## Stack
 
-**Agents** Claude API (tool runner, structured outputs, prompt caching) ·
-**Backend** FastAPI, Pydantic, SQLModel ·
-**Frontend** React, TypeScript, Vite, TanStack Query ·
-**Data** PostgreSQL + pgvector ·
-**Infrastructure** Azure Kubernetes Service, KEDA, Service Bus, Key Vault, Bicep ·
-**CI/CD** GitHub Actions with OIDC federated credentials — no stored secrets
+**Agents** Claude API (tool runner, structured outputs, prompt caching) · LangGraph for orchestration and checkpointing ·
+**Backend** FastAPI, Pydantic, SQLAlchemy (schema) + raw asyncpg (queries), Alembic ·
+**Frontend** React 19, TypeScript, Vite, TanStack Query, Tailwind, Leaflet, Recharts ·
+**Data** PostgreSQL + pgvector · Redis for pub/sub and checkpoints ·
+**Infrastructure** Azure Kubernetes Service, KEDA, Service Bus, Key Vault, Bicep — declared in [`infra/`](infra/), not yet applied ·
+**CI** Azure Pipelines ([`azure-pipelines.yml`](azure-pipelines.yml)): ruff, pyright in strict mode, pytest, frontend typecheck and build
 
 ### Data sources
 
-| Source | Access |
-|---|---|
-| Domain | Official developer API |
-| Victorian Property Sales Report | Government open data |
-| City of Melbourne | Government open data |
+| Source | Access | State |
+|---|---|---|
+| Victorian Property Sales Report | Government open data | Live |
+| City of Melbourne / Vicmap / school zones | Government open data | Live |
+| Domain | Official developer API | Listings live; Price Estimation (AVM) not connected |
 
-REA Group properties (`realestate.com.au`, `property.com.au`) are deliberately **not** used. Their terms prohibit automated access, the sites are behind active bot protection, and REA has litigated against scrapers. Building on sanctioned sources was a design constraint, not an afterthought.
+REA Group properties (`realestate.com.au`, `property.com.au`) are deliberately **not** fetched. Their terms prohibit automated access, the sites are behind active bot protection, and REA has litigated against scrapers. Building on sanctioned sources was a design constraint, not an afterthought. Pages a human saves in a browser are parsed from disk, and never committed.
 
 ---
 
 ## Design decisions
 
-Reasoning, trade-offs, and the things that were considered and rejected: **[plans/design.md](plans/design.md)**
+Reasoning, trade-offs, and the things that were considered and rejected: **[`document/design/`](document/design/)** — start at [`document/design/README.md`](document/design/README.md), which maps every `§` reference in the code to its file.
 
 A few worth surfacing:
 
 - **Self-hosted orchestration over a managed agent platform** — the orchestration, evaluation harness, and trace system are the engineering, and delegating them would have hidden the work
 - **A React SPA rather than Next.js** — no SEO surface, the backend already exists, and static hosting is cheaper and simpler on Kubernetes
 - **pgvector rather than a dedicated vector database** — the data volume does not justify another component
-- **No agent framework** — deterministic paths are plain code; agentic paths call the API directly, which keeps traces and costs legible
+- **No agent framework beyond LangGraph's state machine** — deterministic paths are plain code; agentic paths call the API directly, which keeps traces and costs legible
+- **Numeric work stays in code** — models explain numbers, they never compute them
 
 ---
 
 ## Running locally
 
-<!-- TODO: prerequisites, env vars, docker compose, seed data, first run -->
+**Prerequisites:** Python 3.13, [uv](https://docs.astral.sh/uv/), Docker (for Postgres and Redis), Node 22, and an `ANTHROPIC_API_KEY`.
 
 ```bash
-# TODO
+cp .env.example .env          # fill in ANTHROPIC_API_KEY at minimum
+docker compose up -d          # Postgres + pgvector, Redis, mailpit
+uv sync --all-packages
+
+uv run alembic -c packages/memory/alembic.ini upgrade head   # schema
+uv run python scripts/bootstrap_local.py                     # queue table + seed data
+```
+
+Then, in separate shells:
+
+```bash
+uv run bluebower-worker                            # one orchestrator run
+uv run uvicorn bluebower_api.main:app --port 8000  # API on :8000
+cd apps/web && npm install && npm run dev          # UI on :5173, proxies /api
+```
+
+Everything except `ANTHROPIC_API_KEY` degrades rather than fails. `REDIS_URL` may be empty — the checkpointer falls back to in-process and the SSE progress stream turns off, while spans still reach Postgres so cost accounting and the budget breaker keep working. `SERVICE_BUS_CONNECTION_STRING` empty selects the Postgres queue implementation. `GOOGLE_ROUTES_API_KEY` empty marks the travel-time criterion `UNKNOWN` instead of erroring.
+
+Useful extras:
+
+```bash
+uv run python scripts/parse_rea_saved.py     # parse listing pages saved by hand (local files only)
+uv run python scripts/preview_digest.py      # render the email digest without sending
+uv run python -m eval.run                    # score a run against the golden set
+uv run python -m eval.gate                   # fail on regression against the baseline
+uv run python scripts/export_graph.py --write  # regenerate the orchestrator diagram from code
+docker compose --profile obs up -d           # Phoenix trace UI on :6006
+```
+
+### Checks
+
+```bash
+uv run ruff check . && uv run pyright && uv run pytest -q
+```
+
+Git hooks (`ruff` on staged files, plus a commit-message check) are opt-in per clone, since `core.hooksPath` is local config:
+
+```bash
+git config core.hooksPath .githooks
 ```
 
 ---
 
 ## License
 
-<!-- TODO -->
+None. This is a personal portfolio project — all rights reserved, and no permission to reuse is granted. Ask if you want to.
