@@ -42,11 +42,19 @@ git config core.hooksPath .githooks
 | `pre-commit` | `ruff check` + `ruff format --check` on staged `*.py` | Tens of ms. pyright (10-30s) and pytest (needs Postgres) would get bypassed with `--no-verify`. |
 | `commit-msg` | CJK rejection | See Language. |
 
-⚠️ **There is no server-side gate.** The repo is on Azure DevOps, but the only CI
-config in the tree is `.github/workflows/` — GitHub Actions never run on an ADO
-repo, so ruff, pyright, and pytest have never been enforced on any PR. Hooks are
-opt-in per clone and `--no-verify` bypasses them. Adding `azure-pipelines.yml` is
-the missing piece.
+The server-side gate is [`azure-pipelines.yml`](azure-pipelines.yml): ruff, pyright
+(strict), pytest, and the frontend typecheck + build. Hooks stay as the fast local
+pass; the pipeline is what cannot be bypassed with `--no-verify`.
+
+⚠️ **The YAML alone is not a gate.** `pr:` triggers do nothing on Azure Repos — PR
+validation comes from a *Build Validation branch policy* on `main`, configured in
+the ADO UI. Until someone adds that policy, the pipeline only runs post-merge. The
+file's header comment has the two steps.
+
+⚠️ **`.github/workflows/` never runs.** GitHub Actions do not fire on an ADO repo.
+`ci.yml` is kept only as the record of what Prompt CI (§7) should look like once an
+`eval/` harness exists; `deploy.yml` describes a deploy that has to be re-pointed at
+an ADO service connection before it is real. Neither has ever executed.
 
 ## Running things
 

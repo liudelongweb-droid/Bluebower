@@ -49,6 +49,13 @@ from .listing import (
 )
 from .notification import Feedback, NotificationState, NotifyReason, WatchlistEntry
 from .preferences import UserPreference, ValuationRubric
+from .rationale import (
+    EXTREME_RATIONALE_CHARS,
+    MIN_EVIDENCE_CHARS,
+    MIN_RATIONALE_CHARS,
+    rationale_complaint,
+    score_rationale_complaint,
+)
 from .signals import (
     DivergenceSignal,
     Lane,
@@ -68,7 +75,10 @@ from .state import (
 )
 
 __all__ = [
+    "EXTREME_RATIONALE_CHARS",
     "JUDGE_BY_KIND",
+    "MIN_EVIDENCE_CHARS",
+    "MIN_RATIONALE_CHARS",
     "NEEDS_COORDINATES",
     "NEEDS_ZONE_LOOKUP",
     "CandidateInput",
@@ -115,8 +125,10 @@ __all__ = [
     "WithinZoneCriterion",
     "ZoneQualityCriterion",
     "aggregate_fit",
+    "rationale_complaint",
     "require",
     "require_divergence",
     "require_result",
     "require_triage",
+    "score_rationale_complaint",
 ]

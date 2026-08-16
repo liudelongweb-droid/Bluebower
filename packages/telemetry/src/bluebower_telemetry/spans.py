@@ -8,7 +8,7 @@
 from __future__ import annotations
 
 import functools
-from collections.abc import Awaitable, Callable, Iterator
+from collections.abc import Awaitable, Callable, Generator
 from contextlib import contextmanager
 from typing import Any, ParamSpec, TypeVar
 
@@ -20,7 +20,6 @@ from .setup import tracer
 
 P = ParamSpec("P")
 R = TypeVar("R")
-
 
 
 def node_span(name: str) -> Callable[[Callable[P, Awaitable[R]]], Callable[P, Awaitable[R]]]:
@@ -55,7 +54,7 @@ def node_span(name: str) -> Callable[[Callable[P, Awaitable[R]]], Callable[P, Aw
 
 
 @contextmanager
-def candidate_span(run_id: str, listing_id: str, lane: str, reuse_reason: str) -> Iterator[Any]:
+def candidate_span(run_id: str, listing_id: str, lane: str, reuse_reason: str) -> Generator[Any]:
     """一个候选 = 一棵子树的根（§6.2）。由外层 dispatch 循环开启。
 
     ⚠️ **必须用 `@contextmanager` 包一层，不能"先 `__enter__()` 再把对象返回"**。
@@ -79,10 +78,9 @@ def candidate_span(run_id: str, listing_id: str, lane: str, reuse_reason: str) -
 
 
 @contextmanager
-def tool_span(tool_name: str) -> Iterator[Any]:
+def tool_span(tool_name: str) -> Generator[Any]:
     """Research Agent 的工具调用子 span。由 Anthropic wrapper 内部开启。"""
     with tracer().start_as_current_span(f"tool.{tool_name}", kind=SpanKind.INTERNAL) as span:
         span.set_attribute(A.GEN_AI_OPERATION_NAME, A.Operation.EXECUTE_TOOL)
         span.set_attribute(A.GEN_AI_TOOL_NAME, tool_name)
         yield span
-

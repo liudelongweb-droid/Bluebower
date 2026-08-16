@@ -54,6 +54,12 @@ def normalize_dsn_for_asyncpg(dsn: str) -> str:
     return re.sub(r"([?&])ssl=", r"\1sslmode=", dsn)
 
 
+def _dump_json(value: object) -> str:
+    """`set_type_codec` 的 encoder。写成具名函数而不是 lambda 纯粹为了类型 ——
+    asyncpg 没给这个回调标注，inline lambda 的参数在 strict 下是 unknown。"""
+    return json.dumps(value, default=str)
+
+
 async def _register_json_codec(conn: Any) -> None:
     """让 JSONB 列在 Python 侧是 dict/list，而不是 str。
 
@@ -68,7 +74,7 @@ async def _register_json_codec(conn: Any) -> None:
     for typename in ("json", "jsonb"):
         await conn.set_type_codec(
             typename,
-            encoder=lambda v: json.dumps(v, default=str),
+            encoder=_dump_json,
             decoder=json.loads,
             schema="pg_catalog",
         )

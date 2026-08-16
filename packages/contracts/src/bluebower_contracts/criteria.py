@@ -36,6 +36,8 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, model_validator
 
+from .rationale import MIN_EVIDENCE_CHARS, rationale_complaint
+
 
 class CriterionKind(StrEnum):
     """准则类型 —— **它同时决定了谁来判和前端出什么控件**。
@@ -387,6 +389,22 @@ class SemanticVerdict(BaseModel):
     verdict: Verdict
     evidence: str
     """**英文**，引用描述里的原话最佳 —— 它会进 `fit_rationale` 与看板。"""
+
+    @model_validator(mode="after")
+    def _evidence_says_something(self) -> SemanticVerdict:
+        """挡占位文本。门槛（`MIN_EVIDENCE_CHARS`）比理由低得多 ——
+        `UNKNOWN` 的正确证据本来就是 "not mentioned" 这么短。
+
+        `CriterionAssessment` 上刻意**没有**这条：那个模型既由代码构造、也从
+        数据库读回来，给它加校验会让历史坏行在 API 上抛异常。这里只校验
+        纯模型输出的这一层。
+        """
+        complaint = rationale_complaint(
+            f"evidence for {self.criterion_key}", self.evidence, minimum=MIN_EVIDENCE_CHARS
+        )
+        if complaint is not None:
+            raise ValueError(complaint)
+        return self
 
 
 class FitScore(BaseModel):

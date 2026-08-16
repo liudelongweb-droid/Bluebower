@@ -32,6 +32,11 @@ CACHE_WRITE_TOKENS: Final = "bluebower.usage.cache_creation_input_tokens"
 EFFORT: Final = "bluebower.request.effort"
 THINKING_MODE: Final = "bluebower.request.thinking"
 
+PARSE_ATTEMPTS: Final = "bluebower.parse_attempts"
+"""结构化输出被合理性校验拒绝后重试了几次。**只在 >1 时设置**，
+所以「这个属性存在」本身就是一次可查询的告警：某条路由上它频繁出现，
+说明 prompt 在诱导模型写空话，而不是模型偶尔犯懒。"""
+
 # ---------------------------------------------------------------- 成本
 COST_USD: Final = "bluebower.cost.usd"
 UNIT_PRICE_IN: Final = "bluebower.cost.unit_price_input_per_mtok"

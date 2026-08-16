@@ -1,0 +1,113 @@
+# BlueBower CI —— **这是唯一真正会跑的门禁**。
+#
+# 仓库在 Azure DevOps 上，而树里此前唯一的 CI 配置是 .github/workflows/ci.yml。
+# GitHub Actions 在 ADO 仓库上永远不会被触发 —— 也就是说 ruff、pyright、pytest
+# 从未在任何一个 PR 上被强制执行过。git hooks 是每个 clone 各自 opt-in 的
+# （core.hooksPath 是 local config，仓库设不了），而且 --no-verify 一行就绕过。
+#
+# ⚠️ **光有这个文件还不够，必须在 ADO 里配两样东西**（YAML 表达不了）：
+#
+#   1. Pipelines → New pipeline → Azure Repos Git → Existing YAML → 本文件
+#   2. Repos → Branches → main → Branch policies → Build Validation → 加本 pipeline，
+#      策略设为 Required
+#
+#   第 2 步才是「门禁」。**`pr:` 触发器对 Azure Repos 无效**（那是 GitHub /
+#   Bitbucket 专用的；ADO 文档明确说明 Azure Repos Git 要用分支策略）。所以
+#   下面写 `pr: none` —— 写别的会让人误以为 PR 校验已经配好了，而它不会跑。
+
+trigger:
+  branches:
+    include:
+      - main
+
+pr: none # 见上：PR 校验由 main 的 Build Validation 分支策略触发，不是这里
+
+pool:
+  vmImage: ubuntu-latest
+
+variables:
+  UV_CACHE_DIR: $(Pipeline.Workspace)/.uv-cache
+  # 缓存目录之外还要禁掉 uv 的自动下载提示，让日志只剩真正的失败
+  UV_NO_PROGRESS: "1"
+
+jobs:
+  # ─────────────────────────────────────────────────────────── Python
+  - job: python
+    displayName: ruff / pyright / pytest
+    steps:
+      - task: Cache@2
+        displayName: 缓存 uv 下载
+        inputs:
+          # uv.lock 变了才重新解析。python 版本进 key 是因为 uv 会把解释器
+          # 本身也下到缓存里。
+          key: 'uv | "$(Agent.OS)" | uv.lock'
+          restoreKeys: |
+            uv | "$(Agent.OS)"
+          path: $(UV_CACHE_DIR)
+
+      - script: |
+          set -euo pipefail
+          curl -LsSf https://astral.sh/uv/install.sh | sh
+          echo "##vso[task.prependpath]$HOME/.local/bin"
+        displayName: 安装 uv
+
+      - script: |
+          set -euo pipefail
+          # --frozen：lockfile 与 pyproject 不一致时**失败**而不是悄悄重新解析。
+          # 本地 uv sync 忘了提交 uv.lock 是这一步唯一要抓的事。
+          uv sync --all-packages --frozen
+        displayName: uv sync
+
+      - script: |
+          set -euo pipefail
+          uv run ruff check .
+          uv run ruff format --check .
+        displayName: ruff（lint + format）
+
+      # pyright 与 pytest 各自独立成 step：一次跑挂了要能一眼看出是类型问题
+      # 还是行为问题，而不是去翻一段合并的日志。
+      - script: uv run pyright
+        displayName: pyright（strict）
+
+      - script: uv run pytest -q --junitxml=$(Build.ArtifactStagingDirectory)/pytest.xml
+        displayName: pytest
+
+      - task: PublishTestResults@2
+        displayName: 发布测试结果
+        condition: succeededOrFailed() # 失败的那次才最需要看到是哪条挂了
+        inputs:
+          testResultsFormat: JUnit
+          testResultsFiles: $(Build.ArtifactStagingDirectory)/pytest.xml
+          failTaskOnFailedTests: true
+
+  # ─────────────────────────────────────────────────────────── 前端
+  - job: web
+    displayName: typecheck / build
+    steps:
+      - task: NodeTool@0
+        inputs:
+          versionSpec: "22"
+        displayName: Node 22
+
+      - script: npm ci
+        workingDirectory: apps/web
+        displayName: npm ci
+
+      - script: npm run typecheck
+        workingDirectory: apps/web
+        displayName: tsc --noEmit
+
+      - script: npm run build
+        workingDirectory: apps/web
+        displayName: vite build
+# ─────────────────────────────────────────────────────────── 还没有的东西
+#
+# **Prompt CI（§7）没有放进来。** .github/workflows/ci.yml 里那个 prompt-eval job
+# 引用 `eval/` 目录与 `python -m eval.gate`，而两者在树里都还不存在 —— 照搬过来
+# 会得到一个必然红的 job，而一个必然红的门禁等于没有门禁（大家会学会忽略它）。
+# eval harness 落地时再加，那时它需要的还有一个 ANTHROPIC_API_KEY 的变量组
+# 和 RUN_BUDGET_CAP_USD 硬上限。
+#
+# **部署仍在 .github/workflows/deploy.yml**，同样不会在 ADO 上运行。那是另一件事：
+# 它需要 ADO 的 service connection 取代 GitHub 的 OIDC 联合凭据，属于基础设施配置
+# 而不是 CI，所以不混在这次改动里。

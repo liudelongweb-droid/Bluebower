@@ -16,6 +16,7 @@ from .evaluate import (
     evaluate_proximity,
     evaluate_threshold,
     evaluate_within_zone,
+    evaluate_zone_quality,
 )
 from .persist import persist_node
 from .research import research_node
@@ -34,6 +35,7 @@ __all__ = [
     "evaluate_proximity",
     "evaluate_threshold",
     "evaluate_within_zone",
+    "evaluate_zone_quality",
     "passes_hard_filter",
     "persist_node",
     "research_node",

@@ -58,6 +58,13 @@ be comparable (the dedup rule depends on "+10 above last time", and scores from 
 dozen batches coexist in the database and get ranked together). Score strictly
 against the rubric anchors.
 
+## Both rationales are rejected if they do not name evidence
+They are stored and shown to the buyer, so a rationale has to say what you
+concluded and what you concluded it from. "placeholder", "n/a", "good value" and
+anything else that would read the same for any property is rejected outright and
+sent back to you. A score at the very bottom or top of the range needs the most
+specific justification, not the least — that is the strongest claim available.
+
 ## If the evidence is not enough to explain the contradiction
 Write the specific questions needing further research into needs_more_research
 and set confidence to low.

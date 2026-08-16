@@ -18,7 +18,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
 
@@ -38,7 +38,7 @@ def ambient_ids() -> tuple[str | None, str | None]:
 
 
 @contextmanager
-def bind_ids(run_id: str, listing_id: str) -> Iterator[None]:
+def bind_ids(run_id: str, listing_id: str) -> Generator[None]:
     """把一个候选的 id 绑到当前上下文，退出时还原。由 `candidate_span` 使用。"""
     token = _AMBIENT.set((run_id, listing_id))
     try:

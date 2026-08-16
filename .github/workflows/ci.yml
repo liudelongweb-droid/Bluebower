@@ -1,3 +1,10 @@
+# ⚠️ 这个 workflow **不会运行**。仓库在 Azure DevOps 上，GitHub Actions 不会被触发。
+# 真正的门禁是仓库根的 azure-pipelines.yml。
+#
+# 保留它只为一件事：下面的 prompt-eval job 是 §7 Prompt CI 的设计记录
+# （PR 跑 10 套 smoke、merge 跑完整 golden set、nightly 走 Batch API）。它引用的
+# `eval/` 与 `eval.gate` 都还不存在，所以没有搬进 ADO pipeline —— 一个必然红的
+# job 会让人学会忽略门禁。eval harness 落地时，把那一段搬过去并删掉本文件。
 name: CI
 
 on:

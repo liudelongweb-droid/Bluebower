@@ -3,11 +3,14 @@
 规则（design.md §4）：agent 之间只传类型化对象，绝不传自由文本。
 """
 
+from __future__ import annotations
+
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from .criteria import SemanticVerdict
+from .rationale import rationale_complaint, score_rationale_complaint
 
 
 class TriageDecision(BaseModel):
@@ -92,6 +95,35 @@ class ValuationJudgement(BaseModel):
 
     needs_more_research: str | None = None
     confidence: Literal["high", "medium", "low"] = "high"
+
+    @model_validator(mode="after")
+    def _rationales_say_something(self) -> ValuationJudgement:
+        """**这是唯一在管「格式对、内容废」的一层。** 见 `rationale` 模块。
+
+        ⚠️ 不写成 `Field(min_length=...)`，理由有两条：
+
+          · 判据本身表达不了 —— 占位词黑名单、以及「极端分要求更长的理由」
+            都不是一个长度常量
+          · 就算写了也**不会被强制执行**。SDK 的 `transform_schema` 把长度与
+            数值约束降级成 description 里的一句提示（`{minLength: 40}`），
+            实测过；API 的 grammar 不认它。真正拦下违规输出的仍然是本地这次
+            校验，那不如让它给出一句能发回给模型的具体投诉。
+
+        `InstrumentedAnthropic.parse` 捕获这里抛出的 `ValidationError`，把投诉
+        连同违规原文发回去重试 —— 校验只有配上那个重试才是修复。
+
+        两条理由用不同的门槛：`value_score` 有分数可以参照，极端分要求更具体的
+        解释；`fit_rationale` 对应的分数是代码算的，模型手里没有它，只能按
+        普通门槛查。
+        """
+        complaints = [
+            rationale_complaint("fit_rationale", self.fit_rationale),
+            score_rationale_complaint("value_rationale", self.value_rationale, self.value_score),
+        ]
+        failed = [c for c in complaints if c is not None]
+        if failed:
+            raise ValueError(" ".join(failed))
+        return self
 
 
 class ValuationResult(BaseModel):

@@ -14,9 +14,9 @@ import logging
 from typing import Any, TypeVar, cast
 
 from anthropic import AsyncAnthropic
-from anthropic.types import Message
+from anthropic.types import Message, TextBlock
 from opentelemetry.trace import Status, StatusCode
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from . import attributes as A
 from .caching import CACHE_TTL_1H, CACHE_TTL_5M, min_cacheable_tokens
@@ -30,6 +30,14 @@ T = TypeVar("T", bound=BaseModel)
 MAX_PAUSE_RESTARTS = 5
 """服务端工具（web_search）跑满 10 轮会返回 stop_reason="pause_turn"。"""
 
+MAX_PARSE_ATTEMPTS = 2
+"""合理性校验失败后总共尝试几次。
+
+**2 而不是 3**：第二次带着具体投诉几乎总能改对，改不对说明问题不在措辞
+（prompt 有歧义、rubric 与准则打架），再要一次只是重复付 Opus 的钱。
+第三次仍失败时想知道的是「为什么」，那要看 span，不是再试一次。
+"""
+
 
 class StructuredOutputError(RuntimeError):
     """结构化输出为空。调用方据此把候选标 FAILED 或降级，而不是拿到 None。"""
@@ -42,6 +50,25 @@ class StructuredOutputError(RuntimeError):
             hint = "（安全分类器拒绝，检查 stop_details.category）"
         super().__init__(f"{model} 返回了空的结构化输出，stop_reason={stop_reason}{hint}")
         self.stop_reason = stop_reason
+
+
+class OutputRejectedError(RuntimeError):
+    """结构合法、内容不可用，且重试后仍不可用。
+
+    与 `StructuredOutputError` 的区别正是这一层存在的理由：那个管的是「没有
+    输出」（空、被截断、被拒绝），这个管的是「输出了，但是废话」——
+    `value_rationale="placeholder"` 是一个合法的非空 str，此前没有任何一层拦它。
+
+    **抛出而不是降级放行**：一个 FAILED 候选在 `RunReport` 里看得见，
+    一个写着 "placeholder" 的 0 分候选在看板上排第一却看不出有问题。
+    """
+
+    def __init__(self, model: str, attempts: int, complaint: str) -> None:
+        super().__init__(
+            f"{model} 的结构化输出连续 {attempts} 次未通过契约层的合理性校验：{complaint}"
+        )
+        self.attempts = attempts
+        self.complaint = complaint
 
 
 class InstrumentedAnthropic:
@@ -59,6 +86,7 @@ class InstrumentedAnthropic:
         messages: list[dict[str, Any]],
         system: list[dict[str, Any]] | str | None = None,
         span_name: str = "llm.messages",
+        attempts: int = MAX_PARSE_ATTEMPTS,
     ) -> T:
         """Triage / Valuation 用这个 —— 强制 JSON schema，禁止自由文本（§3.4）。
 
@@ -72,43 +100,84 @@ class InstrumentedAnthropic:
         共享此上限，见 pricing.py 的注释），必然撞线 —— 实测 6/6 候选全在这里失败。
         流式还顺带解决了长请求的空闲连接被中断问题，`get_final_message()` 拿到的
         是同样的完整 Message，不需要处理逐事件。
+
+        ## 校验失败要重试，不是直接失败（§3.4）
+
+        契约模型上的 validator（`ValuationJudgement._rationales_say_something`）
+        会拒掉「格式对、内容废」的输出。那种拒绝**值得再要一次**：模型看到具体的
+        投诉后通常一次就能改对，而这是唯一能把 `value_rationale="placeholder"`
+        挡在数据库外面的时机 —— 落库之后没有任何一层会再看它。
+
+        重试把违规的原文与投诉一起发回去。不重发原始 user 消息，因为它还在
+        `history` 里；重发会打断缓存前缀之后的连续性且毫无必要。
         """
-        kwargs = self._build_kwargs(route, messages, system)
+        history = list(messages)
+
         with tracer().start_as_current_span(span_name) as span:
-            self._set_request_attrs(span, route, kwargs)
+            self._set_request_attrs(span, route, self._build_kwargs(route, history, system))
             span.set_attribute(A.PAYLOAD_INPUT, _truncate(json.dumps(messages, default=str)))
-            try:
-                async with self._client.messages.stream(
-                    output_format=output_format, **kwargs
-                ) as stream:
-                    response = await stream.get_final_message()
-            except Exception as exc:
-                span.set_status(Status(StatusCode.ERROR, str(exc)))
-                span.record_exception(exc)
-                raise
-            self._set_usage_attrs(span, response, route)
 
-            # pyright 抓到的真 bug：`parsed_output` 是 `T | None`。
-            # 触发 None 的情形有两个都必须显式处理，不能静默返回 None：
-            #   · stop_reason == "refusal" —— 安全分类器拒绝，content 为空或部分
-            #   · stop_reason == "max_tokens" —— 输出被截断，JSON 不完整
-            # Opus 5 的 thinking 默认开启且与正文共享 max_tokens，第二种尤其容易撞上。
-            # 流式路径上 `parsed_output` 是否存在取决于 SDK 版本 —— 缺了就自己按
-            # 契约模型校验文本，两条路都得到同一个类型，调用方无感。
-            parsed: T | None = getattr(response, "parsed_output", None)
-            if parsed is None and response.stop_reason not in ("refusal", "max_tokens"):
-                text = "".join(
-                    b.text for b in response.content if getattr(b, "type", None) == "text"
-                )
-                if text.strip():
-                    parsed = output_format.model_validate_json(text)
-            if parsed is None:
-                reason = response.stop_reason or "unknown"
-                span.set_status(Status(StatusCode.ERROR, f"no parsed output ({reason})"))
-                raise StructuredOutputError(reason, route.model, route.max_tokens)
+            for attempt in range(1, attempts + 1):
+                kwargs = self._build_kwargs(route, history, system)
+                try:
+                    async with self._client.messages.stream(
+                        output_format=output_format, **kwargs
+                    ) as stream:
+                        response = await stream.get_final_message()
+                except Exception as exc:
+                    span.set_status(Status(StatusCode.ERROR, str(exc)))
+                    span.record_exception(exc)
+                    raise
 
-            span.set_attribute(A.PAYLOAD_OUTPUT, _truncate(parsed.model_dump_json()))
-            return parsed
+                # ⚠️ 重试的那次调用也要计费。`_set_usage_attrs` 是覆盖写，第二次
+                # 调用会把第一次的花费抹掉 —— 而预算熔断（§3.6）读的正是这些
+                # span。所以第一次设、其后累加，否则重试等于免费。
+                if attempt == 1:
+                    self._set_usage_attrs(span, response, route)
+                else:
+                    self._accumulate_usage(span, response, route)
+
+                text = _text_of(response)
+                try:
+                    parsed = _extract(response, output_format, text)
+                except ValidationError as exc:
+                    # ⚠️ 这一条与 StructuredOutputError 是**两件事**，混在一起会
+                    # 让重试策略也混在一起：截断与空输出重试没有意义（max_tokens
+                    # 没变，第二次一样会断），而「JSON 完整、字段齐全、内容是
+                    # placeholder」正好相反 —— 把具体投诉发回去通常一次就改对。
+                    complaint = _complaint_of(exc)
+                    span.add_event("output_rejected", {"attempt": attempt, "complaint": complaint})
+                    log.warning(
+                        "%s: 结构化输出未通过合理性校验（第 %d/%d 次）：%s",
+                        route.model,
+                        attempt,
+                        attempts,
+                        complaint,
+                    )
+                    if attempt < attempts:
+                        history = [
+                            *history,
+                            {"role": "assistant", "content": text},
+                            {"role": "user", "content": _correction(complaint)},
+                        ]
+                        continue
+                    span.set_attribute(A.PARSE_ATTEMPTS, attempt)
+                    span.set_status(Status(StatusCode.ERROR, f"output rejected: {complaint}"))
+                    raise OutputRejectedError(route.model, attempts, complaint) from exc
+
+                if parsed is None:
+                    reason = response.stop_reason or "unknown"
+                    span.set_status(Status(StatusCode.ERROR, f"no parsed output ({reason})"))
+                    raise StructuredOutputError(reason, route.model, route.max_tokens)
+
+                span.set_attribute(A.PAYLOAD_OUTPUT, _truncate(parsed.model_dump_json()))
+                if attempt > 1:
+                    span.set_attribute(A.PARSE_ATTEMPTS, attempt)
+                return parsed
+
+            raise AssertionError(
+                "unreachable: the loop either returns or raises"
+            )  # pragma: no cover
 
     # ------------------------------------------------------------ agentic loop
     async def run_tools(
@@ -170,10 +239,16 @@ class InstrumentedAnthropic:
                 async for item in runner:
                     # stream=True ⇒ item 是 stream，用 get_final_message() 取整轮结果；
                     # 兼容非流式形状，免得 SDK 版本差异让这里静默拿到错的东西。
-                    message = (
-                        await item.get_final_message()
-                        if hasattr(item, "get_final_message")
-                        else item
+                    #
+                    # 这个 `cast` 是本文件唯一诚实的选择：runner 的迭代项在 SDK 里
+                    # 是 `ParsedBetaMessage | BetaAsyncMessageStream` 的联合，而
+                    # `stream=True` 时实际只会是后者 —— 这一点类型系统表达不了
+                    # （`stream` 是运行时参数，不是重载维度）。两种形状的最终产物
+                    # 都是 `Message`，下游只用 `.content` / `.usage` / `.stop_reason`。
+                    raw: Any = item
+                    message = cast(
+                        "Message",
+                        await raw.get_final_message() if hasattr(raw, "get_final_message") else raw,
                     )
                     last = message
                     # runner 自己也维护一份历史但不暴露 —— 必须自己镜像才能重启
@@ -303,7 +378,11 @@ class InstrumentedAnthropic:
             cache_read_tokens=cache_read,
             cache_write_tokens=cache_write,
         )
-        attrs = span.attributes or {}
+        # ⚠️ `.attributes` 只有 SDK 的 ReadableSpan 有。没装 TracerProvider 时
+        # `start_as_current_span` 给的是 `NonRecordingSpan`，它连这个属性都没有 ——
+        # 于是「累加 usage」这条路径会 AttributeError，而它同时服务于工具循环
+        # 和 parse 的重试。两处都只在少见分支上跑，正好是最不该额外挂一次的地方。
+        attrs: dict[str, Any] = getattr(span, "attributes", None) or {}
         span.set_attribute(
             A.GEN_AI_USAGE_INPUT_TOKENS,
             attrs.get(A.GEN_AI_USAGE_INPUT_TOKENS, 0) + usage.input_tokens,
@@ -387,6 +466,78 @@ def _roll_breakpoint(
         previous.pop("cache_control", None)
     last["cache_control"] = CACHE_TTL_5M
     return last
+
+
+def _text_of(response: Message) -> str:
+    """拼出响应里的正文。**必须用 `isinstance(TextBlock)` 而不是 `b.type == "text"`**：
+    `content` 是十几种块的联合（thinking、tool_use、web_search 结果……），只有
+    `TextBlock` 有 `.text`，字符串比较不构成类型收窄，pyright 会对其余每一种块各报
+    一次 `Cannot access attribute "text"`。运行时行为相同，但类型检查看得懂。
+    """
+    return "".join(block.text for block in response.content if isinstance(block, TextBlock))
+
+
+def _extract[M: BaseModel](response: Message, output_format: type[M], text: str) -> M | None:
+    """把一轮响应变成契约实例。`None` = 没有可解析的输出（空 / 截断 / 被拒）。
+
+    pyright 抓到的真 bug：`parsed_output` 是 `M | None`。触发 None 的两种情形
+    都必须显式处理，不能静默返回 None：
+
+      · stop_reason == "refusal"     安全分类器拒绝，content 为空或部分
+      · stop_reason == "max_tokens"  输出被截断，JSON 不完整
+
+    Opus 5 的 thinking 默认开启且与正文共享 max_tokens，第二种尤其容易撞上。
+
+    流式路径上 `parsed_output` 是否存在取决于 SDK 版本（0.121 就没有）——
+    缺了就自己按契约模型校验文本，两条路得到同一个类型，调用方无感。
+
+    **`ValidationError` 原样抛出去**，由调用方决定是重试还是放弃 ——
+    这个函数不知道还剩几次机会。
+    """
+    parsed: M | None = getattr(response, "parsed_output", None)
+    if parsed is not None:
+        return parsed
+    if response.stop_reason in ("refusal", "max_tokens") or not text.strip():
+        return None
+    return output_format.model_validate_json(text)
+
+
+def _complaint_of(exc: ValidationError) -> str:
+    """从 `ValidationError` 里取出发回给模型的投诉。
+
+    **全部错误都要带上，不只第一条。** 只发第一条时，一个既写错了
+    `value_rationale` 又给了一条空洞 `evidence` 的响应，第二次会把第一条改对、
+    第二条原样重犯 —— 两次调用换来一个 `OutputRejectedError`，而两条本来可以
+    一次说完。
+
+    每条错误上的 `loc` 指出是哪个字段（嵌套模型上是 `semantic_verdicts.0.evidence`
+    这样的路径），模型据此知道要改哪里；`"Value error, "` 是 pydantic 包在外面的
+    前缀，对模型是噪音，剥掉。
+    """
+    lines: list[str] = []
+    for error in exc.errors():
+        message = str(error.get("msg", "")).removeprefix("Value error, ")
+        if not message:
+            continue
+        location = ".".join(str(part) for part in error.get("loc", ()))
+        lines.append(f"{location}: {message}" if location else message)
+    return " ".join(lines) or str(exc)
+
+
+def _correction(complaint: str) -> str:
+    """重试请求里那条 user 消息。**英文** —— 它是 prompt 文本（CLAUDE.md 语言规则）。
+
+    只说哪里不对、要什么，**不重述任务**：原始 user 消息还在历史里，重述它
+    会让模型以为这是一次新的评估而重新给分，那正是我们不想要的 —— 我们要的是
+    同一份判断配一段说得出口的理由。
+    """
+    return (
+        f"That response was rejected before it could be stored: {complaint}\n\n"
+        "Return the same JSON object again with that field written properly. "
+        "Do not revise your verdicts or your score to fit a new rationale — the "
+        "judgement was accepted, only the wording was not. State the specific "
+        "evidence behind the judgement you already made."
+    )
 
 
 def _truncate(text: str, limit: int = 100_000) -> str:

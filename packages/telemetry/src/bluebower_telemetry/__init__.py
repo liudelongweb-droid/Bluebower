@@ -12,7 +12,12 @@ trace 在本系统里扮演**三个角色**，第三个是关键：
 """
 
 from . import attributes
-from .anthropic_client import InstrumentedAnthropic
+from .anthropic_client import (
+    MAX_PARSE_ATTEMPTS,
+    InstrumentedAnthropic,
+    OutputRejectedError,
+    StructuredOutputError,
+)
 from .caching import CACHE_TTL_1H, build_valuation_system
 from .pricing import ROUTES, ModelRoute, UnitPrice, compute_cost_usd, unit_price
 from .processor import PostgresRedisSpanProcessor
@@ -21,10 +26,13 @@ from .spans import candidate_span, node_span, tool_span
 
 __all__ = [
     "CACHE_TTL_1H",
+    "MAX_PARSE_ATTEMPTS",
     "ROUTES",
     "InstrumentedAnthropic",
     "ModelRoute",
+    "OutputRejectedError",
     "PostgresRedisSpanProcessor",
+    "StructuredOutputError",
     "UnitPrice",
     "attributes",
     "build_valuation_system",

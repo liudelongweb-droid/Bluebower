@@ -215,4 +215,3 @@ class PostgresRedisSpanProcessor(SpanProcessor):
                 default=str,
             ),
         )
-
