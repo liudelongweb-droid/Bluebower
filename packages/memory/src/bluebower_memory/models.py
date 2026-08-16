@@ -128,6 +128,14 @@ class ListingSnapshot(Base):
     Python 侧默认值永远不会触发，列会是 NULL 而不是 `[]`。
     """
 
+    floorplan_templates: Mapped[JsonList] = mapped_column(JSONB, server_default=text("'[]'::jsonb"))
+    """户型图的 URL 模板。与 `image_templates` 同源同形，**分列而不是合并**。
+
+    合并会省掉一列，但也会永久丢掉「哪张是户型图」——  URL 本身看不出来
+    （都是 `reastatic.net/{size}/<hash>/image.jpg`，扩展名也不可靠）。
+    分开是这条信息唯一的存放处。契约层的理由见 `NormalizedListing`。
+    """
+
     agency: Mapped[str | None] = mapped_column(String(128))
     auction_date: Mapped[date | None] = mapped_column()
     next_inspection_at: Mapped[datetime | None] = mapped_column()

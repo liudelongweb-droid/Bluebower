@@ -73,6 +73,7 @@ from .state import (
     require_result,
     require_triage,
 )
+from .weights import rank_order_centroid, rank_rationale, weights_from_ranking
 
 __all__ = [
     "EXTREME_RATIONALE_CHARS",
@@ -125,10 +126,13 @@ __all__ = [
     "WithinZoneCriterion",
     "ZoneQualityCriterion",
     "aggregate_fit",
+    "rank_order_centroid",
+    "rank_rationale",
     "rationale_complaint",
     "require",
     "require_divergence",
     "require_result",
     "require_triage",
     "score_rationale_complaint",
+    "weights_from_ranking",
 ]

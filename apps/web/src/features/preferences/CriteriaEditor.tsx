@@ -1,20 +1,47 @@
 /**
  * 准则编辑器 —— fit_score 的来源，此前只存在于数据库里。
  *
- * 上一版只能改**权重**，参数（时长、学区、阈值）仍然只读。现在按 `kind` 出对应
- * 表单（见 `CriterionFields`），每条准则都能改到底。
- *
  * **保存写的是新版本，不是原地改。** 准则一动，所有房源的分数都变 —— 而
  * `eval_run.rubric_version` 要能分辨「模型变好了」和「你改了准则」，这两件事
  * 在曲线上长得一模一样。
  *
- * 还没做：准则的**增删**，以及自由输入的 AI 解构（`CriterionProposal` 那条路）。
+ * ## 权重不再是滑杆，是排序
+ *
+ * 滑杆问的是「土地值 0.30 还是 0.28」，而那个问题没人答得上来。这一版改成
+ * 拖动优先级顺序，权重由 Rank-Order Centroid 从顺序算出来（见
+ * `packages/contracts/weights.py`）—— 排序比赋值稳定得多，这是决策分析里
+ * 反复验证过的。
+ *
+ * 直接后果是增删准则终于说得通了：加一条，其余各条的权重自动重算，
+ * 而不是留给用户拿滑杆去手动调平。
  */
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { api, type Criterion, type CriterionProposal } from "../../lib/api";
 import { CriterionFields } from "./CriterionFields";
+
+/**
+ * Rank-Order Centroid：`w_i = (1/n) · Σ(j=i..n) 1/j`。
+ *
+ * ⚠️ **这是 `packages/contracts/weights.py` 的镜像，权威的那份在后端。**
+ * `PUT /criteria` 会用后端那份重算一遍并覆盖请求里的 `weight` —— 这里算只为
+ * 让用户在**点保存之前**就看见重排的效果。没有这份预览，排序界面就退化成
+ * 「排完了猜一下会变成什么」。
+ *
+ * 镜像的代价与 `validDepartAt` 那处一样：两边算不一致时，存进库的是后端那份，
+ * 而用户看到的是这一份。所以这里保持逐字对应，包括四位小数的舍入。
+ */
+function rankOrderCentroid(n: number): number[] {
+  if (n <= 0) return [];
+  const weights: number[] = [];
+  let tail = 0;
+  for (let j = n; j >= 1; j--) {
+    tail += 1 / j;
+    weights.push(Math.round((tail / n) * 1e4) / 1e4);
+  }
+  return weights.reverse();
+}
 
 /** 谁来判 —— 这是准则最重要的属性，比参数更值得占一个视觉位置。 */
 const JUDGE: Record<string, { label: string; tone: string }> = {
@@ -276,6 +303,23 @@ export function CriteriaEditor() {
     );
   const remove = (key: string) =>
     setDraft((d) => (d ?? data.criteria).filter((c) => c.key !== key));
+  /**
+   * 上移 / 下移一位。**用按钮而不是拖拽**：拖拽要么引一个依赖，要么自己实现
+   * HTML5 DnD，而后者在键盘与屏幕阅读器下基本不可用。两个按钮天生可聚焦、
+   * 可键盘操作，且表达的语义完全相同 —— 顺序就是优先级。
+   *
+   * 否决项一起参与移动。它们不占 ROC 的排位（后端把它们的权重钉在 0），
+   * 但把它们锁死在列表里会让「上移」在跨过一个否决项时表现得很怪。
+   */
+  const move = (index: number, delta: number) =>
+    setDraft((d) => {
+      const list = [...(d ?? data.criteria)];
+      const target = index + delta;
+      if (target < 0 || target >= list.length) return list;
+      const [item] = list.splice(index, 1);
+      if (item) list.splice(target, 0, item);
+      return list;
+    });
   const add = (criterion: Criterion) =>
     setDraft((d) => {
       const list = d ?? data.criteria;
@@ -286,9 +330,13 @@ export function CriteriaEditor() {
       return [...list, { ...criterion, key } as Criterion];
     });
 
-  const total = edited.reduce((s, c) => s + (c.veto ? 0 : c.weight), 0);
   const dirty = draft !== null;
   const blockers = problems(edited);
+
+  // 排位只数非否决准则 —— 否决项走硬过滤，不进加权和。
+  const ranked = edited.filter((c) => !c.veto);
+  const roc = rankOrderCentroid(ranked.length);
+  const derived = new Map(ranked.map((c, i) => [c.key, { rank: i + 1, weight: roc[i] ?? 0 }]));
 
   return (
     <section className="space-y-5">
@@ -298,8 +346,10 @@ export function CriteriaEditor() {
           <span className="tnum text-[12px] text-ink-soft">v{data.version}</span>
         </div>
         <p className="text-[13px] leading-relaxed text-ink-soft">
-          fit_score is a weighted sum of these. Editing one changes every listing's score,
-          so saving writes a new version and requeues the batch.
+          fit_score is a weighted sum of these, and the weights come from the order below —
+          ranking is a far steadier thing to state than a number. Reordering, adding or
+          removing a criterion changes every listing's score, so saving writes a new
+          version and requeues the batch.
         </p>
       </header>
 
@@ -307,6 +357,7 @@ export function CriteriaEditor() {
         {edited.map((c, i) => {
           const judge = JUDGE[c.kind] ?? { label: c.kind, tone: "bg-black/5 text-ink-soft" };
           const open = openKey === c.key;
+          const rank = derived.get(c.key);
           return (
             <li
               key={c.key}
@@ -315,6 +366,10 @@ export function CriteriaEditor() {
             >
               <div className="flex items-baseline justify-between gap-3">
                 <div className="flex items-center gap-2">
+                  {/* 排位是这张卡片最重要的数字 —— 权重是它的结果，不是输入 */}
+                  <span className="tnum w-5 shrink-0 text-[12px] text-ink-soft">
+                    {rank ? rank.rank : "—"}
+                  </span>
                   <span className="text-[14px] font-medium">{c.label}</span>
                   <span
                     className={`rounded-full px-2 py-0.5 text-[10px] uppercase tracking-[0.06em] ${judge.tone}`}
@@ -327,27 +382,48 @@ export function CriteriaEditor() {
                     </span>
                   )}
                 </div>
-                <span className="tnum text-[15px] font-medium">
-                  {c.veto ? "—" : c.weight.toFixed(2)}
-                </span>
+                <div className="flex shrink-0 items-center gap-1">
+                  {/* 权重是**推导出来的**，所以它是文字而不是控件。改它的方式
+                      是改上下这两个箭头，而界面应当把这件事说清楚。 */}
+                  <span className="tnum text-[15px] font-medium">
+                    {rank ? rank.weight.toFixed(3) : "—"}
+                  </span>
+                  <button
+                    onClick={() => move(i, -1)}
+                    disabled={i === 0}
+                    aria-label={`Move ${c.label} up`}
+                    className="ml-2 rounded-md px-1.5 py-0.5 text-ink-soft transition-colors duration-200 hover:bg-black/5 hover:text-ink disabled:pointer-events-none disabled:opacity-25"
+                  >
+                    <svg width="11" height="11" viewBox="0 0 12 12" aria-hidden>
+                      <path
+                        d="M2 7.5L6 3.5L10 7.5"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.5"
+                        strokeLinecap="round"
+                      />
+                    </svg>
+                  </button>
+                  <button
+                    onClick={() => move(i, 1)}
+                    disabled={i === edited.length - 1}
+                    aria-label={`Move ${c.label} down`}
+                    className="rounded-md px-1.5 py-0.5 text-ink-soft transition-colors duration-200 hover:bg-black/5 hover:text-ink disabled:pointer-events-none disabled:opacity-25"
+                  >
+                    <svg width="11" height="11" viewBox="0 0 12 12" aria-hidden>
+                      <path
+                        d="M2 4.5L6 8.5L10 4.5"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.5"
+                        strokeLinecap="round"
+                      />
+                    </svg>
+                  </button>
+                </div>
               </div>
 
               <p className="pt-1.5 text-[12px] leading-relaxed text-ink-soft">{summarise(c)}</p>
-
-              {/* 否决项不参与加权 —— 它走硬过滤，给它一个权重滑块只会误导。
-                  但它的**参数**照样能改，所以下面的编辑入口对它同样开放。 */}
-              {!c.veto && (
-                <input
-                  type="range"
-                  min={0}
-                  max={1}
-                  step={0.01}
-                  value={c.weight}
-                  aria-label={`${c.label} weight`}
-                  onChange={(e) => patch(c.key, { weight: Number(e.target.value) })}
-                  className="mt-3 w-full accent-[var(--color-accent)]"
-                />
-              )}
 
               <button
                 onClick={() => setOpenKey(open ? null : c.key)}
@@ -404,13 +480,18 @@ export function CriteriaEditor() {
       />
 
       <div className="flex flex-wrap items-center gap-4">
-        <span
-          className={`tnum text-[12px] ${
-            Math.abs(total - 1) < 0.005 ? "text-ink-soft" : "text-amber-700"
-          }`}
-        >
-          weights sum to {total.toFixed(2)}
-          {Math.abs(total - 1) >= 0.005 && " — normalised at scoring time"}
+        {/* 「权重和是不是 1」这个警告没有了 —— 它衡量的是手填数字的自洽性，
+            而 ROC 权重按定义就和为 1。现在值得说的是别的：头部有多陡。 */}
+        <span className="text-[12px] text-ink-soft">
+          {ranked.length > 1 ? (
+            <>
+              Rank 1 carries{" "}
+              <span className="tnum">{((roc[0] ?? 0) / (roc[ranked.length - 1] ?? 1)).toFixed(0)}×</span>{" "}
+              the weight of rank {ranked.length}
+            </>
+          ) : (
+            "Weights are derived from this order"
+          )}
         </span>
 
         {dirty && (

@@ -68,8 +68,23 @@ class NormalizedListing(BaseModel):
     programmatic fetch；`<img src>` 是浏览器渲染行为，且我们不落盘、不转存，
     正好也满足「不把第三方房源内容提交进仓库」。批量拉图缓存到本地会越过这条线。
 
-    户型图在同一个 `media` 节点下（`floorplans`），提取成本为零 ——
-    需要时加一个字段即可，这里刻意不顺手带上。
+    户型图见下面的 `floorplan_templates` —— 同一个 `media` 节点，形状相同，
+    但**分开两列**，理由见那里。
+    """
+
+    floorplan_templates: list[str] = Field(default_factory=list[str])
+    """户型图的 URL 模板。与 `image_templates` 同源（`media.floorplans`）、同形状。
+
+    **为什么不并进 `image_templates`**：它们是两种不同的信息，而买家看它们的
+    方式也不同。照片是氛围，户型图是**事实** —— 房间怎么连、朝向、有没有那种
+    「三房但其中一间要穿过另一间」的布局。这些是照片拍不出来、中介文案也不会写
+    的东西，对买家的信息密度往往高于照片。混在一条图片流里，户型图会淹没在
+    第 14 张厨房特写后面。
+
+    ⚠️ 多数是 `.gif`，且长宽比与照片完全不同（常见接近正方形或竖向）。
+    展示层不能套用照片那套 `object-cover` 裁切 —— 裁掉的正好是图例和尺寸标注。
+
+    与照片同一条红线：**只由浏览器加载，不由我们的程序取**，不落盘、不转存。
     """
 
     agency: str | None = None

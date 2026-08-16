@@ -21,6 +21,15 @@ import { useState } from "react";
 const THUMB = "360x270";
 const FULL = "800x600";
 
+/**
+ * 户型图用大尺寸。
+ *
+ * ⚠️ 与照片不同，户型图**不能按小尺寸取**：图上的房间标注和尺寸数字在
+ * 360 宽下已经糊到读不出来，而那些数字正是买家看户型图的全部理由。
+ * 宁可多下载一点。
+ */
+const PLAN = "800x600";
+
 function src(template: string, size: string): string {
   return template.replace("{size}", size);
 }
@@ -98,6 +107,68 @@ export function PhotoStrip({ templates, address }: { templates: string[]; addres
                 decoding="async"
                 onError={() => setFailed((s) => new Set(s).add(i))}
                 className="h-36 shrink-0 rounded-lg object-cover"
+              />
+            ),
+          )}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+/**
+ * 户型图。**与照片分开渲染，不是把它们接到同一条流后面。**
+ *
+ * 三处刻意与 `PhotoStrip` 不同，每一处都来自户型图本身的性质：
+ *
+ *   `object-contain` + 白底   户型图是**图纸**，边缘就是图例与尺寸标注。
+ *                             照片那套 `object-cover` 会把它们裁掉，而裁掉的
+ *                             恰好是这张图存在的理由。多数还是透明底 `.gif`，
+ *                             深色主题下不给白底会糊成一片。
+ *   更大的展示尺寸             同上：读不出房间尺寸的户型图等于没有。
+ *   排在照片**前面**           信息密度更高。买家翻二十张照片是在找感觉，
+ *                             看户型图是在做判断。
+ *
+ * 空列表直接不渲染 —— 中介没上传户型图非常常见，给它留一个「暂无」的空位
+ * 只会在多数卡片上占地方。
+ */
+export function FloorplanStrip({
+  templates,
+  address,
+}: {
+  templates: string[];
+  address: string;
+}) {
+  const [failed, setFailed] = useState<Set<number>>(new Set());
+  if (templates.length === 0) return null;
+
+  return (
+    <section className="space-y-2">
+      <div className="flex items-baseline justify-between">
+        <h4 className="text-[13px] font-medium">Floorplan</h4>
+        {templates.length > 1 && (
+          <span className="tnum text-[12px] text-ink-soft">{templates.length}</span>
+        )}
+      </div>
+
+      <div className="-mx-1 overflow-x-auto px-1 pb-1">
+        <div className="flex gap-2">
+          {templates.map((template, i) =>
+            failed.has(i) ? (
+              <Placeholder key={template} className="h-52 w-64 shrink-0" />
+            ) : (
+              <img
+                key={template}
+                src={src(template, PLAN)}
+                alt={
+                  templates.length > 1
+                    ? `${address}, floorplan ${i + 1} of ${templates.length}`
+                    : `${address}, floorplan`
+                }
+                loading="lazy"
+                decoding="async"
+                onError={() => setFailed((s) => new Set(s).add(i))}
+                className="h-52 shrink-0 rounded-lg bg-white object-contain p-1"
               />
             ),
           )}

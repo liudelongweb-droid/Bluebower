@@ -31,6 +31,11 @@ export interface ListingCard {
   price_high: number | null;
   /** 照片 URL 模板，含 `{size}` 占位符 —— 见 `ListingPhotos`，尺寸由展示层替换。 */
   image_templates: string[];
+  /**
+   * 户型图 URL 模板。与照片同源同形，但**分开一条** —— URL 本身分不出哪张是
+   * 户型图，这个字段是那条信息的唯一载体。常见为空数组（中介没上传）。
+   */
+  floorplan_templates: string[];
   fit_score: number;
   value_score: number;
   fit_rationale: string;

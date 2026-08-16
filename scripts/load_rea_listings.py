@@ -206,9 +206,9 @@ async def main() -> None:
             await conn.execute(
                 """INSERT INTO listing_snapshot
                      (listing_id, snapshot_at, asking_price, price_guide_text, status,
-                      description, image_templates, agency, auction_date,
-                      next_inspection_at, change_kind)
-                   VALUES ($1,$2,$3,$4,$5,$6,$7,$8,NULL,NULL,'NEW')""",
+                      description, image_templates, floorplan_templates, agency,
+                      auction_date, next_inspection_at, change_kind)
+                   VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,NULL,NULL,'NEW')""",
                 listing_id,
                 first_seen,
                 listing.asking_price,
@@ -219,6 +219,7 @@ async def main() -> None:
                 # 这里再 json.dumps 一次会把整个数组存成一个 JSON **字符串**，
                 # 读出来是 str 而不是 list，且不报错。
                 listing.image_templates,
+                listing.floorplan_templates,
                 listing.agency,
             )
 

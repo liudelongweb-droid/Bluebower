@@ -3,9 +3,10 @@
 ⚠️ **每次写入都产生新版本行**（append-only）。这是 §5.1.1 失效检测的基础：
 `changed_at` 参与时间比较，`version` 做归因。
 
-⚠️ 权重滑块会在几分钟内产生十几次写入 —— 这没关系，**debounce 在读端**
-（失效查询里的 `AND p.changed_at < now() - interval '10 minutes'`）。
-把 debounce 放在读端而非写端，是因为写端 debounce 会丢掉中间版本的审计轨迹。
+⚠️ 编辑器会在几分钟内产生十几次写入（重排一次准则就是一版）—— 这没关系，
+**debounce 在读端**（失效查询里的
+`AND p.changed_at < now() - interval '10 minutes'`）。把 debounce 放在读端而非
+写端，是因为写端 debounce 会丢掉中间版本的审计轨迹。
 """
 
 from __future__ import annotations
@@ -13,7 +14,13 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime
 
-from bluebower_contracts import CriterionProposal, CriterionSet, Feedback, UserPreference
+from bluebower_contracts import (
+    CriterionProposal,
+    CriterionSet,
+    Feedback,
+    UserPreference,
+    weights_from_ranking,
+)
 from bluebower_telemetry import CACHE_TTL_1H, ROUTES
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field, ValidationError
@@ -40,7 +47,10 @@ async def current_criteria(repo: RepoDep) -> CriterionSet | None:
 
 class CriteriaUpdate(BaseModel):
     """整集替换。**不做逐条 PATCH**：准则之间的权重是相对的，改一条就改变了
-    所有条的相对影响，逐条更新会让中间态出现「权重和不为 1」的不一致版本。"""
+    所有条的相对影响，逐条更新会让中间态出现「权重和不为 1」的不一致版本。
+
+    **列表顺序就是优先级排序。** 见 `update_criteria`。
+    """
 
     criteria: list[dict[str, object]]
 
@@ -51,6 +61,16 @@ async def update_criteria(update: CriteriaUpdate, pool: PoolDep) -> CriterionSet
 
     ⚠️ 校验走契约层 —— `CriterionSet` 的 validator 会拦下重复 key 与
     「否决项带权重」，让坏数据在入库前就被拒绝，而不是等到评分时才炸。
+
+    ## 权重由列表顺序推导，请求里带的 `weight` 会被覆盖
+
+    `WeightSource` 描述的是「排序 → Rank-Order Centroid」，理由是排序比赋值
+    稳定得多。既然如此，`weight` 就不该是一个客户端能直接写的字段 —— 否则
+    「权重从哪来」这个问题又会有两个答案。
+
+    落在这一层而不是前端：前端为了让用户看见重排的效果，确实也算一遍 ROC
+    （`CriteriaEditor` 里那份镜像），但**权威的那份在这里**。两边算出不同的数
+    时，存进库的是这一份。
     """
     changed_at = datetime.now(UTC)
     try:
@@ -60,6 +80,7 @@ async def update_criteria(update: CriteriaUpdate, pool: PoolDep) -> CriterionSet
     except ValidationError as exc:
         raise HTTPException(422, str(exc)) from exc
 
+    validated = validated.model_copy(update={"criteria": weights_from_ranking(validated.criteria)})
     payload = [c.model_dump(mode="json") for c in validated.criteria]
     async with pool.acquire() as conn:
         row = await conn.fetchrow(
@@ -118,8 +139,9 @@ A rejection is not a failure. Say plainly what you would have needed.
 - `key`: short snake_case, unique among the existing keys you are given.
 - `label`, `description`, `rejection_reason`: **English**, they go into prompts
   and onto the board. The buyer may write in any language.
-- `weight`: always 0. Weights are derived in code from the buyer's ranking, not
-  chosen by you. Leave `weight_source` at its default.
+- `weight`: always 0, and leave `weight_source` at its default. Weights are
+  derived in code from where the buyer ranks this criterion against the others
+  (Rank-Order Centroid), and anything you put there is overwritten on save.
 - `veto`: true only if the buyer's wording is absolute ("must be", "won't even
   look at"). A veto skips the weighted sum and goes to the hard filter.
 - Coordinates you cannot know (a `proximity` destination such as "my parents'

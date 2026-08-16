@@ -178,8 +178,22 @@ def _resolve_price(price_node: dict[str, Any]) -> tuple[int | None, str | None]:
     return None, display
 
 
+def _templated_urls(media: dict[str, Any], key: str) -> list[str]:
+    """`media[key][].templatedUrl`，按页面顺序。
+
+    只收模板形式：偶发的定死尺寸 URL 会让展示层的尺寸替换变成无声的空操作 ——
+    图照样显示，只是永远是那一个尺寸，而且没有任何地方会报错。
+    """
+    out: list[str] = []
+    for item in media.get(key) or []:
+        url = item.get("templatedUrl")
+        if isinstance(url, str) and "{size}" in url:
+            out.append(url)
+    return out
+
+
 def _image_templates(node: dict[str, Any]) -> list[str]:
-    """`media.images[].templatedUrl` —— 房源照片，按页面顺序。
+    """`media.images[].templatedUrl` —— 房源照片。
 
     键路径是**实测**出来的，不是猜的：同一张主图在 payload 里出现了四处
     （`MediaOverviewComponent` / `MediaOverviewComponentV2` / `media.mainImage` /
@@ -187,20 +201,21 @@ def _image_templates(node: dict[str, Any]) -> list[str]:
     「按顺序、完整、且只含房源照片」的列表。组件那两处混着户型图，
     `mainImage` 只有一张。
 
-    URL 带 `{size}` 占位符，原样保留 —— 填什么尺寸是展示层的事（见契约注释）。
     实测 6 页每页 11–24 张。
-
-    ⚠️ `media.floorplans` 就在旁边，形状相同（`.gif` 居多）。没有一并取是
-    刻意的：多一个字段就要多一列、多一次迁移、多一处渲染。
     """
-    media = node.get("media") or {}
-    out: list[str] = []
-    for item in media.get("images") or []:
-        url = item.get("templatedUrl")
-        # 只收模板形式：偶发的定死尺寸 URL 会让展示层的尺寸替换变成无声的空操作
-        if isinstance(url, str) and "{size}" in url:
-            out.append(url)
-    return out
+    return _templated_urls(node.get("media") or {}, "images")
+
+
+def _floorplan_templates(node: dict[str, Any]) -> list[str]:
+    """`media.floorplans[].templatedUrl` —— 户型图。
+
+    与照片同一个节点、同一个形状，所以共用 `_templated_urls`。分成两个函数
+    而不是加一个参数，是为了让「照片的键路径为什么是这一条」那段实测记录
+    留在它该在的地方 —— 那段推理不适用于户型图。
+
+    ⚠️ 一套房通常 0–2 张，且可能一张都没有。空列表是正常状态，不是解析失败。
+    """
+    return _templated_urls(node.get("media") or {}, "floorplans")
 
 
 def _to_listing(node: dict[str, Any]) -> NormalizedListing | None:
@@ -246,6 +261,7 @@ def _to_listing(node: dict[str, Any]) -> NormalizedListing | None:
         latitude=geocode.get("latitude"),
         longitude=geocode.get("longitude"),
         image_templates=_image_templates(node),
+        floorplan_templates=_floorplan_templates(node),
         description=None,  # 由调用方从 PropertyDescriptionComponent 填入
         agency=(node.get("listingCompany") or {}).get("name"),
         listed_at=datetime.now(UTC),
@@ -367,14 +383,19 @@ def main() -> None:
         # 图片数要能一眼看到：取图失败是**静默**的（键路径变了就是空列表），
         # 不打出来就只能等前端一片空白时才发现。
         photos = f"{len(listing.image_templates):2} 图" if listing.image_templates else " 无图"
+        # 户型图常常是 0 张（中介没上传），所以「0」本身是有效信息，不是异常 ——
+        # 但键路径变了同样会给出 0，两者在日志里长得一样。列出来至少能看出
+        # 「所有房源都是 0」这种一眼可疑的整体形态。
+        plans = f"{len(listing.floorplan_templates)} 户型"
         log.info(
-            "  %-34s %s | %d床%.0f卫 %ssqm | %s | %-20s | %s",
+            "  %-34s %s | %d床%.0f卫 %ssqm | %s %s | %-20s | %s",
             listing.address[:34],
             (listing.price_guide_text or "—").ljust(23),
             listing.beds,
             listing.baths,
             listing.land_size_sqm or "?",
             photos,
+            plans,
             (listing.agency or "—")[:20],
             desc,
         )

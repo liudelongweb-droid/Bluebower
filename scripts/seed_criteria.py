@@ -2,10 +2,14 @@
 
     uv run python scripts/seed_criteria.py
 
-**权重目前是手填的占位值，不是解出来的。** 正式流程是「市场先验 × 候选集内方差
-→ 用户排序（ROC）→ 成对比较精修」，那一步还没实现；在它到位之前，这些数字只是
-让判定链路能跑起来的脚手架，`weight_source` 如实标成 MARKET_PRIOR 而不是假装
-它们有更强的依据。
+**权重不在这个文件里，`CRITERIA` 的顺序才是。** 下面的列表按优先级从高到低排，
+`weights_from_ranking` 用 Rank-Order Centroid 把顺序变成数字（见
+`packages/contracts/weights.py`）—— 与 `PUT /criteria` 走的是同一个函数，
+所以种子集与用户在编辑器里排出来的集子形状一致。
+
+此前这里是六个手填的小数配一句 "placeholder pending the ranking and pairwise
+steps"。那句话如实描述了它们的地位，但也意味着种子数据在教一件错的事：
+权重看起来是可以直接写的。
 
 ⚠️ `label` / `destination_label` / `description` 全部是英文 —— 它们会进 prompt
 与 `fit_rationale`（CLAUDE.md 语言规则）。
@@ -24,8 +28,8 @@ from bluebower_contracts import (
     SemanticCriterion,
     ThresholdCriterion,
     TravelMode,
-    WeightSource,
     ZoneQualityCriterion,
+    weights_from_ranking,
 )
 from bluebower_memory import create_pool
 
@@ -49,9 +53,6 @@ CRITERIA = CriterionSet(
             field="land_size_sqm",
             floor=380,
             ideal=700,
-            weight=0.30,
-            weight_source=WeightSource.MARKET_PRIOR,
-            weight_rationale="placeholder pending the ranking and pairwise steps",
         ),
         ProximityCriterion(
             key="commute",
@@ -65,9 +66,6 @@ CRITERIA = CriterionSet(
             from_destination=True,
             max_minutes=30,
             ideal_minutes=20,
-            weight=0.25,
-            weight_source=WeightSource.MARKET_PRIOR,
-            weight_rationale="placeholder pending the ranking and pairwise steps",
         ),
         ThresholdCriterion(
             key="price",
@@ -75,9 +73,6 @@ CRITERIA = CriterionSet(
             field="asking_price",
             ceiling=2_250_000,
             ideal=1_600_000,
-            weight=0.20,
-            weight_source=WeightSource.MARKET_PRIOR,
-            weight_rationale="placeholder pending the ranking and pairwise steps",
         ),
         # 曾经是 `WithinZoneCriterion(zone_names=["Balwyn High School"])`，二值。
         # 那个形状要求买家**事先就知道哪些学校好** —— 而那正是他想让系统回答的事。
@@ -113,9 +108,6 @@ CRITERIA = CriterionSet(
             # None = 表外学区判 UNKNOWN 而不是 0 分。评分表的覆盖范围只反映编表人的
             # 精力，不该拿它去淘汰房源。
             unlisted_score=None,
-            weight=0.15,
-            weight_source=WeightSource.MARKET_PRIOR,
-            weight_rationale="placeholder pending the ranking and pairwise steps",
         ),
         ThresholdCriterion(
             key="beds",
@@ -123,27 +115,21 @@ CRITERIA = CriterionSet(
             field="beds",
             floor=3,
             ideal=5,
-            weight=0.10,
-            weight_source=WeightSource.MARKET_PRIOR,
-            weight_rationale="placeholder pending the ranking and pairwise steps",
         ),
         SemanticCriterion(
             key="condition",
             label="Move-in ready",
             description="renovated or well maintained, no major work needed",
-            weight=0.0,
-            weight_rationale="model judgement not wired up yet; carries no weight",
         ),
     ],
 )
 
 
 async def main() -> None:
-    total = sum(c.weight for c in CRITERIA.criteria)
-    if abs(total - 1.0) > 1e-6:
-        log.warning("权重合计 %.4f ≠ 1 —— 归一化会照常工作，但先验的意图可能没表达对", total)
+    # 顺序 → 权重。上面每条准则的 `weight` 都是默认的 0，真正的数字在这一行产生。
+    ranked = CRITERIA.model_copy(update={"criteria": weights_from_ranking(CRITERIA.criteria)})
 
-    payload = [c.model_dump(mode="json") for c in CRITERIA.criteria]
+    payload = [c.model_dump(mode="json") for c in ranked.criteria]
     pool = await create_pool(os.environ["DATABASE_URL"])
     async with pool.acquire() as conn:
         version = await conn.fetchval(
@@ -153,10 +139,18 @@ async def main() -> None:
         )
     await pool.close()
 
-    log.info("写入准则集 version=%s，%d 条准则：", version, len(CRITERIA.criteria))
-    for c in CRITERIA.criteria:
+    log.info("写入准则集 version=%s，%d 条准则（权重由排序推导）：", version, len(ranked.criteria))
+    for rank, c in enumerate(ranked.criteria, start=1):
         veto = " [veto]" if c.veto else ""
-        log.info("  %-10s %-28s weight=%.2f  %s%s", c.key, c.label, c.weight, c.kind.value, veto)
+        log.info(
+            "  %2d. %-10s %-28s weight=%.4f  %s%s",
+            rank,
+            c.key,
+            c.label,
+            c.weight,
+            c.kind.value,
+            veto,
+        )
 
 
 if __name__ == "__main__":

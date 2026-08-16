@@ -76,6 +76,11 @@ class ListingCard(BaseModel):
     """照片 URL 模板，含 `{size}` 占位符 —— 尺寸由前端按用途替换。
 
     ⚠️ 这些 URL 交给浏览器的 `<img src>`，服务端从不去取。"""
+    floorplan_templates: list[str]
+    """户型图 URL 模板。与照片分开，因为它们回答的是不同的问题 ——
+    照片是氛围，户型图是房间怎么连。混在一条图片流里前者会淹掉后者。
+
+    常见为空列表（中介没上传），那是正常状态。"""
 
     fit_score: float
     value_score: float
@@ -185,6 +190,7 @@ async def list_listings(
             SELECT l.id AS listing_id, l.address, l.suburb, l.beds, l.baths,
                    l.property_type, s.asking_price, s.price_guide_text,
                    s.image_templates,
+                   s.floorplan_templates,
                    v.fit_score, v.value_score, v.fit_rationale, v.value_rationale,
                    v.red_flags, v.confidence, v.scored_at,
                    v.preference_version, v.rubric_version,
@@ -235,6 +241,7 @@ async def list_listings(
                 # `create_pool` 在每条连接上注册了 json/jsonb codec，所以这里
                 # 拿到的已经是 list —— 与旁边的 red_flags 同样处理，别再 json.loads
                 image_templates=list(r["image_templates"] or []),
+                floorplan_templates=list(r["floorplan_templates"] or []),
                 fit_score=r["fit_score"],
                 value_score=r["value_score"],
                 fit_rationale=r["fit_rationale"],

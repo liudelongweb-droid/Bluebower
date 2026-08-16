@@ -5,16 +5,25 @@
  * **用户不需要理解「类型」这个概念**，他只是在填一个长得合理的表单；
  * 后端据此知道该走代码还是模型。
  *
- * ⚠️ **地图选点这一步没做。** proximity 的目的地本质是一对坐标，这里给的是
- * lat/lon 数字框 + 一个「在地图上核对」的外链。真正的地图选点要引入
- * leaflet/maplibre 加一个 tile 源 —— 那是一笔依赖决定（包体积、tile 服务商、
- * 离线可用性），不该在做表单的顺手塞进来。数字框先让这条准则**可改**，
- * 外链让它**可核对**，两者都不欠债。
+ * proximity 的目的地走地图选点（`MapPicker`，Leaflet + OSM 栅格图），
+ * 数字框保留在旁边 —— 地图回答「这个点对不对」，数字框接受粘贴进来的精确坐标。
  */
 
 import { useQuery } from "@tanstack/react-query";
+import { Suspense, lazy } from "react";
 
 import { api } from "../../lib/api";
+
+/**
+ * 地图**懒加载**。Leaflet + 它的 CSS 是约 47KB gzip，而它只在展开一条
+ * proximity 准则时才可能出现 —— 房源看板、评估页、运行页一个都用不到。
+ * 静态 import 会把这 47KB 加进首屏包，让所有页面替准则编辑器付钱。
+ *
+ * 分包之后主包回到 211KB gzip，地图那块只在真的要画地图时才去取。
+ */
+const MapPicker = lazy(() =>
+  import("./MapPicker").then((m) => ({ default: m.MapPicker })),
+);
 import type {
   Criterion,
   ProximityCriterion,
@@ -209,6 +218,24 @@ function ProximityFields({
         </Field>
       </div>
 
+      <div className="sm:col-span-2">
+        {/* fallback 要与地图**同高**，否则加载完成的瞬间下面的表单会跳一下。 */}
+        <Suspense
+          fallback={
+            <div className="h-56 w-full animate-pulse rounded-lg border border-hairline/70 bg-black/[0.03]" />
+          }
+        >
+          <MapPicker
+            lat={c.destination_lat}
+            lon={c.destination_lon}
+            onPick={(lat, lon) => on({ destination_lat: lat, destination_lon: lon })}
+          />
+        </Suspense>
+      </div>
+
+      {/* 数字框留着，没有被地图取代 —— 两者各有对方做不到的事：地图回答
+          「这个点对不对」，数字框接受从别处粘贴过来的精确坐标，也让人能
+          原样读出并核对。两个入口写的是同一对字段，地图会跟着数字框动。 */}
       <Field label="Latitude">
         <NumberInput
           value={c.destination_lat}
@@ -223,19 +250,6 @@ function ProximityFields({
           onChange={(v) => on({ destination_lon: v ?? 0 })}
         />
       </Field>
-
-      <div className="sm:col-span-2 -mt-1">
-        {/* 没有内嵌地图，至少让坐标可核对 —— 打错一位小数就是错几公里，
-            而通勤时间会照样算出一个看起来合理的数字。 */}
-        <a
-          href={`https://www.openstreetmap.org/?mlat=${c.destination_lat}&mlon=${c.destination_lon}#map=15/${c.destination_lat}/${c.destination_lon}`}
-          target="_blank"
-          rel="noreferrer"
-          className="text-[12px] text-accent transition-opacity duration-200 hover:opacity-70"
-        >
-          Check this point on a map ↗
-        </a>
-      </div>
 
       <Field label="Mode">
         <select

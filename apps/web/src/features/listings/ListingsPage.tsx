@@ -8,7 +8,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState, type CSSProperties } from "react";
 import { api, type AssessmentRow, type ListingCard } from "../../lib/api";
-import { PhotoStrip, Thumbnail } from "./ListingPhotos";
+import { FloorplanStrip, PhotoStrip, Thumbnail } from "./ListingPhotos";
 import { PriceComparison } from "./PriceComparison";
 
 type Sort = "fit" | "value" | "newest";
@@ -141,8 +141,16 @@ function ListingRow({ listing, delayMs }: { listing: ListingCard; delayMs: numbe
       <div className="collapsible" data-open={open}>
         <div>
           <div className="space-y-7 border-t border-hairline/50 px-5 py-5">
-            {/* 照片放最前 —— 展开卡片时最先想看的就是它。往下才是判定与依据，
-                那才是 fit_score 的来源；照片一张也不参与打分。 */}
+            {/* 图放最前 —— 展开卡片时最先想看的就是它。往下才是判定与依据，
+                那才是 fit_score 的来源；图一张也不参与打分。
+
+                户型图排在照片**之前**：翻照片是在找感觉，看户型图是在做判断，
+                而后者的信息密度高得多。多数房源没有户型图，那时这一节整个不渲染，
+                照片自然回到最前。 */}
+            <FloorplanStrip
+              templates={listing.floorplan_templates}
+              address={listing.address}
+            />
             <PhotoStrip templates={listing.image_templates} address={listing.address} />
             <Rationale listing={listing} />
             <CriteriaBreakdown rows={assessments} />
