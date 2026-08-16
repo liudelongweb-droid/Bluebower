@@ -30,6 +30,14 @@ class NotificationState(BaseModel):
     last_notified_rubric_version: str | None = None
     """⚠️ 跨 rubric 版本比较分数是无意义的（§5.1 触发条件 4）。
     rubric 变更后「提高 +10」的判断必须以同版本为前提。"""
+    last_notified_criterion_set_version: int | None = None
+    """同上，但管的是 `fit_score`。
+
+    `rubric_version` 只解释得了 `value_score` —— fit 现在由用户准则算出
+    （PR 9/13），改一条准则或重排一次优先级会让**所有** fit 整体平移。
+    少了这一列，一次准则重排会被读成「几十套房子同时变好了 +12 分」，
+    然后发出一封关于 rubric 而不是关于房子的邮件。
+    """
 
 
 class WatchlistEntry(BaseModel):

@@ -402,6 +402,10 @@ class NotificationStateRow(Base):
     last_notified_fit: Mapped[float | None] = mapped_column(Float)
     last_notified_value: Mapped[float | None] = mapped_column(Float)
     last_notified_reason: Mapped[str | None] = mapped_column(String(32))
+    last_notified_criterion_set_version: Mapped[int | None] = mapped_column(Integer)
+    """`rubric_version` 只解释得了 value_score —— fit 由准则算出，改一条准则会让
+    所有 fit 平移。两个版本号都要记，否则一次准则重排会被读成「几十套房子同时
+    变好了 +12 分」。"""
     last_notified_rubric_version: Mapped[str | None] = mapped_column(String(64))
     """跨 rubric 版本比较分数无意义 —— 「提高 +10」必须以同版本为前提。"""
 
