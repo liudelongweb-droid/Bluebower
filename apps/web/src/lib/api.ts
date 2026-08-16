@@ -23,6 +23,13 @@ export interface ListingCard {
   beds: number;
   baths: number;
   property_type: string;
+  /**
+   * still_listed / under_offer / sold / withdrawn。
+   *
+   * **`value_score` 的解释完全取决于它**：还在市场上时那个分数是一个未经验证的
+   * 推测，成交之后才有地面真相。见 `ListingReview` 的 `valueRegime`。
+   */
+  status: string;
   /** 区间房源为**中值** —— 排序与硬过滤用它，画图用下面的 low/high。 */
   asking_price: number | null;
   price_guide_text: string | null;
@@ -52,6 +59,30 @@ export interface ListingCard {
   preference_version: number;
   rubric_version: string;
   days_on_market: number;
+
+  /** 人工标签 —— eval 的地面真相。见 `ListingReview`。 */
+  label_fit: number | null;
+  /** 真实成交价。value 轴的地面真相，**不是一个评分**。 */
+  label_sold_price: number | null;
+  label_note: string | null;
+  /**
+   * 评定状态，**由服务端算** —— 它依赖「当前偏好版本」，那是服务端才有的事实。
+   * `stale` = 标过，但偏好或准则之后变了，这条标签可能已经不作数。
+   */
+  label_state: "unlabelled" | "current" | "stale";
+  /**
+   * `value_score` 被验证了没有 —— 五态，见 `contracts/evaluation.py::ValueState`。
+   * 与 `label_state` **正交**：一个讲你标没标，一个讲市场裁决了没有。
+   *
+   * ⚠️ `unverifiable`（已撤下）与 `conjecture`（在售）都「没有真相」，但一个
+   * 在等、一个等不到 —— 合并这两个会让一条永远不会兑现的断言一直挂在看板上。
+   */
+  value_state:
+    | "conjecture"
+    | "under_offer"
+    | "awaiting_price"
+    | "verified"
+    | "unverifiable";
 }
 
 export interface AssessmentRow {
@@ -180,6 +211,10 @@ export interface MetricPoint {
   run_id: number;
   started_at: string;
   rubric_version: string;
+  /** fit_score 由准则算出 —— `rubric_version` 只解释得了 value_score。 */
+  criterion_set_version: number | null;
+  /** smoke / full。**画曲线要分开** —— 两者分母不同，串起来像质量波动。 */
+  subset: string | null;
   variant: string | null;
   name: string;
   value: number;
@@ -224,8 +259,13 @@ async function get<T>(path: string, params?: Record<string, string | number>): P
 }
 
 export const api = {
-  listings: (params?: { sort?: string; min_fit?: number; min_value?: number }) =>
-    get<ListingCard[]>("/listings", params as Record<string, string | number>),
+  listings: (params?: {
+    sort?: string;
+    min_fit?: number;
+    min_value?: number;
+    /** 带上已成交/已撤下的。默认只看在售 —— 成交的不可行动，但录成交价要够得着。 */
+    include_closed?: boolean;
+  }) => get<ListingCard[]>("/listings", params as Record<string, string | number>),
 
   /** 展开卡片时才拉 —— 判定明细是 6 条/房源，列表页全量取会白拿一堆没人看的数据。 */
   assessments: (listingId: string) =>
@@ -294,7 +334,39 @@ export const api = {
     });
     if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
   },
+
+  /**
+   * 记下（或改写）一套房源的人工标签 —— eval 的地面真相。
+   *
+   * 服务端会把当前的偏好/准则版本一起钉住，所以**这里不发版本号**：
+   * 客户端算「标签属于哪个版本」等于让同一个判断有两个答案。
+   */
+  putLabel: async (
+    listingId: string,
+    body: { fit?: number | null; sold_price?: number | null; note?: string | null },
+  ) => {
+    const res = await fetch(
+      `${config.apiBaseUrl}/api/listings/${encodeURIComponent(listingId)}/label`,
+      {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      },
+    );
+    if (!res.ok) throw new Error(`${res.status} ${await res.text()}`);
+    return res.json() as Promise<ListingLabel>;
+  },
 };
+
+export interface ListingLabel {
+  listing_id: string;
+  fit: number | null;
+  sold_price: number | null;
+  note: string | null;
+  labelled_at: string;
+  preference_version: number | null;
+  criterion_set_version: number | null;
+}
 
 // ─────────────────────────────────────────────── SSE
 export interface ProgressEvent {

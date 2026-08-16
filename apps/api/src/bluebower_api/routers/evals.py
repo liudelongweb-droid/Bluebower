@@ -22,6 +22,12 @@ class MetricPoint(BaseModel):
     run_id: int
     started_at: str
     rubric_version: str
+    criterion_set_version: int | None
+    """fit_score 由准则算出，所以 `rubric_version` 只解释得了 value_score。
+    曲线上的跳变要分辨来源，这一列和上一列缺一不可。"""
+    subset: str | None
+    """smoke / full。**画曲线时必须分开** —— 十条与全量的 precision 分母不同、
+    覆盖的房源不同，串在一起会让 PR 与 merge 的交替看起来像质量波动。"""
     variant: str | None
     name: str
     value: float
@@ -51,7 +57,8 @@ async def metric_series(pool: PoolDep, name: str | None = None) -> list[MetricPo
     async with pool.acquire() as conn:
         rows = await conn.fetch(
             """
-            SELECT r.id AS run_id, r.started_at, r.rubric_version, r.variant,
+            SELECT r.id AS run_id, r.started_at, r.rubric_version,
+                   r.criterion_set_version, r.subset, r.variant,
                    m.name, m.value
             FROM eval_metric m
             JOIN eval_run r ON r.id = m.eval_run_id
@@ -65,6 +72,8 @@ async def metric_series(pool: PoolDep, name: str | None = None) -> list[MetricPo
             run_id=r["run_id"],
             started_at=r["started_at"].isoformat(),
             rubric_version=r["rubric_version"],
+            criterion_set_version=r["criterion_set_version"],
+            subset=r["subset"],
             variant=r["variant"],
             name=r["name"],
             value=r["value"],
@@ -87,7 +96,10 @@ async def ablations(pool: PoolDep) -> list[AblationRow]:
                 SELECT r.variant,
                        max(CASE WHEN m.name = 'precision_at_10_fit'   THEN m.value END) AS p_fit,
                        max(CASE WHEN m.name = 'precision_at_10_value' THEN m.value END) AS p_val,
-                       max(CASE WHEN m.name = 'spearman'              THEN m.value END) AS rho
+                       -- 写入方发的是 spearman_fit / spearman_value（两轴分开，
+                       -- 与 precision 的命名对齐）。这里取 fit 轴 —— 它对应
+                       -- 「多符合偏好」，是消融实验主要影响的那一轴。
+                       max(CASE WHEN m.name = 'spearman_fit'          THEN m.value END) AS rho
                 FROM eval_run r
                 JOIN eval_metric m ON m.eval_run_id = r.id
                 WHERE r.kind = 'ablation'

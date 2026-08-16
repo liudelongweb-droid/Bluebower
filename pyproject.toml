@@ -85,3 +85,15 @@ reportUnknownArgumentType = "warning"
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["packages", "apps", "eval"]
+# `eval/` 是仓库根下的包，不是 workspace member（它不该被 pip 安装 ——
+# golden set 是这个仓库的数据，不是可分发的库）。pytest 默认把测试文件所在目录
+# 插进 sys.path，也就是 `eval/tests`，于是 `import eval.metrics` 找不到。
+# `python -m eval.run` 没有这个问题（cwd 天然在 sys.path 上），所以这一行只为
+# pytest 而存在。
+pythonpath = ["."]
+markers = [
+    # PR 上跑的廉价子集（§7 Prompt CI 分层）。当前 = eval/ 里那些纯算术检查：
+    # 不连数据库、不调模型。注册它是为了让 `-m smoke` 不产生 PytestUnknownMarkWarning，
+    # 而那条警告在 -q 下看不见，于是一个拼错的 marker 会静默选中零个用例并「通过」。
+    "smoke: cheap deterministic checks — no database, no model calls",
+]

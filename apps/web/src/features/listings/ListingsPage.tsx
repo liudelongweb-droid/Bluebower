@@ -9,6 +9,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState, type CSSProperties } from "react";
 import { api, type AssessmentRow, type ListingCard } from "../../lib/api";
 import { FloorplanStrip, PhotoStrip, Thumbnail } from "./ListingPhotos";
+import { ListingReview, ReviewDot } from "./ListingReview";
 import { PriceComparison } from "./PriceComparison";
 
 type Sort = "fit" | "value" | "newest";
@@ -21,9 +22,12 @@ const SORT_LABEL: Record<Sort, string> = {
 
 export function ListingsPage() {
   const [sort, setSort] = useState<Sort>("fit");
+  // 已成交的房源不可行动，所以默认不在列表里 —— 但录成交价的入口在卡片上，
+  // 没有这个开关，value 轴唯一的地面真相就永远录不进来。
+  const [includeClosed, setIncludeClosed] = useState(false);
   const { data, isLoading, error } = useQuery({
-    queryKey: ["listings", sort],
-    queryFn: () => api.listings({ sort }),
+    queryKey: ["listings", sort, includeClosed],
+    queryFn: () => api.listings({ sort, include_closed: includeClosed }),
   });
 
   return (
@@ -55,6 +59,19 @@ export function ListingsPage() {
             {SORT_LABEL[s]}
           </button>
         ))}
+
+        <button
+          onClick={() => setIncludeClosed((v) => !v)}
+          aria-pressed={includeClosed}
+          title="Sold listings are where the value score finally gets checked"
+          className={`ml-auto rounded-full px-4 py-1.5 text-[13px] transition-all duration-300 ease-fluid ${
+            includeClosed
+              ? "bg-ink text-white shadow-sm"
+              : "bg-black/[0.04] text-ink-soft hover:bg-black/[0.07] hover:text-ink"
+          }`}
+        >
+          Include sold
+        </button>
       </div>
 
       {isLoading && <p className="text-[13px] text-ink-soft">Loading…</p>}
@@ -99,8 +116,15 @@ function ListingRow({ listing, delayMs }: { listing: ListingCard; delayMs: numbe
         <Thumbnail templates={listing.image_templates} />
 
         <div className="min-w-0 flex-1 space-y-1.5">
-          <h3 className="truncate text-[17px] font-medium tracking-[-0.01em]">
-            {listing.address}
+          <h3 className="flex items-center gap-2 text-[17px] font-medium tracking-[-0.01em]">
+            {/* 收起状态下也要看得见「这条评没评过」—— 那是浏览时要一眼扫出来的 */}
+            <ReviewDot state={listing.label_state} />
+            <span className="truncate">{listing.address}</span>
+            {listing.status !== "still_listed" && (
+              <span className="shrink-0 rounded-full bg-black/[0.05] px-2 py-0.5 text-[10px] uppercase tracking-[0.06em] text-ink-soft">
+                {listing.status.replace("_", " ")}
+              </span>
+            )}
           </h3>
           <p className="text-[13px] text-ink-soft">
             {listing.suburb} · {listing.beds} bed · {listing.baths} bath
@@ -155,6 +179,9 @@ function ListingRow({ listing, delayMs }: { listing: ListingCard; delayMs: numbe
             <Rationale listing={listing} />
             <CriteriaBreakdown rows={assessments} />
             <PriceComparison listing={listing} />
+            {/* 标注放最后 —— 它是你**看完之后**的判断。放在理由前面会让你先
+                打分再读依据，而那正好把「独立于系统的标签」这件事做反了。 */}
+            <ListingReview listing={listing} />
           </div>
         </div>
       </div>

@@ -7,10 +7,19 @@ openapi-typescript 生成的前端类型与 agent 契约同源（一处定义，
 from __future__ import annotations
 
 import re
-from typing import Annotated, Literal
+from datetime import UTC, datetime
+from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Query
-from pydantic import BaseModel
+from bluebower_contracts import (
+    FIT_MAX,
+    FIT_MIN,
+    LabelState,
+    ListingLabel,
+    ValueState,
+    value_state,
+)
+from fastapi import APIRouter, HTTPException, Query
+from pydantic import BaseModel, Field
 
 from ..deps import PoolDep
 
@@ -66,6 +75,13 @@ class ListingCard(BaseModel):
     beds: int
     baths: float
     property_type: str
+    status: str
+    """still_listed / under_offer / sold / withdrawn。
+
+    **value_score 的解释完全取决于它。** 房子还在市场上时那个分数是一个
+    **推测**（「我认为这个价定得偏低」），没有任何东西验证过；成交之后才有
+    地面真相。卡片必须把这两种状态分开显示，否则一个 78 分看起来永远像结论。
+    """
     asking_price: int | None
     """区间房源为**中值** —— 排序与硬过滤用它。展示区间请用下面两个字段。"""
     price_guide_text: str | None
@@ -109,6 +125,20 @@ class ListingCard(BaseModel):
     rubric_version: str
     """归因字段 —— 看板显示「此分数按你上一版预算计算」。"""
     days_on_market: int
+
+    # ── 人工标签（§7 的地面真相）。跟着卡片一起查，避免展开时的 N+1。
+    label_fit: int | None
+    """1–10 主观评分。`None` = 这一轴还没标。"""
+    label_sold_price: int | None
+    """真实成交价。value 轴的地面真相 —— 不是一个评分。"""
+    label_note: str | None
+    label_state: LabelState
+    """**由服务端算**：它依赖「当前偏好版本」，而那是服务端才有的事实。
+    在前端镜像一份判定规则，等于让「标签算不算过期」有两个答案。"""
+    value_state: ValueState
+    """`value_score` 被验证了没有。与 `label_state` **正交** —— 一个讲你标没标，
+    一个讲市场裁决了没有，两者的进度互不相干。规则在契约层（`value_state()`），
+    不在 React 组件里：那是一条领域事实，不是界面细节。"""
 
 
 class AssessmentRow(BaseModel):
@@ -177,7 +207,14 @@ async def list_listings(
     min_fit: Annotated[float, Query(ge=0, le=100)] = 0,
     min_value: Annotated[float, Query(ge=0, le=100)] = 0,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    include_closed: Annotated[bool, Query()] = False,
 ) -> list[ListingCard]:
+    """默认只看在售的 —— 已成交的房源不可行动，放进主列表只会稀释它。
+
+    但 `include_closed` 必须存在：成交价是 value 轴唯一的地面真相
+    （§5.1.3「sold 不删 —— 它是 eval 的标签源」），而录入它的入口在卡片上。
+    没有这个开关，那个输入框对真正卖掉的房子永远够不着。
+    """
     order = {
         "fit": "v.fit_score DESC",
         "value": "v.value_score DESC",
@@ -185,10 +222,13 @@ async def list_listings(
     }[sort]
 
     async with pool.acquire() as conn:
+        # 「标签过不过期」要和**当前**版本比，所以先把当前版本取出来。
+        # 一次查询、循环外，而不是每张卡片各查一次。
+        current_pref, current_criteria = await _current_versions(conn)
         rows = await conn.fetch(
             f"""
             SELECT l.id AS listing_id, l.address, l.suburb, l.beds, l.baths,
-                   l.property_type, s.asking_price, s.price_guide_text,
+                   l.property_type, l.status, s.asking_price, s.price_guide_text,
                    s.image_templates,
                    s.floorplan_templates,
                    v.fit_score, v.value_score, v.fit_rationale, v.value_rationale,
@@ -197,10 +237,16 @@ async def list_listings(
                    v.divergence->>'asking_vs_median_pct' AS asking_vs_median_pct,
                    COALESCE(rr.degraded, FALSE) AS research_degraded,
                    b.median_price AS vic_median_price,
-                   EXTRACT(DAY FROM now() - l.first_seen_at)::int AS days_on_market
+                   EXTRACT(DAY FROM now() - l.first_seen_at)::int AS days_on_market,
+                   lab.fit AS label_fit, lab.sold_price AS label_sold_price,
+                   lab.note AS label_note,
+                   lab.preference_version AS label_pref_version,
+                   lab.criterion_set_version AS label_criteria_version
             FROM listing l
             JOIN listing_valuation v ON v.listing_id = l.id
             JOIN listing_snapshot s ON s.id = v.listing_snapshot_id
+            -- LEFT JOIN：没标过的房源照样要出现在看板上，只是状态是 unlabelled
+            LEFT JOIN listing_label lab ON lab.listing_id = l.id
             LEFT JOIN LATERAL (
                 SELECT median_price FROM market_baseline
                 WHERE suburb = l.suburb AND property_type = l.property_type
@@ -213,7 +259,7 @@ async def list_listings(
                 WHERE listing_id = l.id AND listing_snapshot_id = v.listing_snapshot_id
                 ORDER BY created_at DESC LIMIT 1
             ) rr ON TRUE
-            WHERE l.status = 'still_listed'
+            WHERE ($4 OR l.status = 'still_listed')
               AND v.fit_score >= $1 AND v.value_score >= $2
             ORDER BY {order}
             LIMIT $3
@@ -221,6 +267,7 @@ async def list_listings(
             min_fit,
             min_value,
             limit,
+            include_closed,
         )
 
     cards: list[ListingCard] = []
@@ -234,6 +281,7 @@ async def list_listings(
                 beds=r["beds"],
                 baths=r["baths"],
                 property_type=r["property_type"],
+                status=r["status"],
                 asking_price=r["asking_price"],
                 price_guide_text=r["price_guide_text"],
                 price_low=low,
@@ -258,6 +306,106 @@ async def list_listings(
                 preference_version=r["preference_version"],
                 rubric_version=r["rubric_version"],
                 days_on_market=r["days_on_market"] or 0,
+                label_fit=r["label_fit"],
+                label_sold_price=r["label_sold_price"],
+                label_note=r["label_note"],
+                label_state=_label_state(
+                    r["label_fit"],
+                    r["label_pref_version"],
+                    r["label_criteria_version"],
+                    current_pref,
+                    current_criteria,
+                ),
+                value_state=value_state(r["status"], r["label_sold_price"]),
             )
         )
     return cards
+
+
+async def _current_versions(conn: Any) -> tuple[int | None, int | None]:
+    """当前偏好版本与准则集版本。两者都可能不存在（全新库）。"""
+    pref = await conn.fetchval("SELECT max(version) FROM user_preference")
+    criteria = await conn.fetchval("SELECT max(version) FROM criterion_set")
+    return pref, criteria
+
+
+def _label_state(
+    fit: int | None,
+    label_pref: int | None,
+    label_criteria: int | None,
+    current_pref: int | None,
+    current_criteria: int | None,
+) -> LabelState:
+    """卡片上那个状态。**服务端算** —— 见 `ListingCard.label_state`。
+
+    与 `ListingLabel.state()` 逻辑相同，但这里走的是裸 SQL 的行而不是契约实例
+    （整个仓库的查询都是裸 asyncpg），所以是一个独立的小函数而不是构造一个
+    `ListingLabel` 再问它。判定规则只有一条，写两遍不值得。
+    """
+    if fit is None:
+        return LabelState.UNLABELLED
+    if label_pref != current_pref or label_criteria != current_criteria:
+        return LabelState.STALE
+    return LabelState.CURRENT
+
+
+class LabelUpdate(BaseModel):
+    """卡片上提交的标签。两个字段都可为空 —— 只填 fit、或房子卖了之后只补
+    `sold_price`，都是正常路径。"""
+
+    fit: int | None = Field(default=None, ge=FIT_MIN, le=FIT_MAX)
+    sold_price: int | None = Field(default=None, gt=0)
+    note: str | None = None
+
+
+@router.put("/{listing_id}/label", response_model=ListingLabel)
+async def put_label(listing_id: str, body: LabelUpdate, pool: PoolDep) -> ListingLabel:
+    """记下（或改写）一套房源的人工标签。
+
+    ⚠️ **写入时把当前的偏好/准则版本一起钉住。** 那两个数字是这条标签的有效期：
+    fit 评的是「多符合**当时的**我」，而偏好会变。不记版本，一次预算调整就会让
+    所有旧标签静默地继续参与指标，且看起来完全正常。
+
+    覆盖式更新（`ON CONFLICT DO UPDATE`），不留历史 —— 理由见迁移
+    `0008_listing_label` 的 docstring。
+
+    ⚠️ **三个字段全空 = 删掉这一行，而不是留一个空壳。** 一条 fit / 成交价 / 备注
+    都没有的标签不是标签，它只是行噪音：`listing_label` 的行数会与「标过几条」
+    对不上，而那个数字是判断 golden set 大小的第一眼依据。
+    """
+    now = datetime.now(UTC)
+    if body.fit is None and body.sold_price is None and not (body.note or "").strip():
+        async with pool.acquire() as conn:
+            await conn.execute("DELETE FROM listing_label WHERE listing_id = $1", listing_id)
+        # 形状保持一致 —— 前端看到 fit=None 就渲染成 unlabelled，与从未标过无异
+        return ListingLabel(listing_id=listing_id, labelled_at=now)
+
+    async with pool.acquire() as conn:
+        current_pref, current_criteria = await _current_versions(conn)
+        row = await conn.fetchrow(
+            """
+            INSERT INTO listing_label
+                (listing_id, fit, sold_price, note, labelled_at,
+                 preference_version, criterion_set_version)
+            VALUES ($1,$2,$3,$4,$5,$6,$7)
+            ON CONFLICT (listing_id) DO UPDATE SET
+                fit = EXCLUDED.fit,
+                sold_price = EXCLUDED.sold_price,
+                note = EXCLUDED.note,
+                labelled_at = EXCLUDED.labelled_at,
+                preference_version = EXCLUDED.preference_version,
+                criterion_set_version = EXCLUDED.criterion_set_version
+            RETURNING listing_id, fit, sold_price, note, labelled_at,
+                      preference_version, criterion_set_version
+            """,
+            listing_id,
+            body.fit,
+            body.sold_price,
+            body.note,
+            now,
+            current_pref,
+            current_criteria,
+        )
+    if row is None:  # pragma: no cover
+        raise HTTPException(500, "upsert returned no row")
+    return ListingLabel(**dict(row))

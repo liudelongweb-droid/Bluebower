@@ -355,6 +355,45 @@ class WatchlistRow(Base):
     """⚠️ 无法从政府数据自动回填（只有 suburb 中位价，非逐笔）。见 contracts 的说明。"""
 
 
+class ListingLabelRow(Base):
+    """人工标签 —— eval 的地面真相。契约见 `bluebower_contracts.evaluation`。
+
+    **两轴的形状不同不是不对称，是它们本来就不同**：`fit` 是主观评分（只有用户
+    知道「多符合我的偏好」），`sold_price` 是市场裁决（「这个价合不合理」最终由
+    成交价回答）。让人给 value 打 1–10 是把它当成偏好；让模型打则让指标测「模型
+    与自己一致」。
+
+    与 `watchlist.sold_price` 的区别是 population：那一列属于关注列表，要求先关注
+    才能记；这里是任何一套被标注过的房源。
+    """
+
+    __tablename__ = "listing_label"
+
+    listing_id: Mapped[str] = mapped_column(ForeignKey("listing.id"), primary_key=True)
+    fit: Mapped[int | None] = mapped_column(Integer)
+    sold_price: Mapped[int | None] = mapped_column(Integer)
+    """⚠️ 无法自动回填 —— 政府数据只有 suburb 中位价，非逐笔。手工录入。"""
+    note: Mapped[str | None] = mapped_column(Text)
+    labelled_at: Mapped[datetime] = mapped_column()
+
+    preference_version: Mapped[int | None] = mapped_column(Integer)
+    criterion_set_version: Mapped[int | None] = mapped_column(Integer)
+    """标注当时的版本。任意一个与当前不同 ⇒ 卡片上显示「待复核」。
+
+    fit 标签评的是「多符合**当时的**我」。偏好变了之后旧标签未必还成立，而
+    一个布尔的「已 review」表达不了这件事 —— 它会让过期标签静默地继续参与指标。
+    """
+
+    __table_args__ = (
+        # 契约层校验过一次，但所有写入都是裸 SQL，绕过 Pydantic 轻而易举。
+        # 上限与 `FIT_MAX` 同步 —— 改刻度要同时改这里、契约、和一次迁移。
+        CheckConstraint("fit IS NULL OR fit BETWEEN 1 AND 10", name="ck_label_fit_range"),
+        CheckConstraint(
+            "sold_price IS NULL OR sold_price > 0", name="ck_label_sold_price_positive"
+        ),
+    )
+
+
 class NotificationStateRow(Base):
     __tablename__ = "notification_state"
 
@@ -406,12 +445,22 @@ class EvalRun(Base):
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
     started_at: Mapped[datetime] = mapped_column()
     kind: Mapped[str] = mapped_column(String(32))
-    """golden_set / ablation / prompt_ci。"""
+    """golden / ablation。`/evals/ablations` 只看后者。"""
+    subset: Mapped[str | None] = mapped_column(String(32))
+    """smoke / full。**必须参与分组** —— 十条与全量的 precision 分母不同、
+    覆盖的房源不同，串成一条曲线会让 PR 与 merge 的交替看起来像质量波动。
+    NULL = 那次跑的是整个 golden set，或那次运行早于这个概念。"""
     rubric_version: Mapped[str] = mapped_column(String(64))
     """precision@10 按 rubric 版本分组 —— 否则曲线跳变分不清是模型变好还是 rubric 换了。"""
+    criterion_set_version: Mapped[int | None] = mapped_column(Integer)
+    """fit_score 现在由准则算出，不再来自模型 —— 所以 `rubric_version` 只解释得了
+    value_score。改一条准则或重排优先级会让所有 fit_score 平移，归因靠这一列。"""
     git_sha: Mapped[str | None] = mapped_column(String(40))
     variant: Mapped[str | None] = mapped_column(String(64))
     """消融实验的臂：with_baseline / no_baseline / fixed_depth / conflict_driven。"""
+
+    __table_args__ = (Index("ix_eval_run_series", "kind", "subset", "variant", "started_at"),)
+    """门禁每次都按 (kind, subset, variant) 取最近两行 —— 它唯一的查询形状。"""
 
 
 class EvalMetric(Base):
