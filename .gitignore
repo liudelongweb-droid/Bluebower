@@ -53,6 +53,11 @@ data/listings-raw/
 !eval/fixtures/**/*.xls
 !eval/fixtures/**/*.xlsx
 
+# schema 自愈的提案（scripts/repair_vpsr.py 的输出）。**不提交** ——
+# 提案是一次模型输出的快照，落地方式是有人把它读过、搬进 vic_sales.py、开 PR；
+# 把提案本身提交进来会让「已经在仓库里」看起来像「已经采纳」。
+var/
+
 # eval 产物（指标进 Postgres，大文件进 Blob）
 eval/artifacts/
 *.sqlite

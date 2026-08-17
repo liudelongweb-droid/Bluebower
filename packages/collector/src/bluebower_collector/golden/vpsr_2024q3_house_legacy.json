@@ -1,0 +1,25 @@
+{
+  "name": "vpsr_2024q3_house_legacy",
+  "note": "更早一版的排版：单行表头、期间标签写全在一格里、suburb 列叫 Suburb。当前策略也认得它 —— 留在 golden 集里是为了让修复不能靠「只认新格式」蒙混过关。",
+  "property_type": "house",
+  "expected_quarters": ["2024Q1", "2024Q2", "2024Q3"],
+  "expected_suburb_rows": 10,
+  "min_baselines": 28,
+  "spot_checks": [
+    { "suburb": "Abbotsford", "quarter": "2024Q1", "median_price": 1188000 },
+    { "suburb": "Reservoir", "quarter": "2024Q3", "median_price": 880000 }
+  ],
+  "rows": [
+    ["Suburb", "Jan-Mar 2024", "Apr-Jun 2024", "Jul-Sep 2024", "Number of Sales"],
+    ["ABBOTSFORD", "1188000", "1205000", "1222000", "19"],
+    ["BRUNSWICK", "1132000", "1148000", "1165000", "58"],
+    ["CARLTON", "1020000", "1015000", "1032000", "27"],
+    ["COBURG", "1048000", "1062000", "1078000", "81"],
+    ["ESSENDON", "1462000", "1478000", "1496000", "52"],
+    ["FOOTSCRAY", "888000", "899000", "912000", "66"],
+    ["HAWTHORN", "2062000", "2088000", "2115000", "38"],
+    ["NORTHCOTE", "1330000", "1348000", "1365000", "63"],
+    ["PRESTON", "972000", "985000", "998000", "104"],
+    ["RESERVOIR", "858000", "869000", "880000", "147"]
+  ]
+}

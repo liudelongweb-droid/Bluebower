@@ -58,6 +58,40 @@ class ResearchReport(BaseModel):
     """墙钟超时/工具上限触发降级 → 候选转 SCORED_DEGRADED（§3.1.2）。"""
 
 
+class FixtureVerdict(BaseModel):
+    """一个 golden fixture 上的验证结果。§3.2 的「跑 golden fixture 验证」。"""
+
+    fixture: str
+    passed: bool
+    violations: list[str] = Field(default_factory=list)
+
+
+class SchemaRepairProposal(BaseModel):
+    """Acquisition Agent 的 schema 自愈产物。§3.2。
+
+    **这是一个提案，不是一次修复。** 护栏里最重要的一条是「改代码只能开 PR」，
+    所以这个契约刻意**不含**任何落地动作：它带着代码文本、验证结果和失败原因
+    回到调用方，由人决定要不要把它变成一个 commit。
+
+    `accepted` 为真的条件是全部 fixture 都过 —— 包括那些**本来就过**的旧文件。
+    只修新格式而把旧格式改坏，在指标上看不出来（旧文件已经不会再解析一遍了），
+    只有 golden 集能拦住，所以「通过」的定义必须是全过而不是「失败的那个过了」。
+    """
+
+    source: str
+    """哪个数据源的解析逻辑，如 `vpsr`。"""
+    accepted: bool
+    strategy_code: str = ""
+    """模型提交的替换实现。`accepted` 为假时可能是最后一次未通过的尝试，也可能为空。"""
+    summary: str = ""
+    """模型自述改了什么、为什么。给 PR 描述用，不参与判定。"""
+    verification: list[FixtureVerdict] = Field(default_factory=list)
+    tool_calls: int = 0
+    """用掉的工具调用次数。护栏上限见 `bluebower_collector.repair.MAX_TOOL_CALLS`。"""
+    failure: str | None = None
+    """没拿到可用补丁的原因：模型没提交、验证不过、超时、工具预算耗尽。"""
+
+
 class HistoricalComparison(BaseModel):
     """§5.3 个人可比。来自 pgvector 检索你的历史反馈，不是同批候选。"""
 

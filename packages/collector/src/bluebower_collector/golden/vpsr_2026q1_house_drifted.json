@@ -1,0 +1,30 @@
+{
+  "name": "vpsr_2026q1_house_drifted",
+  "note": "漂移样本 —— 当前策略在这一份上失败（suburb 列叫 Locality Name，期间标签写成 'Q1 2026'）。它不在 golden 集里，它是修复循环的输入。修好并经 PR 落地之后，才由人把它加进 golden 集。",
+  "property_type": "house",
+  "expected_quarters": ["2025Q3", "2025Q4", "2026Q1"],
+  "expected_suburb_rows": 12,
+  "min_baselines": 33,
+  "spot_checks": [
+    { "suburb": "Abbotsford", "quarter": "2026Q1", "median_price": 1338000 },
+    { "suburb": "Abbotsford", "quarter": "2025Q3", "median_price": 1295000 },
+    { "suburb": "Reservoir", "quarter": "2026Q1", "median_price": 958000 }
+  ],
+  "rows": [
+    ["Victorian Property Sales Report — Median House Prices by Locality", "", "", "", "", ""],
+    ["Locality Name", "Q1 2026", "Q4 2025", "Q3 2025", "Sales count", "Movement (%)"],
+    ["", "$", "$", "$", "", ""],
+    ["ABBOTSFORD", "1338000", "1310000", "1295000", "18", "3.3"],
+    ["BRUNSWICK", "1268000", "1242000", "1225000", "61", "3.5"],
+    ["CARLTON", "1088000", "1075000", "1058000", "29", "2.8"],
+    ["COBURG", "1182000", "1160000", "1142000", "84", "3.5"],
+    ["ESSENDON", "1618000", "1595000", "1572000", "49", "2.9"],
+    ["FOOTSCRAY", "992000", "975000", "962000", "70", "3.1"],
+    ["HAWTHORN", "2312000", "2275000", "2240000", "36", "3.2"],
+    ["NORTHCOTE", "1478000", "1455000", "", "65", "3.2"],
+    ["PRESTON", "1085000", "1068000", "1055000", "108", "2.8"],
+    ["RESERVOIR", "958000", "942000", "930000", "149", "3.0"],
+    ["THORNBURY", "1329000", "1308000", "1290000", "72", "3.0"],
+    ["YARRAVILLE", "1178000", "1155000", "", "54", "3.5"]
+  ]
+}

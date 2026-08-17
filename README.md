@@ -6,7 +6,7 @@
 
 **Design docs:** [`document/design/`](document/design/) (written in Chinese) · **Status:** runs locally; the Azure manifests under [`infra/`](infra/) have never been applied, so there is no hosted demo yet.
 
-Sections below marked **Planned** are designed and referenced by the code but not implemented. They are labelled rather than omitted because the design doc is the interesting part and the gap is the honest state.
+Where something is designed but not built, this page says so rather than omitting it — the gap between a design and its implementation is more useful stated than hidden.
 
 ---
 
@@ -34,7 +34,7 @@ Most of this system is deterministic code. That is deliberate: an LLM call is no
 |---|---|---|
 | **Deterministic code** | No model | Hard filters, listing diff, price-divergence arithmetic, budget circuit-breaker, metric computation |
 | **Structured call** | One request, one schema-validated response | Triage (does this listing warrant investigation?), valuation scoring |
-| **True agent** | Tools + loop, model decides when to stop | Research (variable-depth investigation), schema self-repair *(planned)* |
+| **True agent** | Tools + loop, model decides when to stop | Research (variable-depth investigation), schema self-repair |
 
 Exactly two components are genuinely agentic. Both are agentic because their termination condition is a judgement the model owns — *"do I now understand this well enough to stop looking?"* — and neither can be expressed as a loop bound.
 
@@ -61,11 +61,19 @@ That is the package layout, drawn by hand and therefore coarse. The **exact** or
 
 Triggered only when signals conflict. Depth varies with the size of the contradiction: a clean listing resolves in two tool calls, an anomalous one may take a dozen. It terminates when it can explain the divergence or concludes further searching will not help.
 
-### Schema self-repair — **planned**
+### Schema self-repair
 
-Victorian Government sales data ships quarterly as spreadsheets whose column layout drifts between releases. The design: when the parser fails validation, a repair agent inspects the new file structure, rewrites the parsing logic, verifies it against golden fixtures, and opens a pull request. It never writes to production directly.
+Victorian Government sales data ships quarterly as spreadsheets whose column layout drifts between releases: the header block grows a row, the suburb column gets renamed, `Oct-Dec 2025` becomes `Q4 2025`. When the parser fails validation, the repair agent reads the new structure, rewrites the parsing logic, and verifies the rewrite before anyone sees it.
 
-What exists today is the deterministic parser it would repair (`packages/collector/vic_sales.py`) and a model route reserved for it in the pricing table. The agent itself is not written.
+Three things make it more than a model writing code:
+
+- **The seam is narrow.** It may replace exactly two functions — locate the header, map columns to quarters. Number cleaning, row iteration, the sanity rules, and the golden checks are trusted code it cannot reach. An agent that can edit its own verification produces a patch that always passes.
+- **Candidate code runs in a subprocess**, under an import allowlist, a stripped environment, and a wall-clock kill. The parent process never executes it — the child returns two data structures, and the parent replays them through the trusted parser.
+- **Passing means every fixture passes**, not just the file that broke. Older layouts are never re-parsed in production, so breaking them is invisible to every other check; the golden set is the only thing standing there.
+
+The output is a proposal — code, a summary, and per-fixture verdicts — written to a file for a human to read. It does not patch the parser and it does not open the PR: `uv run python scripts/repair_vpsr.py --golden` runs the loop against a bundled drifted snapshot and hands you the result.
+
+It has been exercised against that synthetic drift, not yet against a real re-released government file — the next quarterly release is the first honest test.
 
 <!-- TODO: GIF — breaking the fixture, watching the repair agent fix itself -->
 
@@ -86,7 +94,7 @@ The harness, the metrics, and the regression gate are built: `python -m eval.run
 | Valuation (both) | precision@10 | Degenerate — the set is smaller than *k* |
 | Triage | Trigger precision / recall | Not implemented |
 | Notification | Open rate, fatigue rate | Needs delivery (see below) |
-| Schema repair | Recovery success rate | Not implemented |
+| Schema repair | Recovery success rate | Needs real drift events — one synthetic sample is not a rate |
 
 The golden set holds **four** labelled listings. A rank correlation over four points is noise dressed as a metric, and precision@10 with n ≤ k is arithmetically pinned. Publishing either would be worse than publishing nothing, so this table gets filled when the set passes 20 labelled listings — the collection of which is manual, because REA pages have to be saved by a human in a browser.
 
@@ -189,6 +197,7 @@ Useful extras:
 ```bash
 uv run python scripts/parse_rea_saved.py     # parse listing pages saved by hand (local files only)
 uv run python scripts/preview_digest.py      # render the email digest without sending
+uv run python scripts/repair_vpsr.py --golden  # run the schema-repair loop on a drifted snapshot
 uv run python -m eval.run                    # score a run against the golden set
 uv run python -m eval.gate                   # fail on regression against the baseline
 uv run python scripts/export_graph.py --write  # regenerate the orchestrator diagram from code

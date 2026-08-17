@@ -11,8 +11,10 @@
 
 from .agents import (
     Finding,
+    FixtureVerdict,
     HistoricalComparison,
     ResearchReport,
+    SchemaRepairProposal,
     TriageDecision,
     ValuationJudgement,
     ValuationResult,
@@ -105,6 +107,7 @@ __all__ = [
     "Feedback",
     "Finding",
     "FitScore",
+    "FixtureVerdict",
     "HistoricalComparison",
     "Judge",
     "LabelState",
@@ -121,6 +124,7 @@ __all__ = [
     "ProximityCriterion",
     "ResearchReport",
     "ReusePlan",
+    "SchemaRepairProposal",
     "SemanticCriterion",
     "SemanticVerdict",
     "StaleCandidate",
