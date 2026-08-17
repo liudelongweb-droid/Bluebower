@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import logging
 import os
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING
 
 from opentelemetry import trace
@@ -78,3 +80,34 @@ async def init_tracing(
 
 def tracer() -> trace.Tracer:
     return trace.get_tracer(_TRACER_NAME)
+
+
+@asynccontextmanager
+async def traced(
+    pool: asyncpg.Pool,
+    redis: Redis | None = None,
+    *,
+    service_name: str = "bluebower",
+    otlp_endpoint: str | None = None,
+) -> AsyncGenerator[PostgresRedisSpanProcessor]:
+    """一次性任务（scripts/）的 tracing 生命周期。
+
+    ## 为什么需要它
+
+    `shutdown()` 只是**取消 drain 任务**，队列里没写完的 span 直接丢。手工调用方
+    很自然会写成 `try: ... finally: processor.shutdown()`，然后得到一个静默的结果：
+    模型调用发生了、花了钱、span 一条都没落库。实测踩过 —— schema 自愈跑完一整轮
+    8 次工具调用之后，`cost_review` 说「最近 1 天没有带成本的 span」。
+
+    worker 不用这个包装：它在 dispatch 循环里就要 `flush()`（预算熔断读的是落库后
+    的花费），所以那边的 flush 是流程的一部分，不是收尾动作。
+    """
+    processor = await init_tracing(
+        pool, redis, service_name=service_name, otlp_endpoint=otlp_endpoint
+    )
+    try:
+        yield processor
+    finally:
+        # 顺序不能反：先排空队列，再停 drain 任务
+        await processor.flush()
+        processor.shutdown()

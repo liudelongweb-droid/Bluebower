@@ -102,6 +102,10 @@ StaleReason = Literal[
     # 粘进同一个字面量，于是 Literal 里既多了一个假成员，又少了 ttl_expired。
     "criteria_change",
     "ttl_expired",
+    # 显式要求重评（界面上的 Run now / 入队但并不 stale 的房源）。
+    # ⚠️ 不能借用 "ttl_expired"：那会让 candidate_state 上的归因说谎 ——
+    # 「30 天没重评过」与「人点了按钮」在成本复盘时是两件完全不同的事。
+    "forced",
 ]
 
 
@@ -142,7 +146,7 @@ class ReusePlan(BaseModel):
             return cls(
                 reuse_divergence=False,
                 reuse_research=False,
-                reason="new" if never_scored else "ttl_expired",
+                reason="new" if never_scored else "ttl_expired" if ttl_expired else "forced",
                 stale_for_hours=stale_for_hours,
                 force_full=force_full,
             )

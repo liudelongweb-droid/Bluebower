@@ -29,7 +29,7 @@ from .cost import (
 )
 from .pricing import ROUTES, ModelRoute, UnitPrice, compute_cost_usd, unit_price
 from .processor import PostgresRedisSpanProcessor
-from .setup import init_tracing, tracer
+from .setup import init_tracing, traced, tracer
 from .spans import candidate_span, node_span, tool_span
 
 __all__ = [
@@ -54,6 +54,7 @@ __all__ = [
     "node_span",
     "review_cost",
     "tool_span",
+    "traced",
     "tracer",
     "unit_price",
     "waste_signals",

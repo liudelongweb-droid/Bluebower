@@ -27,14 +27,18 @@ from __future__ import annotations
 import argparse
 import asyncio
 import logging
+import os
 import sys
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
 from anthropic import AsyncAnthropic
 from bluebower_collector import DriftSample, drift_sample, repair_vpsr, sample_from_file
 from bluebower_contracts import PropertyType, SchemaRepairProposal
-from bluebower_telemetry import InstrumentedAnthropic
+from bluebower_memory import create_pool
+from bluebower_telemetry import InstrumentedAnthropic, traced
 
 try:
     from dotenv import load_dotenv
@@ -62,27 +66,31 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-async def _tracing() -> tuple[object, object] | None:
+@asynccontextmanager
+async def _traced(service_name: str) -> AsyncGenerator[None]:
     """有 Postgres 就把 span 落库，没有就算了。
 
     成本核算是好事，但不该成为「数据源格式变了要不要修」的前置条件。
-    """
-    import os
 
+    ⚠️ 用 `telemetry.traced` 而不是自己 `init_tracing` + `shutdown()`：
+    `shutdown()` 只取消 drain 任务，队列里没写完的 span 会被丢掉 —— 第一次真跑
+    这个脚本时就是这样，8 次工具调用花的钱一条都没落库。
+    """
     url = os.environ.get("DATABASE_URL", "")
     if not url:
-        return None
+        yield
+        return
     try:
-        from bluebower_memory import create_pool
-        from bluebower_telemetry import init_tracing
-
         pool = await create_pool(url)
-        processor = await init_tracing(pool, None, service_name="bluebower-repair")
-    # 捕获 Exception 而不是具体类型：落不了 span 不该让修复跑不起来
-    except Exception as exc:
+    except Exception as exc:  # 落不了 span 不该让修复跑不起来
         log.warning("span 未落库（%s）—— 这次修复的成本不会被记账", exc)
-        return None
-    return processor, pool
+        yield
+        return
+    try:
+        async with traced(pool, service_name=service_name):
+            yield
+    finally:
+        await pool.close()
 
 
 def write_proposal(proposal: SchemaRepairProposal, out_dir: Path, sample_name: str) -> Path:
@@ -136,15 +144,9 @@ async def main() -> int:
     for violation in sample.violations:
         log.info("  · %s", violation)
 
-    tracing = await _tracing()
-    client = InstrumentedAnthropic(AsyncAnthropic())
-    try:
+    async with _traced("bluebower-repair"):
+        client = InstrumentedAnthropic(AsyncAnthropic())
         proposal = await repair_vpsr(client=client, sample=sample)
-    finally:
-        if tracing is not None:
-            processor, pool = tracing
-            processor.shutdown()  # type: ignore[attr-defined]
-            await pool.close()  # type: ignore[attr-defined]
 
     for verdict in proposal.verification:
         log.info(

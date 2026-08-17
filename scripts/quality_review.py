@@ -32,7 +32,7 @@ from anthropic import AsyncAnthropic
 from bluebower_contracts import QualityReview
 from bluebower_curator import ReviewInput, metric_deltas, review_quality
 from bluebower_memory import create_pool
-from bluebower_telemetry import InstrumentedAnthropic
+from bluebower_telemetry import InstrumentedAnthropic, traced
 
 try:
     from dotenv import load_dotenv
@@ -189,8 +189,14 @@ async def main() -> int:
         log.info("--dry：不调用模型")
         return 0
 
-    client = InstrumentedAnthropic(AsyncAnthropic())
-    review = await review_quality(material, client=client)
+    # 样本足够时这里会真的调模型 —— 那次调用的花费同样要落库（§6.1）。
+    pool = await create_pool(os.environ["DATABASE_URL"])
+    try:
+        async with traced(pool, service_name="bluebower-quality-review"):
+            client = InstrumentedAnthropic(AsyncAnthropic())
+            review = await review_quality(material, client=client)
+    finally:
+        await pool.close()
     log.info("verdict=%s cause=%s", review.verdict, review.suspected_cause)
     log.info("%s", review.diagnosis)
 

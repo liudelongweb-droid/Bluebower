@@ -34,6 +34,7 @@ from bluebower_telemetry import (
     NodeCost,
     aggregate_spans,
     review_cost,
+    traced,
     waste_signals,
 )
 
@@ -144,8 +145,15 @@ async def main() -> int:
         log.info("--dry：不调用模型")
         return 0
 
-    client = InstrumentedAnthropic(AsyncAnthropic())
-    review = await review_cost(nodes, client=client)
+    # 这个 agent 自己的花费也要进同一张表 —— §6.1 说 trace 同时承担计量，
+    # 而一个「分析成本」的 agent 不记自己的成本，正好是那句话最可笑的反例。
+    pool = await create_pool(os.environ["DATABASE_URL"])
+    try:
+        async with traced(pool, service_name="bluebower-cost-review"):
+            client = InstrumentedAnthropic(AsyncAnthropic())
+            review = await review_cost(nodes, client=client)
+    finally:
+        await pool.close()
     if review.note:
         log.info("%s", review.note)
     for proposal in review.proposals:

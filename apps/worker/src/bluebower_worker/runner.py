@@ -26,6 +26,7 @@ from bluebower_contracts import (
     CriterionAssessment,
     CriterionSet,
     Lane,
+    ReusePlan,
     StaleCandidate,
     TerminalState,
     UserPreference,
@@ -99,10 +100,11 @@ class Orchestrator:
         self._backfill_limit = backfill_limit
         self._zones = zones
         self._routes_api_key = routes_api_key
-        self._ablation = ablation or Ablation()
-        """消融臂。默认 baseline —— 也就是说不传它时行为与此前逐字节相同。"""
         """学区索引由装配层加载（数据文件不进版本库）。为 None 时 within_zone
         准则记 `UNKNOWN` —— 缺一份可选数据不该让整轮跑不起来。"""
+
+        self._ablation = ablation or Ablation()
+        """消融臂。默认 baseline —— 也就是说不传它时行为与此前逐字节相同。"""
 
     async def run_once(self, run_id: str | None = None) -> RunReport:
         run_id = run_id or f"run_{datetime.now(UTC):%Y%m%dT%H%M%S}_{uuid.uuid4().hex[:6]}"
@@ -233,9 +235,37 @@ class Orchestrator:
             queued_ids.add(item.listing_id)
             await self._queue.ack(item)
 
-        for candidate in stale:
-            if candidate.listing_id in queued_ids:
-                object.__setattr__(candidate, "lane", Lane.INCREMENTAL)
+        by_id = {candidate.listing_id: candidate for candidate in stale}
+        for listing_id in queued_ids:
+            existing = by_id.get(listing_id)
+            if existing is not None:
+                object.__setattr__(existing, "lane", Lane.INCREMENTAL)
+                continue
+            # ⚠️ **入队但不 stale 的房源此前被静默丢掉。** consume + ack 之后没有
+            # 任何地方把它变成候选，于是界面上的「Run now」对一套没变过的房源是
+            # 空操作：接口回 `enqueued: 1`，worker 报「没有候选」，两边都不报错。
+            #
+            # 入队是一个**显式请求**，比失效查询的推断更强 —— 有人（或 API）说了
+            # 「现在重评这一套」。`force_full` 正是为此存在（契约里它一直没有调用方），
+            # 而完整重评是对的：显式要求重评时能省的那点复用，抵不上「按了按钮却
+            # 拿到一份复用了旧调研的分数」带来的困惑。
+            stale.append(
+                StaleCandidate(
+                    listing_id=listing_id,
+                    lane=Lane.INCREMENTAL,
+                    plan=ReusePlan.from_staleness(
+                        never_scored=False,
+                        listing_stale=False,
+                        pref_stale=False,
+                        baseline_stale=False,
+                        rubric_stale=False,
+                        criteria_stale=False,
+                        ttl_expired=False,
+                        stale_for_hours=0.0,
+                        force_full=True,
+                    ),
+                )
+            )
         return stale
 
     # ══════════════════════════════════════════════ ❹
