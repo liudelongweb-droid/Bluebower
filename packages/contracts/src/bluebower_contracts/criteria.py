@@ -36,6 +36,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, model_validator
 
+from ._schema import SERIALIZED_DEFAULTS_REQUIRED
 from .rationale import MIN_EVIDENCE_CHARS, rationale_complaint
 
 
@@ -110,6 +111,8 @@ class WeightSource(StrEnum):
 
 class _Base(BaseModel):
     """所有准则共有的部分。"""
+
+    model_config = SERIALIZED_DEFAULTS_REQUIRED
 
     key: str
     """稳定标识，跨版本不变。权重、判定、成对比较全都按它关联。"""
@@ -339,6 +342,10 @@ class CriterionProposal(BaseModel):
     只能幻觉 —— 而它会照样输出一个看起来合理的判定。
     """
 
+    # ⚠️ 只改序列化方向的 schema，模型那条路走的是**校验**方向的 schema
+    # （`output_format=CriterionProposal`），完全不受影响。
+    model_config = SERIALIZED_DEFAULTS_REQUIRED
+
     original_text: str
     """用户原话。**允许中文** —— 它不进 prompt，只用于向用户回显「你写的是这句」。"""
     criterion: Criterion | None = None
@@ -456,6 +463,8 @@ def aggregate_fit(assessments: list[CriterionAssessment], weights: dict[str, flo
 class CriterionSet(BaseModel):
     """一个用户在某一时刻的全部准则。版本化 —— 心情变了就改准则、bump 版本，
     历史 eval 曲线原样保留（`eval_run.rubric_version` 正是为此存在）。"""
+
+    model_config = SERIALIZED_DEFAULTS_REQUIRED
 
     version: int
     changed_at: datetime

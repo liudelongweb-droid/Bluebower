@@ -2,18 +2,71 @@
  * §9.3 约束 4：**API 层框架无关** —— 纯 fetch 函数 + TanStack Query hooks，
  * 不引入任何路由/框架 API。
  *
- * 类型来源：`npm run gen:api` 用 openapi-typescript 从 FastAPI 的 OpenAPI schema
- * 生成 `api-schema.d.ts`。于是前端类型与 agent 契约同源 —— 一处定义，三处复用。
+ * ## 类型来源
+ *
+ *     uv run python scripts/export_openapi.py   # FastAPI → apps/web/openapi.json
+ *     npm run gen:api                           # → src/lib/api-schema.d.ts
+ *
+ * 「一处定义，三处复用」此前只有两处是真的：这个文件的读模型全是手写的，
+ * `paths` 是 `Record<string, unknown>`，而 `gen:api` 指着一个跑起来的服务
+ * （所以从没跑过）。现在导出这一步不连数据库，两条命令就能重来一遍，
+ * CI 也会检查 `openapi.json` 是不是最新的。
+ *
+ * 下面的接口仍然手写 —— 理由与一致性怎么保证，见 `ContractsInSync`。
  */
 
 import createClient from "openapi-fetch";
 import { config } from "../config";
+import type { components, paths } from "./api-schema";
 
-// 生成的 schema 尚未存在时用宽松类型占位；跑过 gen:api 后换成:
-//   import type { paths } from "./api-schema";
-//   export const client = createClient<paths>({ baseUrl: config.apiBaseUrl });
-type Paths = Record<string, unknown>;
-export const client = createClient<Paths>({ baseUrl: config.apiBaseUrl });
+export const client = createClient<paths>({ baseUrl: config.apiBaseUrl });
+
+type Schema<K extends keyof components["schemas"]> = components["schemas"][K];
+
+/**
+ * 两个类型是否**严格相同**（不只是互相可赋值）。
+ *
+ * 条件类型的推迟求值让编译器逐字段比较两个签名 —— 可选性、null、字面量联合
+ * 的差异都算不同。互相 `extends` 的写法做不到这一点：`{a: string}` 与
+ * `{a: string; b?: number}` 在那种写法下会被判为相同。
+ */
+type Equals<A, B> =
+  (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
+
+type AssertTrue<T extends true> = T;
+
+/**
+ * 手写读模型 ⇄ 生成 schema 的一致性断言。**这就是「一处定义，三处复用」在
+ * 前端这一侧的落点。**
+ *
+ * ## 为什么不干脆用生成的类型替换手写接口
+ *
+ * 因为下面那些注释比类型本身值钱：「`asking_price` 是区间的中值」「`label_state`
+ * 由服务端算，因为它依赖当前偏好版本」——那是读代码的人真正需要的东西，而生成的
+ * `.d.ts` 只搬得动 Python docstring，搬不动这些前端侧的约定。
+ *
+ * 于是折中：手写接口留着当文档，一致性交给编译器。后端改了字段而前端没跟，
+ * 这里就是一次 `npm run typecheck` 失败 —— 而那正好是 CI 里跑的东西。
+ *
+ * 重新生成：`uv run python scripts/export_openapi.py && npm run gen:api`。
+ */
+export type ContractsInSync = [
+  AssertTrue<Equals<ListingCard, Schema<"ListingCard">>>,
+  AssertTrue<Equals<AssessmentRow, Schema<"AssessmentRow">>>,
+  AssertTrue<Equals<ListingLabel, Schema<"ListingLabel">>>,
+  AssertTrue<Equals<CriterionSet, Schema<"CriterionSet">>>,
+  AssertTrue<Equals<CriterionProposal, Schema<"CriterionProposal">>>,
+  AssertTrue<Equals<ThresholdCriterion, Schema<"ThresholdCriterion">>>,
+  AssertTrue<Equals<ProximityCriterion, Schema<"ProximityCriterion">>>,
+  AssertTrue<Equals<WithinZoneCriterion, Schema<"WithinZoneCriterion">>>,
+  AssertTrue<Equals<ZoneQualityCriterion, Schema<"ZoneQualityCriterion">>>,
+  AssertTrue<Equals<SemanticCriterion, Schema<"SemanticCriterion">>>,
+  AssertTrue<Equals<ZoneCatalog, Schema<"ZoneCatalog">>>,
+  AssertTrue<Equals<MetricPoint, Schema<"MetricPoint">>>,
+  AssertTrue<Equals<AblationRow, Schema<"AblationRow">>>,
+  AssertTrue<Equals<CostSummary, Schema<"CostSummary">>>,
+  AssertTrue<Equals<RunSummary, Schema<"RunSummary">>>,
+];
 
 // ─────────────────────────────────────────────── 读模型（与后端 response_model 对应）
 export interface ListingCard {
@@ -83,6 +136,17 @@ export interface ListingCard {
     | "awaiting_price"
     | "verified"
     | "unverifiable";
+
+  /**
+   * 最近一次反馈的判定。与上面的 `label_*` 是**两条不同的回路**：标签是 eval 的
+   * 地面真相、永远不回流进分数；反馈是偏好信号，将来经 §5.6 的检索影响下一轮评分。
+   *
+   * `feedback` 表是追加式的，同一套房可以先 skipped 后 liked —— 这里是最近那一条。
+   */
+  feedback_verdict: "liked" | "skipped" | null;
+  /** 那句话本身就是 embedding 的输入，所以它比 verdict 值钱。 */
+  feedback_reason: string | null;
+  feedback_at: string | null;
 }
 
 export interface AssessmentRow {
@@ -107,11 +171,19 @@ export interface AssessmentRow {
  * `ideal_minutes`、`dataset`。此前没出事只是因为 PUT 用 `{...c}` 整体回传，
  * 漏声明的字段被原样带了回去 —— 一旦开始逐字段构造对象，漏一个就是丢一个。
  */
+/**
+ * 权重从哪来。**不是 `string`** —— 三个取值各自对应一种推导方式，而看板要按它
+ * 决定「这个数字可不可信」：`market_prior` 是占位先验（谁都没排过序），
+ * 另外两个才是你自己的输入。写成 `string` 时这个判别只能靠字符串比较，
+ * 拼错了不会报错。
+ */
+export type WeightSource = "market_prior" | "user_ranking" | "pairwise";
+
 interface CriterionBase {
   key: string;
   label: string;
   weight: number;
-  weight_source: string;
+  weight_source: WeightSource;
   weight_rationale: string | null;
   veto: boolean;
 }
@@ -317,6 +389,13 @@ export const api = {
     return res.json() as Promise<{ run_id: string; enqueued: number }>;
   },
 
+  /**
+   * §5.5 的反馈回路。**追加，不是覆盖** —— 改主意会写一条新记录，
+   * 旧的留在表里，因为 §5.6 的检索要的是你拒绝过的**所有**理由。
+   *
+   * `reason` 是这条路上真正值钱的部分：一个 skipped 只说明这套不行，
+   * 「太靠主干道」能匹配到下一套临街的房子。
+   */
   submitFeedback: async (
     listingId: string,
     verdict: "liked" | "skipped",

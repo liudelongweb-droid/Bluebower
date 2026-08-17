@@ -1,0 +1,2466 @@
+{
+  "components": {
+    "schemas": {
+      "AblationRow": {
+        "description": "§7 消融实验 —— **简历上最有价值的数字**，也是「证明它是 agent」最强的证据。\n\n三组对照：\n  · 有/无维州政府市场基线数据\n  · 有/无检索式历史反馈上下文\n  · Research Agent 固定深度 vs 冲突驱动深度  ← 最能说明 agent 属性",
+        "properties": {
+          "avg_cost_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Cost Usd"
+          },
+          "avg_research_calls": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Research Calls"
+          },
+          "precision_at_10_fit": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Precision At 10 Fit"
+          },
+          "precision_at_10_value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Precision At 10 Value"
+          },
+          "spearman": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spearman"
+          },
+          "variant": {
+            "title": "Variant",
+            "type": "string"
+          }
+        },
+        "required": [
+          "variant",
+          "precision_at_10_fit",
+          "precision_at_10_value",
+          "spearman",
+          "avg_cost_usd",
+          "avg_research_calls"
+        ],
+        "title": "AblationRow",
+        "type": "object"
+      },
+      "AssessmentRow": {
+        "description": "单条准则的判定 —— **fit_score 的可追溯性全在这里**。\n\n看板只显示 84.7 是不够的：那个数字是加权和，而用户要问的是「哪条准则拉高了、\n哪条拖后腿、哪条根本没判出来」。`evidence` 是模型与代码写下的具体依据\n（\"falls within Balwyn High School (2026 boundary)\"），不是分类标签。",
+        "properties": {
+          "criterion_key": {
+            "title": "Criterion Key",
+            "type": "string"
+          },
+          "evidence": {
+            "title": "Evidence",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Score"
+          },
+          "verdict": {
+            "$ref": "#/components/schemas/Verdict"
+          },
+          "weight": {
+            "title": "Weight",
+            "type": "number"
+          }
+        },
+        "required": [
+          "criterion_key",
+          "verdict",
+          "score",
+          "evidence",
+          "weight",
+          "label"
+        ],
+        "title": "AssessmentRow",
+        "type": "object"
+      },
+      "CostSummary": {
+        "properties": {
+          "cache_hit_ratio": {
+            "title": "Cache Hit Ratio",
+            "type": "number"
+          },
+          "cache_read_tokens": {
+            "title": "Cache Read Tokens",
+            "type": "integer"
+          },
+          "candidates": {
+            "title": "Candidates",
+            "type": "integer"
+          },
+          "cost_usd": {
+            "title": "Cost Usd",
+            "type": "number"
+          },
+          "input_tokens": {
+            "title": "Input Tokens",
+            "type": "integer"
+          },
+          "output_tokens": {
+            "title": "Output Tokens",
+            "type": "integer"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "cost_usd",
+          "input_tokens",
+          "output_tokens",
+          "cache_read_tokens",
+          "cache_hit_ratio",
+          "candidates"
+        ],
+        "title": "CostSummary",
+        "type": "object"
+      },
+      "CriteriaUpdate": {
+        "description": "整集替换。**不做逐条 PATCH**：准则之间的权重是相对的，改一条就改变了\n所有条的相对影响，逐条更新会让中间态出现「权重和不为 1」的不一致版本。\n\n**列表顺序就是优先级排序。** 见 `update_criteria`。",
+        "properties": {
+          "criteria": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Criteria",
+            "type": "array"
+          }
+        },
+        "required": [
+          "criteria"
+        ],
+        "title": "CriteriaUpdate",
+        "type": "object"
+      },
+      "CriterionProposal": {
+        "description": "模型对一句自由输入的解构结果。\n\n自由输入框是**入口，不是终点**：模型的第一职责是尝试把它提升成结构化准则\n（「想离我爸妈家近一点」→ `proximity`，反问地址与可接受时长），只有确实无法\n结构化、但房源文本里有依据的，才落成 `semantic`。\n\n⚠️ **`criterion` 为空、只给 `rejection_reason` 是一等公民路径，不是异常。**\n模型必须能说「这条我判不了」。种子数据里那条「高压线 200m 内」就是教训：\n没有能对齐到房源坐标的公开高压线走廊数据，中介也绝不会写进描述，模型对它\n只能幻觉 —— 而它会照样输出一个看起来合理的判定。",
+        "properties": {
+          "criterion": {
+            "anyOf": [
+              {
+                "discriminator": {
+                  "mapping": {
+                    "proximity": "#/components/schemas/ProximityCriterion",
+                    "semantic": "#/components/schemas/SemanticCriterion",
+                    "threshold": "#/components/schemas/ThresholdCriterion",
+                    "within_zone": "#/components/schemas/WithinZoneCriterion",
+                    "zone_quality": "#/components/schemas/ZoneQualityCriterion"
+                  },
+                  "propertyName": "kind"
+                },
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ThresholdCriterion"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ProximityCriterion"
+                  },
+                  {
+                    "$ref": "#/components/schemas/WithinZoneCriterion"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ZoneQualityCriterion"
+                  },
+                  {
+                    "$ref": "#/components/schemas/SemanticCriterion"
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Criterion"
+          },
+          "original_text": {
+            "title": "Original Text",
+            "type": "string"
+          },
+          "rejection_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rejection Reason"
+          }
+        },
+        "required": [
+          "original_text",
+          "criterion",
+          "rejection_reason"
+        ],
+        "title": "CriterionProposal",
+        "type": "object"
+      },
+      "CriterionSet": {
+        "description": "一个用户在某一时刻的全部准则。版本化 —— 心情变了就改准则、bump 版本，\n历史 eval 曲线原样保留（`eval_run.rubric_version` 正是为此存在）。",
+        "properties": {
+          "changed_at": {
+            "format": "date-time",
+            "title": "Changed At",
+            "type": "string"
+          },
+          "criteria": {
+            "items": {
+              "discriminator": {
+                "mapping": {
+                  "proximity": "#/components/schemas/ProximityCriterion",
+                  "semantic": "#/components/schemas/SemanticCriterion",
+                  "threshold": "#/components/schemas/ThresholdCriterion",
+                  "within_zone": "#/components/schemas/WithinZoneCriterion",
+                  "zone_quality": "#/components/schemas/ZoneQualityCriterion"
+                },
+                "propertyName": "kind"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/ThresholdCriterion"
+                },
+                {
+                  "$ref": "#/components/schemas/ProximityCriterion"
+                },
+                {
+                  "$ref": "#/components/schemas/WithinZoneCriterion"
+                },
+                {
+                  "$ref": "#/components/schemas/ZoneQualityCriterion"
+                },
+                {
+                  "$ref": "#/components/schemas/SemanticCriterion"
+                }
+              ]
+            },
+            "title": "Criteria",
+            "type": "array"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "changed_at",
+          "criteria"
+        ],
+        "title": "CriterionSet",
+        "type": "object"
+      },
+      "Feedback": {
+        "description": "§5.5 自然语言反馈闭环。也是 §5.6 方案 C 的 embedding 输入。",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "listing_id": {
+            "title": "Listing Id",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "verdict": {
+            "enum": [
+              "liked",
+              "skipped"
+            ],
+            "title": "Verdict",
+            "type": "string"
+          }
+        },
+        "required": [
+          "listing_id",
+          "verdict",
+          "created_at"
+        ],
+        "title": "Feedback",
+        "type": "object"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "title": "Detail",
+            "type": "array"
+          }
+        },
+        "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "LabelState": {
+        "description": "卡片上显示的评定状态。**由服务端算**，不在前端镜像一份 ——\n它依赖「当前偏好版本」，而那是服务端才有的事实。",
+        "enum": [
+          "unlabelled",
+          "current",
+          "stale"
+        ],
+        "title": "LabelState",
+        "type": "string"
+      },
+      "LabelUpdate": {
+        "description": "卡片上提交的标签。两个字段都可为空 —— 只填 fit、或房子卖了之后只补\n`sold_price`，都是正常路径。",
+        "properties": {
+          "fit": {
+            "anyOf": [
+              {
+                "maximum": 10.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fit"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "sold_price": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sold Price"
+          }
+        },
+        "title": "LabelUpdate",
+        "type": "object"
+      },
+      "ListingCard": {
+        "description": "看板一行。刻意不是 NormalizedListing —— 它是**读模型**，\n把领域表与评分表 join 后的投影，含前端要展示的三源价格对比。",
+        "properties": {
+          "address": {
+            "title": "Address",
+            "type": "string"
+          },
+          "asking_price": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asking Price"
+          },
+          "asking_vs_median_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asking Vs Median Pct"
+          },
+          "baths": {
+            "title": "Baths",
+            "type": "number"
+          },
+          "beds": {
+            "title": "Beds",
+            "type": "integer"
+          },
+          "confidence": {
+            "title": "Confidence",
+            "type": "string"
+          },
+          "days_on_market": {
+            "title": "Days On Market",
+            "type": "integer"
+          },
+          "domain_avm_estimate": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Domain Avm Estimate"
+          },
+          "feedback_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Feedback At"
+          },
+          "feedback_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Feedback Reason"
+          },
+          "feedback_verdict": {
+            "anyOf": [
+              {
+                "enum": [
+                  "liked",
+                  "skipped"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Feedback Verdict"
+          },
+          "fit_rationale": {
+            "title": "Fit Rationale",
+            "type": "string"
+          },
+          "fit_score": {
+            "title": "Fit Score",
+            "type": "number"
+          },
+          "floorplan_templates": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Floorplan Templates",
+            "type": "array"
+          },
+          "image_templates": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Image Templates",
+            "type": "array"
+          },
+          "label_fit": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label Fit"
+          },
+          "label_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label Note"
+          },
+          "label_sold_price": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label Sold Price"
+          },
+          "label_state": {
+            "$ref": "#/components/schemas/LabelState"
+          },
+          "listing_id": {
+            "title": "Listing Id",
+            "type": "string"
+          },
+          "preference_version": {
+            "title": "Preference Version",
+            "type": "integer"
+          },
+          "price_guide_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price Guide Text"
+          },
+          "price_high": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price High"
+          },
+          "price_low": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price Low"
+          },
+          "property_type": {
+            "title": "Property Type",
+            "type": "string"
+          },
+          "red_flags": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Red Flags",
+            "type": "array"
+          },
+          "research_degraded": {
+            "title": "Research Degraded",
+            "type": "boolean"
+          },
+          "rubric_version": {
+            "title": "Rubric Version",
+            "type": "string"
+          },
+          "scored_at": {
+            "title": "Scored At",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "suburb": {
+            "title": "Suburb",
+            "type": "string"
+          },
+          "value_rationale": {
+            "title": "Value Rationale",
+            "type": "string"
+          },
+          "value_score": {
+            "title": "Value Score",
+            "type": "number"
+          },
+          "value_state": {
+            "$ref": "#/components/schemas/ValueState"
+          },
+          "vic_median_price": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vic Median Price"
+          }
+        },
+        "required": [
+          "listing_id",
+          "address",
+          "suburb",
+          "beds",
+          "baths",
+          "property_type",
+          "status",
+          "asking_price",
+          "price_guide_text",
+          "price_low",
+          "price_high",
+          "image_templates",
+          "floorplan_templates",
+          "fit_score",
+          "value_score",
+          "fit_rationale",
+          "value_rationale",
+          "red_flags",
+          "confidence",
+          "research_degraded",
+          "vic_median_price",
+          "domain_avm_estimate",
+          "asking_vs_median_pct",
+          "scored_at",
+          "preference_version",
+          "rubric_version",
+          "days_on_market",
+          "label_fit",
+          "label_sold_price",
+          "label_note",
+          "label_state",
+          "value_state",
+          "feedback_verdict",
+          "feedback_reason",
+          "feedback_at"
+        ],
+        "title": "ListingCard",
+        "type": "object"
+      },
+      "ListingLabel": {
+        "description": "一套房源上的人工标签。每套至多一条（覆盖式更新，不做历史）。\n\n**不做 append-only**：这里记的是「你现在怎么看这套房子」，不是一条需要\n审计的决策流水。真要回溯，`labelled_at` 与两个版本号已经说明了它属于哪个\n时期；保留历次修改只会让「当前标签是哪条」变成一个需要查询的问题。",
+        "properties": {
+          "criterion_set_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Criterion Set Version"
+          },
+          "fit": {
+            "anyOf": [
+              {
+                "maximum": 10.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fit"
+          },
+          "labelled_at": {
+            "format": "date-time",
+            "title": "Labelled At",
+            "type": "string"
+          },
+          "listing_id": {
+            "title": "Listing Id",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "preference_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preference Version"
+          },
+          "sold_price": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sold Price"
+          }
+        },
+        "required": [
+          "listing_id",
+          "fit",
+          "sold_price",
+          "note",
+          "labelled_at",
+          "preference_version",
+          "criterion_set_version"
+        ],
+        "title": "ListingLabel",
+        "type": "object"
+      },
+      "MetricPoint": {
+        "properties": {
+          "criterion_set_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Criterion Set Version"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "rubric_version": {
+            "title": "Rubric Version",
+            "type": "string"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "integer"
+          },
+          "started_at": {
+            "title": "Started At",
+            "type": "string"
+          },
+          "subset": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subset"
+          },
+          "value": {
+            "title": "Value",
+            "type": "number"
+          },
+          "variant": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Variant"
+          }
+        },
+        "required": [
+          "run_id",
+          "started_at",
+          "rubric_version",
+          "criterion_set_version",
+          "subset",
+          "variant",
+          "name",
+          "value"
+        ],
+        "title": "MetricPoint",
+        "type": "object"
+      },
+      "PreferenceUpdate": {
+        "properties": {
+          "payload": {
+            "additionalProperties": true,
+            "title": "Payload",
+            "type": "object"
+          }
+        },
+        "required": [
+          "payload"
+        ],
+        "title": "PreferenceUpdate",
+        "type": "object"
+      },
+      "PreferenceVersionInfo": {
+        "properties": {
+          "changed_at": {
+            "title": "Changed At",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          },
+          "will_trigger_backfill": {
+            "title": "Will Trigger Backfill",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "version",
+          "changed_at",
+          "will_trigger_backfill"
+        ],
+        "title": "PreferenceVersionInfo",
+        "type": "object"
+      },
+      "PropertyType": {
+        "enum": [
+          "house",
+          "unit",
+          "townhouse",
+          "land"
+        ],
+        "title": "PropertyType",
+        "type": "string"
+      },
+      "ProposeRequest": {
+        "properties": {
+          "text": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "ProposeRequest",
+        "type": "object"
+      },
+      "ProximityCriterion": {
+        "description": "到某个地点的**旅行时间**，不是直线距离。\n\n⚠️ 直线距离不能代替路由。实测候选集里 Balwyn North 与 Malvern East 到同一\n目的地的直线距离几乎相同（全距 1.42km，CV 4.1%）—— 它们落在以目的地为圆心的\n同一个等距圆环上。但两地路网完全不同（Eastern Fwy vs Monash/Toorak Rd），\n实际驾车时间的差异远大于直线距离所暗示的。用直线距离会把这条准则误判成\n「无区分度」而降权到 0。\n\n多个目的地（公司 + 父母家）是**多条独立准则、各有权重**，不是一条准则塞两个点。",
+        "properties": {
+          "depart_at": {
+            "default": "08:00",
+            "title": "Depart At",
+            "type": "string"
+          },
+          "destination_label": {
+            "title": "Destination Label",
+            "type": "string"
+          },
+          "destination_lat": {
+            "title": "Destination Lat",
+            "type": "number"
+          },
+          "destination_lon": {
+            "title": "Destination Lon",
+            "type": "number"
+          },
+          "from_destination": {
+            "default": false,
+            "title": "From Destination",
+            "type": "boolean"
+          },
+          "ideal_minutes": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ideal Minutes"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "kind": {
+            "const": "proximity",
+            "default": "proximity",
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "max_minutes": {
+            "title": "Max Minutes",
+            "type": "number"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/TravelMode",
+            "default": "driving"
+          },
+          "veto": {
+            "default": false,
+            "title": "Veto",
+            "type": "boolean"
+          },
+          "weekday": {
+            "default": true,
+            "title": "Weekday",
+            "type": "boolean"
+          },
+          "weight": {
+            "default": 0.0,
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Weight",
+            "type": "number"
+          },
+          "weight_rationale": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight Rationale"
+          },
+          "weight_source": {
+            "$ref": "#/components/schemas/WeightSource",
+            "default": "market_prior"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "weight",
+          "weight_source",
+          "weight_rationale",
+          "veto",
+          "kind",
+          "destination_label",
+          "destination_lat",
+          "destination_lon",
+          "mode",
+          "weekday",
+          "depart_at",
+          "from_destination",
+          "max_minutes",
+          "ideal_minutes"
+        ],
+        "title": "ProximityCriterion",
+        "type": "object"
+      },
+      "RunSummary": {
+        "properties": {
+          "cost_usd": {
+            "title": "Cost Usd",
+            "type": "number"
+          },
+          "deferred_budget": {
+            "title": "Deferred Budget",
+            "type": "integer"
+          },
+          "degraded": {
+            "title": "Degraded",
+            "type": "integer"
+          },
+          "langfuse_hint": {
+            "title": "Langfuse Hint",
+            "type": "string"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "scored": {
+            "title": "Scored",
+            "type": "integer"
+          },
+          "started_at": {
+            "title": "Started At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "started_at",
+          "cost_usd",
+          "scored",
+          "degraded",
+          "deferred_budget",
+          "langfuse_hint"
+        ],
+        "title": "RunSummary",
+        "type": "object"
+      },
+      "SemanticCriterion": {
+        "description": "只能从非结构化文本读出来的性质。**唯一由模型判定的类型。**\n\n要求模型输出三值而非分数：它判「这套房子的描述是否支持这条陈述」，\n不判「这值几分」。分数由 `aggregate_fit` 用权重算 —— 模型解释数字，不计算数字。",
+        "properties": {
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "kind": {
+            "const": "semantic",
+            "default": "semantic",
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "veto": {
+            "default": false,
+            "title": "Veto",
+            "type": "boolean"
+          },
+          "weight": {
+            "default": 0.0,
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Weight",
+            "type": "number"
+          },
+          "weight_rationale": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight Rationale"
+          },
+          "weight_source": {
+            "$ref": "#/components/schemas/WeightSource",
+            "default": "market_prior"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "weight",
+          "weight_source",
+          "weight_rationale",
+          "veto",
+          "kind",
+          "description"
+        ],
+        "title": "SemanticCriterion",
+        "type": "object"
+      },
+      "ThresholdCriterion": {
+        "description": "数值阈值。**软的** —— 门槛之上仍然越好越加分。\n\n`floor` / `ceiling` 划出可接受区间，`ideal` 是满分点。三者的相对位置自然\n表达了方向：土地 `floor=380, ideal=700`（越大越好），通勤\n`ceiling=40, ideal=25`（越小越好）。`ideal` 留空则退化为二值判定。",
+        "properties": {
+          "ceiling": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ceiling"
+          },
+          "field": {
+            "title": "Field",
+            "type": "string"
+          },
+          "floor": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Floor"
+          },
+          "ideal": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ideal"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "kind": {
+            "const": "threshold",
+            "default": "threshold",
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "veto": {
+            "default": false,
+            "title": "Veto",
+            "type": "boolean"
+          },
+          "weight": {
+            "default": 0.0,
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Weight",
+            "type": "number"
+          },
+          "weight_rationale": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight Rationale"
+          },
+          "weight_source": {
+            "$ref": "#/components/schemas/WeightSource",
+            "default": "market_prior"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "weight",
+          "weight_source",
+          "weight_rationale",
+          "veto",
+          "kind",
+          "field",
+          "floor",
+          "ceiling",
+          "ideal"
+        ],
+        "title": "ThresholdCriterion",
+        "type": "object"
+      },
+      "TravelMode": {
+        "enum": [
+          "driving",
+          "transit",
+          "walking",
+          "cycling"
+        ],
+        "title": "TravelMode",
+        "type": "string"
+      },
+      "TriggerRequest": {
+        "properties": {
+          "listing_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Listing Ids"
+          }
+        },
+        "title": "TriggerRequest",
+        "type": "object"
+      },
+      "TriggerResponse": {
+        "properties": {
+          "enqueued": {
+            "title": "Enqueued",
+            "type": "integer"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "enqueued"
+        ],
+        "title": "TriggerResponse",
+        "type": "object"
+      },
+      "UserPreference": {
+        "description": "版本化。`changed_at` 是 §5.1.1 失效检测的输入源时间戳之一。",
+        "properties": {
+          "blacklist_keywords": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Blacklist Keywords",
+            "type": "array"
+          },
+          "budget_max": {
+            "title": "Budget Max",
+            "type": "integer"
+          },
+          "budget_min": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Budget Min"
+          },
+          "changed_at": {
+            "format": "date-time",
+            "title": "Changed At",
+            "type": "string"
+          },
+          "min_baths": {
+            "default": 1,
+            "title": "Min Baths",
+            "type": "number"
+          },
+          "min_beds": {
+            "title": "Min Beds",
+            "type": "integer"
+          },
+          "min_land_size_sqm": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Land Size Sqm"
+          },
+          "negative_constraints": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Negative Constraints",
+            "type": "array"
+          },
+          "notify_cooldown_days": {
+            "default": 7,
+            "title": "Notify Cooldown Days",
+            "type": "integer"
+          },
+          "notify_fit_threshold": {
+            "default": 80,
+            "title": "Notify Fit Threshold",
+            "type": "number"
+          },
+          "notify_score_delta": {
+            "default": 10,
+            "title": "Notify Score Delta",
+            "type": "number"
+          },
+          "notify_value_threshold": {
+            "default": 80,
+            "title": "Notify Value Threshold",
+            "type": "number"
+          },
+          "price_drop_abs_aud": {
+            "default": 25000,
+            "title": "Price Drop Abs Aud",
+            "type": "integer"
+          },
+          "price_drop_pct": {
+            "default": 0.05,
+            "title": "Price Drop Pct",
+            "type": "number"
+          },
+          "property_types": {
+            "items": {
+              "$ref": "#/components/schemas/PropertyType"
+            },
+            "title": "Property Types",
+            "type": "array"
+          },
+          "target_suburbs": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Target Suburbs",
+            "type": "array"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          },
+          "weights": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "title": "Weights",
+            "type": "object"
+          }
+        },
+        "required": [
+          "version",
+          "changed_at",
+          "budget_max",
+          "min_beds",
+          "property_types",
+          "target_suburbs"
+        ],
+        "title": "UserPreference",
+        "type": "object"
+      },
+      "ValidationError": {
+        "properties": {
+          "ctx": {
+            "title": "Context",
+            "type": "object"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Location",
+            "type": "array"
+          },
+          "msg": {
+            "title": "Message",
+            "type": "string"
+          },
+          "type": {
+            "title": "Error Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError",
+        "type": "object"
+      },
+      "ValueState": {
+        "description": "value_score 的**认识论地位**。design.md §7。\n\n卡片上有两台状态机，它们正交、不该合并：\n\n    LabelState   fit 轴 —— 你标了没有、标的还算不算数        3 态\n    ValueState   value 轴 —— 这个分数被验证了没有            5 态\n\nfit 的真相来自你，value 的真相来自市场，两者的进度互不相干：一套你早就\n评过 5 分的房子可能一年都不卖，而一套你根本没看过的房子可能上周就成交了。\n\n## 为什么 value 轴需要五档而不是「已验证 / 未验证」\n\n因为「未验证」里混着四种完全不同的处境，而它们要求的动作不同：\n\n    CONJECTURE       还在市场上          等着，以后会揭晓\n    UNDER_OFFER      价格已定未公开      等着，很快揭晓\n    AWAITING_PRICE   已成交、没录价      ← **只有这一档要你动手**\n    UNVERIFIABLE     已撤下              永远不会揭晓，别再等了\n\n⚠️ `UNVERIFIABLE` 最容易被漏掉，而漏掉它的代价是它会伪装成 `CONJECTURE` ——\n「推测」隐含「以后会知道对不对」，而撤下的房源永远不会。那条断言会一直挂在\n看板上等一个不会到来的裁决。",
+        "enum": [
+          "conjecture",
+          "under_offer",
+          "awaiting_price",
+          "verified",
+          "unverifiable"
+        ],
+        "title": "ValueState",
+        "type": "string"
+      },
+      "Verdict": {
+        "description": "三值，**`UNKNOWN` 不是第三档分数，是「这条判不了」**。\n\n⚠️ 把 `UNKNOWN` 当 0 分处理是这套设计里最容易犯且最难发现的错：\n文案写得简略的房源会在多条 semantic 准则上判不出来，于是被系统性低估 ——\n而文案长短只反映中介的写作习惯，与房子好坏无关。分数看起来完全正常。\n\n正确做法见 `aggregate_fit`：把判不了的准则的权重**从归一化分母里剔除**，\n等价于用其余准则的加权平均替代它。",
+        "enum": [
+          "satisfied",
+          "unsatisfied",
+          "unknown"
+        ],
+        "title": "Verdict",
+        "type": "string"
+      },
+      "WeightSource": {
+        "description": "权重的来源 —— 每个数字都要能回答「你凭什么是这个值」。",
+        "enum": [
+          "market_prior",
+          "user_ranking",
+          "pairwise"
+        ],
+        "title": "WeightSource",
+        "type": "string"
+      },
+      "WithinZoneCriterion": {
+        "description": "房源坐标是否落在指定多边形内。学区、规划叠加层都走这里。\n\n`dataset` 带年份不是冗余：学区边界逐年重划，而 `eval_run.rubric_version` 要能\n分辨「模型变好了」和「边界变了」。数据发布方也明确说明学区是为入学决策设计、\n不适用于房产购买 —— 这条限制应当出现在 UI 与 `evidence` 里，而不是被悄悄抹掉。",
+        "properties": {
+          "dataset": {
+            "title": "Dataset",
+            "type": "string"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "kind": {
+            "const": "within_zone",
+            "default": "within_zone",
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "veto": {
+            "default": false,
+            "title": "Veto",
+            "type": "boolean"
+          },
+          "weight": {
+            "default": 0.0,
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Weight",
+            "type": "number"
+          },
+          "weight_rationale": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight Rationale"
+          },
+          "weight_source": {
+            "$ref": "#/components/schemas/WeightSource",
+            "default": "market_prior"
+          },
+          "zone_names": {
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Zone Names",
+            "type": "array"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "weight",
+          "weight_source",
+          "weight_rationale",
+          "veto",
+          "kind",
+          "dataset",
+          "zone_names"
+        ],
+        "title": "WithinZoneCriterion",
+        "type": "object"
+      },
+      "ZoneCatalog": {
+        "properties": {
+          "boundary_year": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Boundary Year"
+          },
+          "dataset": {
+            "title": "Dataset",
+            "type": "string"
+          },
+          "names": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Names",
+            "type": "array"
+          }
+        },
+        "required": [
+          "dataset",
+          "boundary_year",
+          "names"
+        ],
+        "title": "ZoneCatalog",
+        "type": "object"
+      },
+      "ZoneQualityCriterion": {
+        "description": "房源落在哪个学区，**以及那个学校有多好**。\n\n## 与 `within_zone` 的区别是问题本身，不是参数\n\n`within_zone` 问「在不在我给的这个集合里」—— 它要求用户**事先就知道哪些学校\n好**，而那恰恰是他想让系统回答的事。后果是二值：Balwyn High 满分，隔壁\nKoonung 零分，而两者的真实差距根本不是 1 和 0。\n\n这条问「你落在的学区，学校排到什么位置」。用户只需要说「越好越好」，\n好坏由 `zone_scores` 回答。\n\n⚠️ `within_zone` 没有被取代 —— 「必须在某个特定学区」「不能落在洪泛叠加层里」\n仍然是二值问题，那种时候用它是对的。\n\n## 评分表为什么是准则自带的数据，而不是代码里的常量\n\n维州教育部**不发布官方排名**（政策立场就是反对排名），能拿到的都是第三方按\nVCE 成绩自行编制的榜单：方法各异、逐年变动、ToS 各不相同。把某一家某一年的\n排名写进代码，等于把一个有争议、会过期、且可能不可再分发的判断固化成程序逻辑。\n\n放进准则则一切都对上了：它随准则集版本化（改评分表 = 新版本 = 全量重评，\n与改权重同一套语义），用户能改，`source_note` 说明它从哪来，\n而代码只做查表和打分 —— 数值在代码里算，判断在数据里。",
+        "properties": {
+          "dataset": {
+            "title": "Dataset",
+            "type": "string"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "kind": {
+            "const": "zone_quality",
+            "default": "zone_quality",
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "source_note": {
+            "title": "Source Note",
+            "type": "string"
+          },
+          "unlisted_score": {
+            "anyOf": [
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unlisted Score"
+          },
+          "veto": {
+            "default": false,
+            "title": "Veto",
+            "type": "boolean"
+          },
+          "weight": {
+            "default": 0.0,
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Weight",
+            "type": "number"
+          },
+          "weight_rationale": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight Rationale"
+          },
+          "weight_source": {
+            "$ref": "#/components/schemas/WeightSource",
+            "default": "market_prior"
+          },
+          "zone_scores": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "minProperties": 1,
+            "title": "Zone Scores",
+            "type": "object"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "weight",
+          "weight_source",
+          "weight_rationale",
+          "veto",
+          "kind",
+          "dataset",
+          "zone_scores",
+          "source_note",
+          "unlisted_score"
+        ],
+        "title": "ZoneQualityCriterion",
+        "type": "object"
+      }
+    }
+  },
+  "info": {
+    "description": "Melbourne property intelligence. Contracts and the frontend TS types share one source — openapi-typescript generates the latter from this schema.",
+    "title": "BlueBower API",
+    "version": "0.1.0"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/criteria": {
+      "get": {
+        "description": "当前准则集。**没配置时返回 null 而不是 404** —— 与 `Repo.current_criteria`\n的语义一致：偏好是运行前提，准则是叠在上面的打分机制，缺席不是错误。",
+        "operationId": "current_criteria_criteria_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/CriterionSet"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Response Current Criteria Criteria Get"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Current Criteria",
+        "tags": [
+          "preferences"
+        ]
+      },
+      "put": {
+        "description": "写入新版本（append-only，与偏好同一套版本化语义）。\n\n⚠️ 校验走契约层 —— `CriterionSet` 的 validator 会拦下重复 key 与\n「否决项带权重」，让坏数据在入库前就被拒绝，而不是等到评分时才炸。\n\n## 权重由列表顺序推导，请求里带的 `weight` 会被覆盖\n\n`WeightSource` 描述的是「排序 → Rank-Order Centroid」，理由是排序比赋值\n稳定得多。既然如此，`weight` 就不该是一个客户端能直接写的字段 —— 否则\n「权重从哪来」这个问题又会有两个答案。\n\n落在这一层而不是前端：前端为了让用户看见重排的效果，确实也算一遍 ROC\n（`CriteriaEditor` 里那份镜像），但**权威的那份在这里**。两边算出不同的数\n时，存进库的是这一份。",
+        "operationId": "update_criteria_criteria_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CriteriaUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CriterionSet"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Criteria",
+        "tags": [
+          "preferences"
+        ]
+      }
+    },
+    "/criteria/propose": {
+      "post": {
+        "description": "一句自由输入 → 一条结构化准则，**或者一个说得清的拒绝**。\n\n这是 API 进程里唯一一处模型调用。它不落库 —— 返回的是**提案**，用户在\n编辑器里看过、补全参数（尤其是模型不可能知道的坐标）之后，才随整集\n`PUT /criteria` 一起保存。解构与写入分开，用户始终有否决权。\n\n⚠️ 走 `parse()` 而非 `create()`：`CriterionProposal` 的校验器要求\n`criterion` 与 `rejection_reason` **恰好一个**非空。让模型自由发挥文本再\n自己解析，等于把这条不变式交给正则去守。",
+        "operationId": "propose_criterion_criteria_propose_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProposeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CriterionProposal"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Propose Criterion",
+        "tags": [
+          "preferences"
+        ]
+      }
+    },
+    "/evals/ablations": {
+      "get": {
+        "description": "把指标与**成本**并列 —— 消融实验的价值在于「质量降多少、成本降多少」。\n\n成本来自 trace 表（usage metering 角色），指标来自 eval 表，\n两者 join 得出 `precision@10 每一分值多少钱`。",
+        "operationId": "ablations_evals_ablations_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AblationRow"
+                  },
+                  "title": "Response Ablations Evals Ablations Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Ablations",
+        "tags": [
+          "evals"
+        ]
+      }
+    },
+    "/evals/cost": {
+      "get": {
+        "operationId": "cost_per_run_evals_cost_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/CostSummary"
+                  },
+                  "title": "Response Cost Per Run Evals Cost Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Cost Per Run",
+        "tags": [
+          "evals"
+        ]
+      }
+    },
+    "/evals/metrics": {
+      "get": {
+        "description": "precision@10 双轴时间序列。**按 rubric_version 分组**是必需的 ——\n否则曲线上的跳变分不清是模型变好了还是 rubric 换了。",
+        "operationId": "metric_series_evals_metrics_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "name",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Name"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/MetricPoint"
+                  },
+                  "title": "Response Metric Series Evals Metrics Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Metric Series",
+        "tags": [
+          "evals"
+        ]
+      }
+    },
+    "/feedback": {
+      "post": {
+        "description": "§5.5 自然语言反馈闭环。\n\n`reason` 同时是 §5.6 方案 C 的 embedding 输入 ——\n支撑「这套房命中了我过去拒绝的理由」这个检索（阶段 8）。",
+        "operationId": "submit_feedback_feedback_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Feedback"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "title": "Response Submit Feedback Feedback Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Submit Feedback",
+        "tags": [
+          "preferences"
+        ]
+      }
+    },
+    "/health": {
+      "get": {
+        "description": "K8s liveness/readiness。刻意不查数据库 —— DB 抖动不应导致 pod 被杀重启。",
+        "operationId": "health_health_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "title": "Response Health Health Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Health",
+        "tags": [
+          "ops"
+        ]
+      }
+    },
+    "/listings": {
+      "get": {
+        "description": "默认只看在售的 —— 已成交的房源不可行动，放进主列表只会稀释它。\n\n但 `include_closed` 必须存在：成交价是 value 轴唯一的地面真相\n（§5.1.3「sold 不删 —— 它是 eval 的标签源」），而录入它的入口在卡片上。\n没有这个开关，那个输入框对真正卖掉的房子永远够不着。",
+        "operationId": "list_listings_listings_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "default": "fit",
+              "enum": [
+                "fit",
+                "value",
+                "newest"
+              ],
+              "title": "Sort",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "min_fit",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 100,
+              "minimum": 0,
+              "title": "Min Fit",
+              "type": "number"
+            }
+          },
+          {
+            "in": "query",
+            "name": "min_value",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 100,
+              "minimum": 0,
+              "title": "Min Value",
+              "type": "number"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include_closed",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Closed",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ListingCard"
+                  },
+                  "title": "Response List Listings Listings Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Listings",
+        "tags": [
+          "listings"
+        ]
+      }
+    },
+    "/listings/{listing_id}/assessments": {
+      "get": {
+        "description": "某房源在**当前准则集版本**下的全部判定。\n\njoin 准则集是为了拿 `weight` 与 `label` —— 判定表只存 key，权重属于准则定义。\n按权重降序：读的人先看到影响最大的那条。",
+        "operationId": "assessments_listings__listing_id__assessments_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "listing_id",
+            "required": true,
+            "schema": {
+              "title": "Listing Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AssessmentRow"
+                  },
+                  "title": "Response Assessments Listings  Listing Id  Assessments Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Assessments",
+        "tags": [
+          "listings"
+        ]
+      }
+    },
+    "/listings/{listing_id}/label": {
+      "put": {
+        "description": "记下（或改写）一套房源的人工标签。\n\n⚠️ **写入时把当前的偏好/准则版本一起钉住。** 那两个数字是这条标签的有效期：\nfit 评的是「多符合**当时的**我」，而偏好会变。不记版本，一次预算调整就会让\n所有旧标签静默地继续参与指标，且看起来完全正常。\n\n覆盖式更新（`ON CONFLICT DO UPDATE`），不留历史 —— 理由见迁移\n`0008_listing_label` 的 docstring。\n\n⚠️ **三个字段全空 = 删掉这一行，而不是留一个空壳。** 一条 fit / 成交价 / 备注\n都没有的标签不是标签，它只是行噪音：`listing_label` 的行数会与「标过几条」\n对不上，而那个数字是判断 golden set 大小的第一眼依据。",
+        "operationId": "put_label_listings__listing_id__label_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "listing_id",
+            "required": true,
+            "schema": {
+              "title": "Listing Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LabelUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListingLabel"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Label",
+        "tags": [
+          "listings"
+        ]
+      }
+    },
+    "/preferences": {
+      "get": {
+        "operationId": "current_preference_preferences_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserPreference"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Current Preference",
+        "tags": [
+          "preferences"
+        ]
+      },
+      "put": {
+        "operationId": "update_preference_preferences_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreferenceUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreferenceVersionInfo"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Preference",
+        "tags": [
+          "preferences"
+        ]
+      }
+    },
+    "/ready": {
+      "get": {
+        "description": "readiness 才查依赖。",
+        "operationId": "ready_ready_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "title": "Response Ready Ready Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Ready",
+        "tags": [
+          "ops"
+        ]
+      }
+    },
+    "/runs": {
+      "get": {
+        "operationId": "list_runs_runs_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/RunSummary"
+                  },
+                  "title": "Response List Runs Runs Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Runs",
+        "tags": [
+          "runs"
+        ]
+      }
+    },
+    "/runs/progress": {
+      "get": {
+        "description": "SSE。多副本天然可行 —— Redis pub/sub 广播给所有订阅者。\n\n⚠️ ingress-nginx 必须关 `proxy_buffering`，否则事件会被缓冲住\n（见 infra/k8s/ingress.yaml 的 annotation）。",
+        "operationId": "progress_runs_progress_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Progress",
+        "tags": [
+          "runs"
+        ]
+      }
+    },
+    "/runs/trigger": {
+      "post": {
+        "operationId": "trigger_runs_trigger_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TriggerRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TriggerResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Trigger",
+        "tags": [
+          "runs"
+        ]
+      }
+    },
+    "/runs/{run_id}/spans": {
+      "get": {
+        "description": "span 明细。给评估看板与调试用，不做完整树渲染（那是 Langfuse 的活）。",
+        "operationId": "run_spans_runs__run_id__spans_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "title": "Response Run Spans Runs  Run Id  Spans Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Run Spans",
+        "tags": [
+          "runs"
+        ]
+      }
+    },
+    "/zones": {
+      "get": {
+        "description": "某个数据集里的全部区域名。\n\n数据集缺席时返回 404 而不是空列表：空列表会被前端渲染成「这个数据集没有区域」，\n而真实情况是「这份数据没部署到 API 这边」—— 那是运维问题，不是数据事实。\n\n⚠️ **刻意是 `def` 而不是 `async def`。** 这里干的是解压 + 解析 GeoJSON，\n是实打实的阻塞活；写成 `async def` 会让它在事件循环里跑，第一次请求\n（lru_cache 未命中）期间整个 API 都卡住。FastAPI 把同步 endpoint 放进线程池，\n正好是这类工作该待的地方。ruff 的 ASYNC240 就是冲这个来的。",
+        "operationId": "list_zones_zones_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "dataset",
+            "required": true,
+            "schema": {
+              "title": "Dataset",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ZoneCatalog"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Zones",
+        "tags": [
+          "zones"
+        ]
+      }
+    }
+  }
+}

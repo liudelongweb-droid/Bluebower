@@ -69,6 +69,19 @@ jobs:
       - script: uv run pyright
         displayName: pyright（strict）
 
+      - script: |
+          set -euo pipefail
+          # apps/web/openapi.json 是提交进仓库的契约快照，前端类型由它生成
+          # （apps/web/src/lib/api-schema.d.ts）。后端改了 response_model 而忘了
+          # 重新导出时，前端类型会**静默停留在旧契约上** —— tsc 照样通过，因为它
+          # 检查的是那份旧 schema。这一步就是为了让「忘了重新生成」变成一次红。
+          uv run python scripts/export_openapi.py --out "$(Agent.TempDirectory)/openapi.json"
+          diff -u apps/web/openapi.json "$(Agent.TempDirectory)/openapi.json" || {
+            echo "##vso[task.logissue type=error]openapi.json 已过期 —— 跑 uv run python scripts/export_openapi.py && (cd apps/web && npm run gen:api)"
+            exit 1
+          }
+        displayName: OpenAPI 快照是最新的
+
       - script: uv run pytest -q --junitxml=$(Build.ArtifactStagingDirectory)/pytest.xml
         displayName: pytest
 
@@ -92,6 +105,12 @@ jobs:
       - script: npm ci
         workingDirectory: apps/web
         displayName: npm ci
+
+      # lint 排在 typecheck 前面：它管的是类型系统看不见的那些（hooks 依赖数组、
+      # react-refresh 的导出约束），而且几百毫秒就跑完。
+      - script: npm run lint
+        workingDirectory: apps/web
+        displayName: eslint
 
       - script: npm run typecheck
         workingDirectory: apps/web

@@ -8,6 +8,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState, type CSSProperties } from "react";
 import { api, type AssessmentRow, type ListingCard } from "../../lib/api";
+import { ListingFeedback } from "./ListingFeedback";
 import { FloorplanStrip, PhotoStrip, Thumbnail } from "./ListingPhotos";
 import { ListingReview, ReviewDot } from "./ListingReview";
 import { PriceComparison } from "./PriceComparison";
@@ -179,6 +180,10 @@ function ListingRow({ listing, delayMs }: { listing: ListingCard; delayMs: numbe
             <Rationale listing={listing} />
             <CriteriaBreakdown rows={assessments} />
             <PriceComparison listing={listing} />
+            {/* 反馈在标注**之前**：它是浏览时的顺手动作（留着 / 跳过），而标注是
+                坐下来评分。两块挨着放是刻意的 —— 它们看起来像，实际上一个回流进
+                下一轮评分、一个永远不回流，挨着才说得清这个区别。 */}
+            <ListingFeedback listing={listing} />
             {/* 标注放最后 —— 它是你**看完之后**的判断。放在理由前面会让你先
                 打分再读依据，而那正好把「独立于系统的标签」这件事做反了。 */}
             <ListingReview listing={listing} />

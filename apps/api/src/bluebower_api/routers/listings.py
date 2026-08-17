@@ -16,6 +16,7 @@ from bluebower_contracts import (
     LabelState,
     ListingLabel,
     ValueState,
+    Verdict,
     value_state,
 )
 from fastapi import APIRouter, HTTPException, Query
@@ -140,6 +141,22 @@ class ListingCard(BaseModel):
     一个讲市场裁决了没有，两者的进度互不相干。规则在契约层（`value_state()`），
     不在 React 组件里：那是一条领域事实，不是界面细节。"""
 
+    # ── 最近一次反馈（§5.5）。与上面的标签是**两条不同的回路**：
+    # 标签是 eval 的地面真相，永远不回流进分数；反馈是偏好信号，将来会经
+    # §5.6 的检索影响下一轮评分。混成一个字段会让「这个分数被什么影响过」
+    # 这个问题答不上来。
+    # ⚠️ 三个字段都**不给默认值**。给了默认值，OpenAPI 里它们就是 optional，
+    # 于是生成的 TS 类型是 `feedback_verdict?: ... | null` —— 而这个接口永远会
+    # 带上它们（没有反馈时是 null）。`?` 会让前端多写一路 undefined 分支去处理
+    # 一个不会发生的情况，而那一路永远不会被执行、也就永远不会被发现写错了。
+    feedback_verdict: Literal["liked", "skipped"] | None
+    """`feedback` 表是**追加式**的 —— 同一套房可以先 skipped 后 liked。
+    卡片显示最近那一条：它是「你现在怎么看」，历史留在表里给检索用。"""
+    feedback_reason: str | None
+    """那句话本身就是 §5.6 方案 C 的 embedding 输入，所以它比 verdict 值钱 ——
+    「太靠主干道」能匹配到下一套临街的房子，一个 skipped 不能。"""
+    feedback_at: str | None
+
 
 class AssessmentRow(BaseModel):
     """单条准则的判定 —— **fit_score 的可追溯性全在这里**。
@@ -150,7 +167,10 @@ class AssessmentRow(BaseModel):
     """
 
     criterion_key: str
-    verdict: str
+    verdict: Verdict
+    """契约层的枚举，不是 `str`。
+    这一列在库里有 CHECK 约束，取值本来就只有三个 —— 声明成 `str` 只是让
+    OpenAPI（以及由它生成的前端类型）比事实宽，白丢一层判别。"""
     score: float | None
     """`unknown` 时为 None —— 数据库的 CHECK 约束保证这两者一致。"""
     evidence: str
@@ -241,7 +261,9 @@ async def list_listings(
                    lab.fit AS label_fit, lab.sold_price AS label_sold_price,
                    lab.note AS label_note,
                    lab.preference_version AS label_pref_version,
-                   lab.criterion_set_version AS label_criteria_version
+                   lab.criterion_set_version AS label_criteria_version,
+                   fb.verdict AS feedback_verdict, fb.reason AS feedback_reason,
+                   fb.created_at AS feedback_at
             FROM listing l
             JOIN listing_valuation v ON v.listing_id = l.id
             JOIN listing_snapshot s ON s.id = v.listing_snapshot_id
@@ -259,6 +281,13 @@ async def list_listings(
                 WHERE listing_id = l.id AND listing_snapshot_id = v.listing_snapshot_id
                 ORDER BY created_at DESC LIMIT 1
             ) rr ON TRUE
+            -- feedback 是追加式的日志，一套房可以有很多条。卡片只要最近那一条，
+            -- 历史留在表里 —— §5.6 的检索要的是全部理由，不是最新状态。
+            LEFT JOIN LATERAL (
+                SELECT verdict, reason, created_at FROM feedback
+                WHERE listing_id = l.id
+                ORDER BY created_at DESC LIMIT 1
+            ) fb ON TRUE
             WHERE ($4 OR l.status = 'still_listed')
               AND v.fit_score >= $1 AND v.value_score >= $2
             ORDER BY {order}
@@ -317,6 +346,11 @@ async def list_listings(
                     current_criteria,
                 ),
                 value_state=value_state(r["status"], r["label_sold_price"]),
+                feedback_verdict=r["feedback_verdict"],
+                feedback_reason=r["feedback_reason"],
+                feedback_at=(
+                    r["feedback_at"].isoformat() if r["feedback_at"] is not None else None
+                ),
             )
         )
     return cards

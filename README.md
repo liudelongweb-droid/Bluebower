@@ -201,6 +201,8 @@ uv run python scripts/repair_vpsr.py --golden  # run the schema-repair loop on a
 uv run python -m eval.run                    # score a run against the golden set
 uv run python -m eval.gate                   # fail on regression against the baseline
 uv run python scripts/export_graph.py --write  # regenerate the orchestrator diagram from code
+uv run python scripts/export_openapi.py        # FastAPI schema → apps/web/openapi.json
+cd apps/web && npm run gen:api                 # that schema → typed frontend client
 docker compose --profile obs up -d           # Phoenix trace UI on :6006
 ```
 

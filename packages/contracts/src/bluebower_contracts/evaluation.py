@@ -33,6 +33,8 @@ from enum import StrEnum
 
 from pydantic import BaseModel, Field
 
+from ._schema import SERIALIZED_DEFAULTS_REQUIRED
+
 FIT_MIN, FIT_MAX = 1, 10
 """fit 的档位。
 
@@ -158,6 +160,8 @@ class ListingLabel(BaseModel):
     审计的决策流水。真要回溯，`labelled_at` 与两个版本号已经说明了它属于哪个
     时期；保留历次修改只会让「当前标签是哪条」变成一个需要查询的问题。
     """
+
+    model_config = SERIALIZED_DEFAULTS_REQUIRED
 
     listing_id: str
     fit: int | None = Field(default=None, ge=FIT_MIN, le=FIT_MAX)
