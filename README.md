@@ -33,7 +33,7 @@ Most of this system is deterministic code. That is deliberate: an LLM call is no
 | Layer | What it is | Used for |
 |---|---|---|
 | **Deterministic code** | No model | Hard filters, listing diff, price-divergence arithmetic, budget circuit-breaker, metric computation |
-| **Structured call** | One request, one schema-validated response | Triage (does this listing warrant investigation?), valuation scoring |
+| **Structured call** | One request, one schema-validated response | Triage (does this listing warrant investigation?), valuation scoring, filling fields a parser missed, quality diagnosis, cost review |
 | **True agent** | Tools + loop, model decides when to stop | Research (variable-depth investigation), schema self-repair |
 
 Exactly two components are genuinely agentic. Both are agentic because their termination condition is a judgement the model owns — *"do I now understand this well enough to stop looking?"* — and neither can be expressed as a loop bound.
@@ -85,6 +85,8 @@ Every agent is evaluated against its own golden set, on two axes with two differ
 
 The harness, the metrics, and the regression gate are built: `python -m eval.run` scores a pipeline run against the golden set and writes an `eval_run` row; `python -m eval.gate` compares that run to the previous one of the same kind and exits non-zero if a gated metric has dropped past its threshold.
 
+A second layer sits on top of the gate: `scripts/quality_review.py` diffs the last two runs and asks a model *why* a metric moved — but only once the golden set is large enough for the movement to mean anything. Below ten labelled listings it returns "insufficient data" without making the call, because a rank correlation over four points swings further on one listing changing places than any prompt edit would, and a model asked to explain that will always produce something that reads like insight.
+
 **The numbers are deliberately not in this README yet.**
 
 | Component | Metric | Status |
@@ -130,7 +132,7 @@ Both are currently manual entries. The Victorian Government publishes suburb med
 | Idle compute cost | Zero by design — the worker scales to zero between runs (KEDA, not yet deployed) |
 | Headline cost/latency | Recorded per run in the span table; not yet aggregated here, for the same reason as the metrics above |
 
-A separate offline agent is specified to analyse traces and *propose* routing changes; it cannot apply them. It is one of the four routes in the pricing table with no call sites yet.
+A separate offline agent reads the traces and *proposes* routing changes; it cannot apply them. `scripts/cost_review.py` aggregates spend per node in code, hands the model that table, and writes the proposals to a file — the only way one reaches production is a pull request editing the routing table. Run against the real traces it reports valuation at 64% of spend and research at an 11.7% cache hit rate, and it declines to size a saving it cannot derive from the data it was given.
 
 ---
 
@@ -198,6 +200,8 @@ Useful extras:
 uv run python scripts/parse_rea_saved.py     # parse listing pages saved by hand (local files only)
 uv run python scripts/preview_digest.py      # render the email digest without sending
 uv run python scripts/repair_vpsr.py --golden  # run the schema-repair loop on a drifted snapshot
+uv run python scripts/cost_review.py --dry     # spend per node from the traces (--dry skips the model)
+uv run python scripts/quality_review.py --dry  # metric movement between the last two eval runs
 uv run python -m eval.run                    # score a run against the golden set
 uv run python -m eval.gate                   # fail on regression against the baseline
 uv run python scripts/export_graph.py --write  # regenerate the orchestrator diagram from code

@@ -25,9 +25,11 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import httpx
+from anthropic import AsyncAnthropic
 from bluebower_collector import find_parcels
 from bluebower_contracts import NormalizedListing
 from bluebower_memory import create_pool
+from bluebower_telemetry import InstrumentedAnthropic
 
 sys.path.insert(0, str(Path(__file__).parent))
 from parse_rea_saved import iter_listing_pages, parse_saved_page
@@ -123,9 +125,49 @@ async def _enrich_land_size(best: dict[str, NormalizedListing]) -> None:
             )
 
 
+async def _fill_gaps(best: dict[str, NormalizedListing]) -> None:
+    """结构化字段仍缺的，交给归一化调用从散文里补（§3.2）。
+
+    **排在地籍补全之后**：Vicmap 是权威登记数据，能确定性地拿到就不该去问模型。
+    这条顺序也是 §3.2「确定性部分不需要 agent」的直接落法 —— 模型只处理确定性
+    手段处理不了的剩余部分。
+
+    三条守卫（不覆盖、引文必须逐字在原文里、取值要落在合理区间）在
+    `collector.normalize.apply_fills` 里，被拒的条目会打进日志。
+    """
+    from bluebower_collector import fill_gaps, missing_fields
+
+    pending = {sid: listing for sid, listing in best.items() if missing_fields(listing)}
+    if not pending:
+        log.info("没有需要补的字段 —— 跳过归一化调用")
+        return
+
+    client = InstrumentedAnthropic(AsyncAnthropic())
+    for sid, listing in pending.items():
+        outcome = await fill_gaps(listing, client=client)
+        best[sid] = outcome.listing
+        for fill in outcome.accepted:
+            log.info(
+                "  补 %s: %s=%s（依据「%s」）",
+                listing.address[:32],
+                fill.field,
+                fill.value,
+                fill.quote[:60],
+            )
+        for fill, reason in outcome.rejected:
+            log.warning(
+                "  丢弃 %s: %s=%s —— %s", listing.address[:32], fill.field, fill.value, reason
+            )
+
+
 async def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("directory", type=Path)
+    parser.add_argument(
+        "--no-model",
+        action="store_true",
+        help="跳过归一化补空（§3.2）——  只用页面 JSON 与地籍数据",
+    )
     args = parser.parse_args()
 
     best: dict[str, NormalizedListing] = {}
@@ -153,6 +195,8 @@ async def main() -> None:
                 best[listing.source_id] = listing
     log.info("解析出 %d 条主房源（跳过 %d 条 related 存根）", len(best), skipped_related)
     await _enrich_land_size(best)
+    if not args.no_model:
+        await _fill_gaps(best)
 
     pool = await create_pool(os.environ["DATABASE_URL"])
     async with pool.acquire() as conn, conn.transaction():

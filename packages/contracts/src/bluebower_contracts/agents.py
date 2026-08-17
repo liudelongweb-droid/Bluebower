@@ -58,6 +58,123 @@ class ResearchReport(BaseModel):
     """墙钟超时/工具上限触发降级 → 候选转 SCORED_DEGRADED（§3.1.2）。"""
 
 
+class FieldFill(BaseModel):
+    """Acquisition 归一化补的一个字段。§3.2。
+
+    **`quote` 不是装饰，是判据。** 调用方会检查这句话是否**逐字出现**在源文本里，
+    对不上就整条丢掉（`apply_fills`）。没有这一条，一个「从描述里读出土地面积」的
+    agent 与一个「猜一个合理的土地面积」的 agent 在输出上完全一样。
+    """
+
+    field: Literal["asking_price", "beds", "baths", "carspaces", "land_size_sqm"]
+    """⚠️ **`property_type` 不在其中。** 它在契约里有默认值（house），也就是说它
+    永远「已经有值」，而补空的第一条守卫就是不覆盖已有值 —— 放进来只会得到一个
+    每次都被拒的选项，而模型会反复花 token 去填它。"""
+    value: str
+    """原文里的写法，如 `"492"` / `"$1,470,000"`。**类型转换与范围校验归代码** ——
+    模型只负责指出「这个数字在文本的哪里」。"""
+    quote: str
+    """支撑这个取值的原文片段，逐字照抄。"""
+    confidence: Literal["high", "medium", "low"]
+
+
+class ListingGapFill(BaseModel):
+    """结构化解析漏掉的字段，从自由文本里补齐。§3.2 的归一化部分。
+
+    **只补空缺，不覆盖。** 结构化字段来自页面的 JSON，比散文可靠；让模型有权改写
+    它们，等于用最不可靠的来源覆盖最可靠的来源。
+    """
+
+    fills: list[FieldFill] = Field(default_factory=list)
+    unresolved: list[str] = Field(default_factory=list)
+    """文本里确实没有依据的字段。**留空比编一个数字有用得多** ——
+    `land_size_sqm` 缺失会让 land 准则判 UNKNOWN 并退出加权分母（那是对的），
+    而一个编出来的 500 会安静地进到分数里。"""
+
+
+class MetricDelta(BaseModel):
+    """两次 eval 之间某个指标的变化。**代码算，模型只解释**。"""
+
+    name: str
+    before: float
+    after: float
+    delta: float
+    regressed: bool
+
+
+class QualityReview(BaseModel):
+    """Quality Agent 的诊断。§3.5。
+
+    **护栏：只能提议，不能改 prompt。** 一个能自动改评分 prompt 的 agent，
+    在指标因为 golden set 太小而抖动时，会把 prompt 改成拟合那几条噪音。
+    """
+
+    verdict: Literal["regression", "improvement", "noise", "insufficient_data"]
+    diagnosis: str
+    suspected_cause: Literal[
+        "prompt",
+        "criteria",
+        "preference_drift",
+        "data_source",
+        "golden_set_too_small",
+        "unknown",
+    ]
+    proposed_change: str | None = None
+    """建议怎么改。**英文** —— 它会变成 PR 描述，而且多半是一段 prompt 文本。"""
+    evidence: list[str] = Field(default_factory=list)
+    """具体到哪套房源、哪条准则、哪个指标动了多少。"""
+    confidence: Literal["high", "medium", "low"] = "medium"
+
+    @model_validator(mode="after")
+    def _no_fix_without_a_diagnosis(self) -> QualityReview:
+        """数据不够时**不准提改法**。
+
+        这是这个契约唯一强制的一条：样本不足时提出的「改法」是对噪音的拟合，
+        而它读起来与一条真正的洞察一模一样 —— 到了 PR 描述里就再也分不出来了。
+        """
+        if self.verdict == "insufficient_data" and self.proposed_change:
+            raise ValueError(
+                "verdict=insufficient_data must not carry proposed_change — "
+                "say what data would settle it instead"
+            )
+        if self.verdict == "regression" and not self.evidence:
+            raise ValueError("a regression verdict needs evidence: which metric, which listings")
+        return self
+
+
+class CostFinding(BaseModel):
+    """一处浪费。`node` 必须是调用方给出的 span 名之一 —— 由代码核对。"""
+
+    node: str
+    observation: str
+    evidence: str
+    """引用给它的那份聚合里的数字。**模型不做算术**（CLAUDE.md）。"""
+
+
+class RoutingProposal(BaseModel):
+    """一条降本建议。§3.6：可调杠杆是模型选择、effort、缓存命中、工具上限。"""
+
+    node: str
+    lever: Literal["model", "effort", "caching", "tool_limit", "prompt_size"]
+    change: str
+    expected_saving_pct: float = Field(ge=0, le=100)
+    quality_risk: str
+    """会掉什么。**不允许留空** —— 一条没有代价的降本建议要么是假的，
+    要么说明它本来就该是默认值。"""
+    verification: str
+    """怎么验证质量没掉。§3.6 的例子形如「precision@10 从 0.71 → 0.69，成本降 40%」——
+    没有这一半，「省 40%」只是一句广告。"""
+
+
+class CostReview(BaseModel):
+    """Cost Agent 的产出。§3.6。**只提议，不应用** —— 应用是路由表的一次 PR。"""
+
+    findings: list[CostFinding] = Field(default_factory=list)
+    proposals: list[RoutingProposal] = Field(default_factory=list)
+    note: str | None = None
+    """样本太少、或看不出可省之处时说清楚。空建议列表是合法结果。"""
+
+
 class FixtureVerdict(BaseModel):
     """一个 golden fixture 上的验证结果。§3.2 的「跑 golden fixture 验证」。"""
 

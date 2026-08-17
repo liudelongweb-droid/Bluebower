@@ -19,6 +19,14 @@ from .anthropic_client import (
     StructuredOutputError,
 )
 from .caching import CACHE_TTL_1H, build_valuation_system
+from .cost import (
+    MIN_CALLS_FOR_REVIEW,
+    NodeCost,
+    aggregate_spans,
+    drop_unknown_nodes,
+    review_cost,
+    waste_signals,
+)
 from .pricing import ROUTES, ModelRoute, UnitPrice, compute_cost_usd, unit_price
 from .processor import PostgresRedisSpanProcessor
 from .setup import init_tracing, tracer
@@ -27,20 +35,26 @@ from .spans import candidate_span, node_span, tool_span
 __all__ = [
     "CACHE_TTL_1H",
     "MAX_PARSE_ATTEMPTS",
+    "MIN_CALLS_FOR_REVIEW",
     "ROUTES",
     "InstrumentedAnthropic",
     "ModelRoute",
+    "NodeCost",
     "OutputRejectedError",
     "PostgresRedisSpanProcessor",
     "StructuredOutputError",
     "UnitPrice",
+    "aggregate_spans",
     "attributes",
     "build_valuation_system",
     "candidate_span",
     "compute_cost_usd",
+    "drop_unknown_nodes",
     "init_tracing",
     "node_span",
+    "review_cost",
     "tool_span",
     "tracer",
     "unit_price",
+    "waste_signals",
 ]

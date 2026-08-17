@@ -5,6 +5,14 @@ Agentic 部分只有一处：**维州政府季度数据的 schema 自愈**（rep
 """
 
 from .golden import DRIFT_SAMPLE_NAME, GOLDEN_NAMES, GoldenGrid, golden_set, load_golden
+from .normalize import (
+    PLAUSIBLE,
+    FillOutcome,
+    apply_fills,
+    fill_gaps,
+    missing_fields,
+    source_text_of,
+)
 from .repair import (
     MAX_TOOL_CALLS,
     DriftSample,
@@ -35,9 +43,11 @@ __all__ = [
     "DRIFT_SAMPLE_NAME",
     "GOLDEN_NAMES",
     "MAX_TOOL_CALLS",
+    "PLAUSIBLE",
     "YEAR7_LAYER",
     "CandidateRun",
     "DriftSample",
+    "FillOutcome",
     "GoldenGrid",
     "Grid",
     "Parcel",
@@ -48,13 +58,16 @@ __all__ = [
     "Zone",
     "ZoneIndex",
     "all_passed",
+    "apply_fills",
     "download_dataset",
     "drift_sample",
     "fetch_parcel",
     "fetch_travel_matrix",
+    "fill_gaps",
     "find_parcels",
     "golden_set",
     "load_golden",
+    "missing_fields",
     "next_departure",
     "parse_grid",
     "parse_vpsr",
@@ -63,5 +76,6 @@ __all__ = [
     "run_candidate",
     "sample_from_file",
     "sample_from_grid",
+    "source_text_of",
     "verify_candidate",
 ]
