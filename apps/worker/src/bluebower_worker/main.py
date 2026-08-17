@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import argparse
 import asyncio
 import logging
 import sys
@@ -13,6 +14,7 @@ from pathlib import Path
 
 from anthropic import AsyncAnthropic
 from bluebower_collector import ZoneIndex
+from bluebower_contracts import Ablation
 from bluebower_curator import build_research_tools
 from bluebower_memory import (
     DB_PUBSUB,
@@ -34,8 +36,13 @@ logging.basicConfig(
 log = logging.getLogger("bluebower.worker")
 
 
-async def run() -> int:
+async def run(variant: str | None = None) -> int:
     settings = WorkerSettings()
+    # 臂名解析放在最前：`no_feedback_history` 会在这里直接报错，
+    # 而不是跑完一整轮之后才发现它与 baseline 无差别（见 contracts/ablation.py）。
+    ablation = Ablation.from_variant(variant)
+    if ablation.variant is not ablation.variant.BASELINE:
+        log.warning("消融臂 %s —— 这一轮的行为与生产不同", ablation.variant.value)
 
     pool = await create_pool(settings.database_url)
     # REDIS_URL 为空 = 开发期无 Redis：checkpointer 退化为进程内（见 checkpointer.py），
@@ -83,6 +90,7 @@ async def run() -> int:
         zones=zones,
         routes_api_key=settings.google_routes_api_key,
         backfill_limit=settings.backfill_limit,
+        ablation=ablation,
     )
 
     try:
@@ -98,7 +106,14 @@ async def run() -> int:
 
 
 def cli() -> None:
-    sys.exit(asyncio.run(run()))
+    parser = argparse.ArgumentParser(prog="bluebower-worker")
+    parser.add_argument(
+        "--variant",
+        default=None,
+        help="消融臂：no_market_baseline | fixed_depth（默认 baseline，即完整流水线）",
+    )
+    args = parser.parse_args()
+    sys.exit(asyncio.run(run(args.variant)))
 
 
 if __name__ == "__main__":

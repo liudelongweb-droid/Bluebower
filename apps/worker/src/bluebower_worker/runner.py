@@ -21,6 +21,7 @@ from typing import Any
 
 from bluebower_collector import ZoneIndex
 from bluebower_contracts import (
+    Ablation,
     CandidateState,
     CriterionAssessment,
     CriterionSet,
@@ -85,6 +86,7 @@ class Orchestrator:
         backfill_limit: int = 200,
         zones: ZoneIndex | None = None,
         routes_api_key: str = "",
+        ablation: Ablation | None = None,
     ) -> None:
         self._repo = repo
         self._queue = queue
@@ -97,6 +99,8 @@ class Orchestrator:
         self._backfill_limit = backfill_limit
         self._zones = zones
         self._routes_api_key = routes_api_key
+        self._ablation = ablation or Ablation()
+        """消融臂。默认 baseline —— 也就是说不传它时行为与此前逐字节相同。"""
         """学区索引由装配层加载（数据文件不进版本库）。为 None 时 within_zone
         准则记 `UNKNOWN` —— 缺一份可选数据不该让整轮跑不起来。"""
 
@@ -249,7 +253,14 @@ class Orchestrator:
         listing_id = candidate.listing_id
         try:
             listing, snapshot_id = await self._repo.load_listing(listing_id)
-            market = await self._repo.market_context(listing.suburb, listing.property_type)
+            # `no_market_baseline` 臂**不查**基线，而不是查完再丢：查了再丢会让
+            # 「政府数据不可得」与「我们选择不用它」在 trace 上看起来一样，
+            # 而这一臂的全部意义就是把前者模拟出来。
+            market = (
+                await self._repo.market_context(listing.suburb, listing.property_type)
+                if self._ablation.market_baseline
+                else None
+            )
         except LookupError as exc:
             await self._repo.mark_state(
                 listing_id,
@@ -291,6 +302,7 @@ class Orchestrator:
             listing_snapshot_id=snapshot_id,
             checkpointer=saver,
             lane=candidate.lane,
+            ablation=self._ablation,
         )
 
         state: CandidateState = {

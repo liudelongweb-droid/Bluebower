@@ -31,7 +31,13 @@ class CandidateInput(TypedDict):
     run_id: str
     listing_id: str
     listing: NormalizedListing
-    market: MarketContext
+    market: MarketContext | None
+    """`None` = 这一轮没有政府基线可用。
+
+    两种来路，处理方式相同：`no_market_baseline` 消融臂刻意不查它，或者这个
+    suburb/property_type 在 `market_baseline` 里没有行（新 suburb）。下游一律
+    按「这一维没有证据」处理，而**不是**按「偏离为 0」——  后者会把数据缺失
+    伪装成「定价精准贴合市场」这个强信号。"""
     reuse: ReusePlan
     """router A 读它决定入口节点。"""
 

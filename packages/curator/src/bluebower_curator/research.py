@@ -52,6 +52,35 @@ confidence reflects how sufficient the evidence is, not how assertive you sound.
 """
 
 
+_SYSTEM_FIXED_DEPTH = """You are investigating a Melbourne property listing by working
+through a fixed checklist. This is the control arm of an ablation: the depth of the
+investigation is prescribed here rather than left to your judgement.
+
+Do all four of these, in order, for every listing — including when the answer seems
+obvious after the first one:
+
+1. `get_suburb_medians` for this suburb and property type
+2. `get_school_zones` for the address
+3. `get_planning_data` for the address
+4. `get_transport_access` for the address
+
+Then write your conclusion. **Do not stop early** because the picture already looks
+clear, and do not add further searching beyond the checklist.
+
+## Output requirements
+Every finding must carry a source (URL or tool name) — do not write claims you
+cannot trace. premium_attribution: only explanations you have evidence for.
+red_flags: the substantive risks you found. confidence reflects how sufficient the
+evidence is, not how assertive you sound.
+"""
+"""固定深度那一臂的 prompt。design.md §7 第三组对照。
+
+与 `_SYSTEM` 的差别**只有终止条件**：那份把「什么时候够了」交给模型（这是本系统
+agent 属性最实在的地方），这份写死成四步清单。其余（可追溯的来源、置信度的含义）
+逐字保持一致 —— 否则测出来的差异里混进了 prompt 措辞的影响，而那不是要测的变量。
+"""
+
+
 def _user_prompt(state: CandidateState) -> str:
     listing = state["listing"]
     div = require_divergence(state)
@@ -84,7 +113,13 @@ async def research_node(
     *,
     client: InstrumentedAnthropic,
     tools: list[Any],
+    fixed_depth: bool = False,
 ) -> CandidateState:
+    """`fixed_depth=True` 换成清单式 prompt —— §7 第三组对照的实验臂。
+
+    默认 False，也就是说主流水线的行为一个字节都没变。消融臂由装配层
+    （`build_graph`）按 `Ablation` 显式打开。
+    """
     listing_id = state["listing_id"]
     rounds = state.get("research_rounds", 0)
 
@@ -93,7 +128,7 @@ async def research_node(
             client.run_tools(
                 route=ROUTES["research"],
                 tools=tools,
-                system=_SYSTEM,
+                system=_SYSTEM_FIXED_DEPTH if fixed_depth else _SYSTEM,
                 messages=[{"role": "user", "content": _user_prompt(state)}],
                 span_name="llm.research",
             ),

@@ -36,6 +36,7 @@ from .digest import (
     Section,
     assign,
     build,
+    states_after,
 )
 from .render import render_html, render_text
 from .rules import (
@@ -73,4 +74,5 @@ __all__ = [
     "render_html",
     "render_text",
     "scores_comparable",
+    "states_after",
 ]

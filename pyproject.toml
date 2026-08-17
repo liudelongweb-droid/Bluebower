@@ -38,6 +38,7 @@ dev = [
     "azure-identity>=1.19",
     "opentelemetry-exporter-otlp-proto-grpc>=1.29",
     "langchain-postgres>=0.0.13",
+    "xlsxwriter>=3.2.9",
 ]
 
 # ---------------------------------------------------------------- tooling

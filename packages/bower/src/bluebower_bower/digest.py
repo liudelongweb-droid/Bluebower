@@ -28,6 +28,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
 
+from bluebower_contracts import NotificationState
+
 from .rules import Candidate, DigestConfig, NotifyDecision, is_urgent
 
 
@@ -214,3 +216,42 @@ def _apply_surfaced_cap(digest: Digest, config: DigestConfig) -> None:
     tail.extend(Entry(e.candidate, Section.STILL_HERE, e.decision) for e in spilled)
     tail.sort(key=lambda e: -e.candidate.fit_score)
     digest.overflow = len(spilled)
+
+
+def states_after(digest: Digest) -> list[NotificationState]:
+    """这封 digest 发出去之后，去重状态应当变成什么。§5.1 / §5.2。
+
+    ## 为什么这一步必须存在
+
+    `decide()` 的判据全部读 `notification_state`：安静期、「分数较上次提高 +10」、
+    「上次通知后降价」。**没有人写这张表，那些判据就永远读到 None** —— 表现是每一轮
+    都判「第一次越线」，于是同一套房子天天出现在邮件里，而系统看起来完全正常。
+    实测：库里那张表现在 0 行。
+
+    ## 只记进了邮件的那些
+
+    `suppressed` 里的候选**不写**：它们没被告知，把它们记成「已通知」会让安静期从
+    一次没发生过的通知开始算，等于静默地把它们埋掉 7 天。
+
+    长尾区（`STILL_HERE`）算不算通知过？**算。** 它确实出现在邮件里，一行摘要也是
+    「我提过它了」；不记的话它每天都是「第一次越线」，而一行摘要正是为了让长尾
+    不再反复占版面。
+
+    ## 版本号一起钉住
+
+    两个都要（`rubric_version` 管 value，`criterion_set_version` 管 fit）：少了后者，
+    一次准则重排会让所有 fit 平移，然后被 `scores_comparable` 读成「几十套房子同时
+    变好了 +12 分」，发出一封关于准则改动而不是关于房子的邮件。
+    """
+    return [
+        NotificationState(
+            listing_id=entry.candidate.listing_id,
+            last_notified_at=digest.generated_at,
+            last_notified_fit=entry.candidate.fit_score,
+            last_notified_value=entry.candidate.value_score,
+            last_notified_reason=entry.decision.reason,
+            last_notified_rubric_version=entry.candidate.rubric_version,
+            last_notified_criterion_set_version=entry.candidate.criterion_set_version,
+        )
+        for entry in digest.entries()
+    ]

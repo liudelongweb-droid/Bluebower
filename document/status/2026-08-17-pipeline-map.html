@@ -1,0 +1,706 @@
+<title>从一页存档到一封摘要</title>
+
+<style>
+  /* 沿用 apps/web/src/index.css 的 token —— 这张图讲的就是那个看板，
+     不该长成另一套视觉。扩展的只有状态色（与 accent 分开）。 */
+  :root {
+    --ink: #1d1d1f;
+    --ink-soft: #6e6e73;
+    --canvas: #fbfbfd;
+    --surface: #ffffff;
+    --hairline: #d2d2d7;
+    --accent: #0071e3;
+    --live: #0f7b62;      /* 跑过真实数据 */
+    --idle: #9a6410;      /* 写完了，没在真数据上跑过 */
+    --shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 10px 34px -18px rgba(0, 0, 0, 0.18);
+    --radius: 18px;
+    --ease: cubic-bezier(0.32, 0.72, 0, 1);
+    --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI",
+      ui-sans-serif, system-ui, sans-serif;
+    --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, Menlo, monospace;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --ink: #f5f5f7;
+      --ink-soft: #98989d;
+      --canvas: #0b0b0d;
+      --surface: #151517;
+      --hairline: #2c2c30;
+      --accent: #2f97ff;
+      --live: #35b39a;
+      --idle: #d59a3c;
+      --shadow: 0 1px 2px rgba(0, 0, 0, 0.5), 0 12px 40px -20px rgba(0, 0, 0, 0.8);
+    }
+  }
+
+  :root[data-theme="dark"] {
+    --ink: #f5f5f7;
+    --ink-soft: #98989d;
+    --canvas: #0b0b0d;
+    --surface: #151517;
+    --hairline: #2c2c30;
+    --accent: #2f97ff;
+    --live: #35b39a;
+    --idle: #d59a3c;
+    --shadow: 0 1px 2px rgba(0, 0, 0, 0.5), 0 12px 40px -20px rgba(0, 0, 0, 0.8);
+  }
+
+  * { box-sizing: border-box; }
+
+  body {
+    margin: 0;
+    background: var(--canvas);
+    color: var(--ink);
+    font-family: var(--font-sans);
+    font-size: 16px;
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .wrap {
+    max-width: 1080px;
+    margin: 0 auto;
+    padding: 64px 28px 96px;
+    display: flex;
+    flex-direction: column;
+    gap: 56px;
+  }
+
+  /* ── 头部 */
+  header { display: flex; flex-direction: column; gap: 18px; }
+
+  .eyebrow {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--ink-soft);
+  }
+
+  h1 {
+    margin: 0;
+    font-size: clamp(30px, 4.6vw, 46px);
+    line-height: 1.06;
+    letter-spacing: -0.024em;
+    font-weight: 600;
+    text-wrap: balance;
+  }
+
+  .lede { margin: 0; max-width: 64ch; font-size: 17px; color: var(--ink-soft); }
+
+  /* ── 数字条 */
+  .counts {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
+    gap: 1px;
+    background: var(--hairline);
+    border: 1px solid var(--hairline);
+    border-radius: var(--radius);
+    overflow: hidden;
+  }
+  .count { background: var(--surface); padding: 14px 16px; display: flex; flex-direction: column; gap: 2px; }
+  .count b { font-size: 22px; font-weight: 600; letter-spacing: -0.02em; }
+  .count span { font-size: 11.5px; color: var(--ink-soft); line-height: 1.35; }
+
+  /* ── 图例 */
+  .legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 22px;
+    padding: 14px 18px;
+    border: 1px solid var(--hairline);
+    border-radius: 14px;
+    background: var(--surface);
+    font-size: 12.5px;
+    color: var(--ink-soft);
+  }
+  .legend i { display: inline-flex; align-items: center; gap: 7px; font-style: normal; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+  .dot.live { background: var(--live); }
+  .dot.idle { background: var(--idle); }
+  .dot.none { background: transparent; border: 1.5px dashed var(--ink-soft); }
+
+  /* ── 段落 */
+  section { display: flex; flex-direction: column; gap: 20px; }
+  h2 {
+    margin: 0;
+    font-size: 12px;
+    font-family: var(--font-mono);
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--accent);
+    font-weight: 500;
+  }
+  h3 { margin: 0; font-size: 24px; letter-spacing: -0.018em; font-weight: 600; text-wrap: balance; }
+  p { margin: 0; max-width: 68ch; }
+  .muted { color: var(--ink-soft); font-size: 14.5px; }
+  code {
+    font-family: var(--font-mono);
+    font-size: 0.875em;
+    background: color-mix(in srgb, var(--ink) 6%, transparent);
+    padding: 0.1em 0.36em;
+    border-radius: 5px;
+  }
+
+  /* ── 图 */
+  figure {
+    margin: 0;
+    border: 1px solid var(--hairline);
+    border-radius: var(--radius);
+    background: var(--surface);
+    box-shadow: var(--shadow);
+    overflow: hidden;
+  }
+  .scroll { overflow-x: auto; padding: 22px; }
+  figure svg { display: block; width: 100%; min-width: 720px; height: auto; }
+  figcaption {
+    border-top: 1px solid var(--hairline);
+    padding: 13px 20px;
+    font-size: 13px;
+    color: var(--ink-soft);
+    background: color-mix(in srgb, var(--ink) 3%, transparent);
+  }
+
+  /* SVG 的状态编码。类写在页面样式里而不是 svg 内部 —— 这样它跟着主题走。 */
+  svg text { font-family: var(--font-sans); fill: var(--ink); }
+  svg .mono { font-family: var(--font-mono); }
+  svg .soft { fill: var(--ink-soft); }
+  svg .box { fill: var(--surface); stroke: var(--ink); stroke-width: 1.2; }
+  svg .box.ghost { stroke: var(--ink-soft); stroke-dasharray: 5 4; stroke-width: 1; }
+  svg .store { fill: color-mix(in srgb, var(--accent) 7%, var(--surface)); stroke: var(--accent); stroke-width: 1.2; }
+  svg .band { fill: color-mix(in srgb, var(--ink) 3.5%, transparent); stroke: none; }
+  svg .flow { stroke: var(--ink); stroke-width: 1.3; fill: none; }
+  svg .flow.dead { stroke: var(--ink-soft); stroke-dasharray: 5 4; stroke-width: 1.1; }
+  svg .flow.accent { stroke: var(--accent); stroke-width: 1.6; }
+  svg .tip { fill: var(--ink); }
+  svg .tip.soft { fill: var(--ink-soft); }
+  svg .tip.accent { fill: var(--accent); }
+  svg .d-live { fill: var(--live); }
+  svg .d-idle { fill: var(--idle); }
+  svg .d-none { fill: none; stroke: var(--ink-soft); stroke-width: 1.2; stroke-dasharray: 3 2; }
+
+  /* ── 状态卡 */
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+  .card {
+    border: 1px solid var(--hairline);
+    border-radius: 14px;
+    background: var(--surface);
+    padding: 16px 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .card header { flex-direction: row; align-items: center; gap: 9px; }
+  .card h4 { margin: 0; font-size: 15px; font-weight: 600; letter-spacing: -0.01em; }
+  .card p { font-size: 13.5px; color: var(--ink-soft); }
+  .path { font-family: var(--font-mono); font-size: 11.5px; color: var(--ink-soft); }
+
+  /* ── 表 */
+  .tablewrap { overflow-x: auto; border: 1px solid var(--hairline); border-radius: var(--radius); background: var(--surface); }
+  table { border-collapse: collapse; width: 100%; min-width: 640px; font-size: 14px; }
+  th, td { text-align: left; padding: 13px 18px; border-bottom: 1px solid var(--hairline); vertical-align: top; }
+  th {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--ink-soft);
+    font-weight: 500;
+  }
+  tbody tr:last-child td { border-bottom: none; }
+  td b { font-weight: 600; }
+  td .why { display: block; color: var(--ink-soft); font-size: 13px; margin-top: 3px; }
+
+  .chip {
+    display: inline-block;
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    padding: 3px 8px;
+    border-radius: 999px;
+    white-space: nowrap;
+  }
+  .chip.you { background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent); }
+  .chip.money { background: color-mix(in srgb, var(--idle) 16%, transparent); color: var(--idle); }
+  .chip.ext { background: color-mix(in srgb, var(--ink) 8%, transparent); color: var(--ink-soft); }
+
+  footer { border-top: 1px solid var(--hairline); padding-top: 22px; color: var(--ink-soft); font-size: 13px; }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .wrap > * { animation: rise 0.7s var(--ease) both; }
+    .wrap > *:nth-child(2) { animation-delay: 0.06s; }
+    .wrap > *:nth-child(3) { animation-delay: 0.12s; }
+    .wrap > *:nth-child(4) { animation-delay: 0.18s; }
+  }
+  @keyframes rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+</style>
+
+<div class="wrap">
+  <header>
+    <span class="eyebrow">BlueBower · 2026-08-17 · main @ PR 19</span>
+    <h1>从一页存档到一封摘要</h1>
+    <p class="lede">
+      一套房源进了系统之后到底经过哪些步骤、每一步现在是真的在跑还是只写完了代码。
+      下面三张图按运行顺序拆开：数据怎么进库、一套候选怎么被判断、以及系统怎么从结果里学习。
+      所有数字来自 Azure 上那个库，不是估的。
+    </p>
+  </header>
+
+  <div class="counts">
+    <div class="count"><b>6</b><span>房源，全部评过分</span></div>
+    <div class="count"><b>3 859</b><span>市场基线行（772 suburb × 5 季度）</span></div>
+    <div class="count"><b>72</b><span>准则判定</span></div>
+    <div class="count"><b>10</b><span>调研报告</span></div>
+    <div class="count"><b>296</b><span>trace span，其中 53 次模型调用</span></div>
+    <div class="count"><b>$2.58</b><span>累计模型花费</span></div>
+    <div class="count"><b>0</b><span>发出去的邮件</span></div>
+  </div>
+
+  <div class="legend">
+    <i><span class="dot live"></span>在真实数据上跑过</i>
+    <i><span class="dot idle"></span>代码写完，还没在真数据上跑过</i>
+    <i><span class="dot none"></span>没实现</i>
+    <i>实线箭头 = 今天真的会走；虚线 = 设计里有，现在不走</i>
+  </div>
+
+  <!-- ══════════════════════════════ 图 1 ══════════════════════════════ -->
+  <section>
+    <h2>第一步 · 数据进库</h2>
+    <h3>四个源，两个半在跑</h3>
+    <p>
+      三源价格对账是这个项目的核心论点。实际情况是：REA 页面靠人另存后解析，维州政府的
+      季度中位价<strong>已经在库里且是真数据</strong>，但仓库里没有任何脚本能重现那次加载 ——
+      解析器写好了，调用点是零。Domain 的 AVM 一行都没接。
+    </p>
+
+    <figure>
+      <div class="scroll">
+        <svg viewBox="0 0 900 400" role="img"
+             aria-label="四个数据源到 Postgres 的路径：REA 存档页与 Vicmap 地籍在跑，VPSR 解析器有实现但没有调用点，Domain API 未实现">
+          <defs>
+            <marker id="a1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+              <polygon class="tip" points="0,1 9,5 0,9" />
+            </marker>
+            <marker id="a1s" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+              <polygon class="tip soft" points="0,1 9,5 0,9" />
+            </marker>
+            <marker id="a1a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+              <polygon class="tip accent" points="0,1 9,5 0,9" />
+            </marker>
+          </defs>
+
+          <!-- 源 -->
+          <text class="mono soft" x="16" y="24" font-size="10.5" letter-spacing="1.4">源</text>
+
+          <rect class="box" x="16" y="36" width="182" height="52" rx="10" />
+          <circle class="d-live" cx="32" cy="52" r="4" />
+          <text x="44" y="56" font-size="13">REA 页面</text>
+          <text class="soft" x="30" y="76" font-size="11.5">人在浏览器里另存</text>
+
+          <rect class="box" x="230" y="36" width="182" height="52" rx="10" />
+          <circle class="d-live" cx="246" cy="52" r="4" />
+          <text x="258" y="56" font-size="13">Vicmap 地籍 WFS</text>
+          <text class="soft" x="244" y="76" font-size="11.5">地块面积，匿名可取</text>
+
+          <rect class="box" x="444" y="36" width="182" height="52" rx="10" />
+          <circle class="d-live" cx="460" cy="52" r="4" />
+          <text x="472" y="56" font-size="13">VPSR 季度 .xls</text>
+          <text class="soft" x="458" y="76" font-size="11.5">772 suburb 中位价</text>
+
+          <rect class="box ghost" x="658" y="36" width="182" height="52" rx="10" />
+          <circle class="d-none" cx="674" cy="52" r="4" />
+          <text class="soft" x="686" y="56" font-size="13">Domain API</text>
+          <text class="soft" x="672" y="76" font-size="11.5">AVM 估值 —— 未接入</text>
+
+          <!-- 源 → 解析 -->
+          <line class="flow" x1="107" y1="88" x2="107" y2="128" marker-end="url(#a1)" />
+          <line class="flow" x1="321" y1="88" x2="321" y2="128" marker-end="url(#a1)" />
+          <line class="flow" x1="535" y1="88" x2="535" y2="128" marker-end="url(#a1)" />
+          <line class="flow dead" x1="749" y1="88" x2="749" y2="128" marker-end="url(#a1s)" />
+
+          <!-- 解析层 -->
+          <text class="mono soft" x="16" y="122" font-size="10.5" letter-spacing="1.4">解析</text>
+
+          <rect class="box" x="16" y="130" width="182" height="46" rx="10" />
+          <circle class="d-live" cx="32" cy="146" r="4" />
+          <text class="mono" x="44" y="150" font-size="11.5">parse_rea_saved</text>
+          <text class="soft" x="30" y="166" font-size="11">字段 + 照片 + 户型图</text>
+
+          <rect class="box" x="230" y="130" width="182" height="46" rx="10" />
+          <circle class="d-live" cx="246" cy="146" r="4" />
+          <text class="mono" x="258" y="150" font-size="11.5">find_parcels</text>
+          <text class="soft" x="244" y="166" font-size="11">缺土地面积时补，不覆盖</text>
+
+          <rect class="box" x="444" y="130" width="182" height="46" rx="10" />
+          <circle class="d-idle" cx="460" cy="146" r="4" />
+          <text class="mono" x="472" y="150" font-size="11.5">parse_vpsr</text>
+          <text class="soft" x="458" y="166" font-size="11">有实现，调用点 0</text>
+
+          <rect class="box ghost" x="658" y="130" width="182" height="46" rx="10" />
+          <text class="soft mono" x="686" y="150" font-size="11.5">collector/domain.py</text>
+          <text class="soft" x="672" y="166" font-size="11">这个文件不存在</text>
+
+          <!-- 归一化补空 -->
+          <line class="flow" x1="107" y1="176" x2="107" y2="214" marker-end="url(#a1)" />
+          <rect class="box" x="16" y="216" width="396" height="46" rx="10" />
+          <circle class="d-idle" cx="32" cy="232" r="4" />
+          <text x="44" y="236" font-size="13">归一化补空</text>
+          <text class="mono soft" x="152" y="236" font-size="11">acquisition_normalize · Haiku</text>
+          <text class="soft" x="30" y="252" font-size="11">只补空字段，引文必须逐字在原文里，否则丢弃 —— 缺本地存档页，未在真页面上跑过</text>
+          <line class="flow" x1="321" y1="176" x2="321" y2="214" marker-end="url(#a1)" />
+
+          <!-- 落库 -->
+          <line class="flow accent" x1="214" y1="262" x2="214" y2="312" marker-end="url(#a1a)" />
+          <line class="flow dead" x1="535" y1="176" x2="535" y2="312" marker-end="url(#a1s)" />
+          <text class="soft mono" x="545" y="240" font-size="10.5">一次性人工加载</text>
+          <text class="soft mono" x="545" y="254" font-size="10.5">仓库里无脚本可重现</text>
+
+          <rect class="store" x="16" y="314" width="824" height="66" rx="12" />
+          <text class="mono" x="34" y="340" font-size="12">Postgres + pgvector</text>
+          <text class="soft" x="34" y="360" font-size="11.5">listing 6 · listing_snapshot 6 · market_baseline 3 859 · listing_embedding 0（§5.6 检索未实现）</text>
+        </svg>
+      </div>
+      <figcaption>
+        采集侧：三条实线是今天真的会走的路。VPSR 那条虚线是库里数据的真实来路 ——
+        一次没有脚本记录的人工加载，也是这一层最脆的地方。
+      </figcaption>
+    </figure>
+
+    <div class="cards">
+      <div class="card">
+        <header><span class="dot idle"></span><h4>VPSR 没有入库脚本</h4></header>
+        <p>库里 772 个 suburb 的中位价是真的，但 <code>parse_vpsr</code> 零调用点。换季度数据要重来一次时，没有可跑的命令。</p>
+        <span class="path">packages/collector/vic_sales.py</span>
+      </div>
+      <div class="card">
+        <header><span class="dot none"></span><h4>户型图全空</h4></header>
+        <p>6 套房源照片 11–24 张，户型图 <b>0</b>。<code>media.floorplans</code> 的键路径大概是错的，要一页存档页才能定位。</p>
+        <span class="path">scripts/parse_rea_saved.py:218</span>
+      </div>
+      <div class="card">
+        <header><span class="dot none"></span><h4>三源变两源</h4></header>
+        <p><code>domain_avm_estimate</code> 全代码写死 <code>None</code>，divergence 实际跑在要价 vs 政府中位价上。三方算术写好了、有测试，差一个连接器。</p>
+        <span class="path">packages/memory/repo.py:295</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- ══════════════════════════════ 图 2 ══════════════════════════════ -->
+  <section>
+    <h2>第二步 · 一套候选被判断</h2>
+    <h3>五个节点、四个条件路由，判断在哪里花钱</h3>
+    <p>
+      失效是<strong>状态</strong>不是事件：一条 SQL 查出「谁的分数过期了」，顺便推导出哪些阶段可以复用。
+      入口路由能直接跳到评分（偏好改了但房源事实没变），Valuation 证据不足时能回头要一次调研 ——
+      这两条边是「存量重评从昂贵变可接受」的全部原因。
+    </p>
+
+    <figure>
+      <div class="scroll">
+        <svg viewBox="0 0 900 330" role="img"
+             aria-label="失效查询到队列再到 LangGraph 五节点图：divergence、triage、research、valuation、persist，四个条件路由，以及 valuation 回调 research 的回环">
+          <defs>
+            <marker id="a2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+              <polygon class="tip" points="0,1 9,5 0,9" />
+            </marker>
+            <marker id="a2a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+              <polygon class="tip accent" points="0,1 9,5 0,9" />
+            </marker>
+          </defs>
+
+          <!-- 前段 -->
+          <rect class="box" x="16" y="30" width="150" height="48" rx="10" />
+          <circle class="d-live" cx="32" cy="46" r="4" />
+          <text class="mono" x="44" y="50" font-size="11.5">find_stale</text>
+          <text class="soft" x="30" y="68" font-size="11">一条 SQL，声明式</text>
+
+          <line class="flow" x1="166" y1="54" x2="206" y2="54" marker-end="url(#a2)" />
+          <text class="soft mono" x="170" y="44" font-size="10">ReusePlan</text>
+
+          <rect class="box" x="208" y="30" width="132" height="48" rx="10" />
+          <circle class="d-live" cx="224" cy="46" r="4" />
+          <text class="mono" x="236" y="50" font-size="11.5">queue</text>
+          <text class="soft" x="222" y="68" font-size="11">本地 Postgres 实现</text>
+
+          <line class="flow" x1="340" y1="54" x2="380" y2="54" marker-end="url(#a2)" />
+
+          <rect class="box" x="382" y="30" width="150" height="48" rx="10" />
+          <circle class="d-live" cx="398" cy="46" r="4" />
+          <text class="mono" x="410" y="50" font-size="11.5">worker</text>
+          <text class="soft" x="396" y="68" font-size="11">唯一执行入口</text>
+
+          <!-- 预算熔断 -->
+          <rect class="box" x="574" y="30" width="266" height="48" rx="10" />
+          <circle class="d-live" cx="590" cy="46" r="4" />
+          <text x="602" y="50" font-size="12.5">预算熔断 · 确定性代码</text>
+          <text class="soft" x="588" y="68" font-size="11">超上限的候选转 DEFERRED_BUDGET，不丢工作</text>
+          <line class="flow" x1="532" y1="54" x2="572" y2="54" marker-end="url(#a2)" />
+
+          <!-- 图带 -->
+          <rect class="band" x="16" y="104" width="824" height="126" rx="14" />
+          <text class="mono soft" x="32" y="126" font-size="10.5" letter-spacing="1.4">LANGGRAPH · 可恢复 · checkpoint TTL 48h</text>
+
+          <rect class="box" x="32" y="140" width="128" height="52" rx="10" />
+          <circle class="d-live" cx="46" cy="156" r="4" />
+          <text class="mono" x="58" y="160" font-size="11">divergence</text>
+          <text class="soft" x="44" y="178" font-size="10.5">纯算术，零模型</text>
+
+          <rect class="box" x="192" y="140" width="128" height="52" rx="10" />
+          <circle class="d-live" cx="206" cy="156" r="4" />
+          <text class="mono" x="218" y="160" font-size="11">triage</text>
+          <text class="soft" x="204" y="178" font-size="10.5">Haiku，结构化</text>
+
+          <rect class="box" x="352" y="140" width="128" height="52" rx="10" />
+          <circle class="d-live" cx="366" cy="156" r="4" />
+          <text class="mono" x="378" y="160" font-size="11">research</text>
+          <text class="soft" x="364" y="178" font-size="10.5">agent，深度可变</text>
+
+          <rect class="box" x="512" y="140" width="128" height="52" rx="10" />
+          <circle class="d-live" cx="526" cy="156" r="4" />
+          <text class="mono" x="538" y="160" font-size="11">valuation</text>
+          <text class="soft" x="524" y="178" font-size="10.5">Opus + 准则打分</text>
+
+          <rect class="box" x="672" y="140" width="152" height="52" rx="10" />
+          <circle class="d-live" cx="686" cy="156" r="4" />
+          <text class="mono" x="698" y="160" font-size="11">persist</text>
+          <text class="soft" x="684" y="178" font-size="10.5">唯一提交点</text>
+
+          <line class="flow" x1="160" y1="166" x2="190" y2="166" marker-end="url(#a2)" />
+          <line class="flow" x1="320" y1="166" x2="350" y2="166" marker-end="url(#a2)" />
+          <line class="flow" x1="480" y1="166" x2="510" y2="166" marker-end="url(#a2)" />
+          <line class="flow" x1="640" y1="166" x2="670" y2="166" marker-end="url(#a2)" />
+
+          <!-- 回环：valuation → research -->
+          <path class="flow accent" d="M 560 192 L 560 214 L 416 214 L 416 194" marker-end="url(#a2a)" />
+          <text class="mono" x="424" y="228" font-size="10.5">证据不足时回头要一次调研 · 每候选最多一轮</text>
+
+          <!-- 入口跳过 -->
+          <path class="flow accent" d="M 96 140 L 96 118 L 576 118 L 576 138" marker-end="url(#a2a)" />
+          <text class="mono" x="200" y="114" font-size="10.5">偏好/准则变了：房源事实没变，直接进评分</text>
+
+          <!-- 输出 -->
+          <line class="flow" x1="748" y1="230" x2="748" y2="266" marker-end="url(#a2)" />
+          <rect class="store" x="500" y="268" width="340" height="48" rx="10" />
+          <text class="soft" x="516" y="290" font-size="11.5">listing_valuation 6 · criterion_assessment 72</text>
+          <text class="soft" x="516" y="307" font-size="11.5">research_report 10 · candidate_state 6 · trace_span 296</text>
+        </svg>
+      </div>
+      <figcaption>
+        编排层：五个节点全部在真实候选上跑过。两条蓝色边是设计里最贵的判断被省下来的地方 ——
+        入口跳过与调研回环。
+      </figcaption>
+    </figure>
+  </section>
+
+  <!-- ══════════════════════════════ 图 3 ══════════════════════════════ -->
+  <section>
+    <h2>第三步 · 结果去哪、系统学到什么</h2>
+    <h3>四条回路，三条通、一条断在最后一步</h3>
+    <p>
+      评完分之后有四条路。看板与人工标注这条最完整；成本审查刚刚在真 trace 上跑通；
+      质量诊断写完了但会主动说「数据不够」而不调模型；摘要组装完成、<strong>投递没做</strong> ——
+      这也是唯一一条你明确划出去的。
+    </p>
+
+    <figure>
+      <div class="scroll">
+        <svg viewBox="0 0 900 420" role="img"
+             aria-label="评分之后的四条回路：看板与标注、摘要组装但投递缺失、eval 与质量诊断、成本审查与自愈提案">
+          <defs>
+            <marker id="a3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+              <polygon class="tip" points="0,1 9,5 0,9" />
+            </marker>
+            <marker id="a3s" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+              <polygon class="tip soft" points="0,1 9,5 0,9" />
+            </marker>
+            <marker id="a3a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+              <polygon class="tip accent" points="0,1 9,5 0,9" />
+            </marker>
+          </defs>
+
+          <rect class="store" x="330" y="16" width="240" height="44" rx="10" />
+          <text class="mono" x="348" y="35" font-size="11.5">分数 + 判定 + trace</text>
+          <text class="soft" x="348" y="51" font-size="11">落在同一个库里</text>
+
+          <!-- 分四路 -->
+          <path class="flow" d="M 400 60 L 400 78 L 116 78 L 116 96" marker-end="url(#a3)" />
+          <path class="flow" d="M 470 60 L 470 78 L 340 78 L 340 96" marker-end="url(#a3)" />
+          <path class="flow" d="M 500 60 L 500 78 L 570 78 L 570 96" marker-end="url(#a3)" />
+          <path class="flow" d="M 540 60 L 540 78 L 790 78 L 790 96" marker-end="url(#a3)" />
+
+          <!-- 回路 1：看板 -->
+          <rect class="box" x="16" y="98" width="200" height="50" rx="10" />
+          <circle class="d-live" cx="32" cy="114" r="4" />
+          <text x="44" y="118" font-size="12.5">看板 · API + React</text>
+          <text class="soft" x="30" y="136" font-size="11">分数、理由、红旗、价格对比</text>
+
+          <line class="flow" x1="116" y1="148" x2="116" y2="180" marker-end="url(#a3)" />
+          <rect class="box" x="16" y="182" width="200" height="50" rx="10" />
+          <circle class="d-live" cx="32" cy="198" r="4" />
+          <text x="44" y="202" font-size="12.5">人工标注 4 条</text>
+          <text class="soft" x="30" y="220" font-size="11">fit 1–10 + 成交价 = 地面真相</text>
+
+          <line class="flow" x1="116" y1="232" x2="116" y2="264" marker-end="url(#a3)" />
+          <rect class="box" x="16" y="266" width="200" height="50" rx="10" />
+          <circle class="d-idle" cx="32" cy="282" r="4" />
+          <text x="44" y="286" font-size="12.5">Keep / Pass 反馈</text>
+          <text class="soft" x="30" y="304" font-size="11">刚接上界面，库里 0 条</text>
+
+          <path class="flow dead" d="M 116 316 L 116 348" marker-end="url(#a3s)" />
+          <rect class="box ghost" x="16" y="350" width="200" height="50" rx="10" />
+          <circle class="d-none" cx="32" cy="366" r="4" />
+          <text class="soft" x="44" y="370" font-size="12.5">§5.6 相似房源检索</text>
+          <text class="soft" x="30" y="388" font-size="11">embedding 未实现 · 0 行</text>
+
+          <!-- 回路 2：摘要 -->
+          <rect class="box" x="240" y="98" width="200" height="50" rx="10" />
+          <circle class="d-live" cx="256" cy="114" r="4" />
+          <text x="268" y="118" font-size="12.5">通知判定 · rules</text>
+          <text class="soft" x="254" y="136" font-size="11">阈值 / 降价 / 7 天去重</text>
+
+          <line class="flow" x1="340" y1="148" x2="340" y2="180" marker-end="url(#a3)" />
+          <rect class="box" x="240" y="182" width="200" height="50" rx="10" />
+          <circle class="d-live" cx="256" cy="198" r="4" />
+          <text x="268" y="202" font-size="12.5">摘要组装 + HTML</text>
+          <text class="soft" x="254" y="220" font-size="11">分区、紧迫度、top-10 闸门</text>
+
+          <path class="flow dead" d="M 340 232 L 340 264" marker-end="url(#a3s)" />
+          <rect class="box ghost" x="240" y="266" width="200" height="50" rx="10" />
+          <circle class="d-none" cx="256" cy="282" r="4" />
+          <text class="soft" x="268" y="286" font-size="12.5">ACS 邮件投递</text>
+          <text class="soft" x="254" y="304" font-size="11">未做 —— 你划出的范围</text>
+
+          <text class="soft mono" x="254" y="340" font-size="10.5">notification_state 0 行</text>
+          <text class="soft mono" x="254" y="356" font-size="10.5">所以去重判据还没开始积累</text>
+
+          <!-- 回路 3：eval -->
+          <rect class="box" x="470" y="98" width="200" height="50" rx="10" />
+          <circle class="d-live" cx="486" cy="114" r="4" />
+          <text class="mono" x="498" y="118" font-size="11.5">eval.run → eval.gate</text>
+          <text class="soft" x="484" y="136" font-size="11">指标落库，回归则 exit 1</text>
+
+          <line class="flow" x1="570" y1="148" x2="570" y2="180" marker-end="url(#a3)" />
+          <rect class="box" x="470" y="182" width="200" height="50" rx="10" />
+          <circle class="d-idle" cx="486" cy="198" r="4" />
+          <text x="498" y="202" font-size="12.5">质量诊断 agent</text>
+          <text class="soft" x="484" y="220" font-size="11">n=4 &lt; 10 ⇒ 拒答，不调模型</text>
+
+          <path class="flow dead" d="M 570 232 L 570 264" marker-end="url(#a3s)" />
+          <rect class="box ghost" x="470" y="266" width="200" height="50" rx="10" />
+          <circle class="d-none" cx="486" cy="282" r="4" />
+          <text class="soft" x="498" y="286" font-size="12.5">消融实验三组对照</text>
+          <text class="soft" x="484" y="304" font-size="11">--variant 只打标签，不改行为</text>
+
+          <!-- 回路 4：成本 / 自愈 -->
+          <rect class="box" x="700" y="98" width="184" height="50" rx="10" />
+          <circle class="d-live" cx="716" cy="114" r="4" />
+          <text x="728" y="118" font-size="12.5">成本审查 agent</text>
+          <text class="soft" x="714" y="136" font-size="11">已在真 trace 上跑通</text>
+
+          <line class="flow accent" x1="792" y1="148" x2="792" y2="180" marker-end="url(#a3a)" />
+          <rect class="box" x="700" y="182" width="184" height="50" rx="10" />
+          <circle class="d-idle" cx="716" cy="198" r="4" />
+          <text x="728" y="202" font-size="12.5">schema 自愈 agent</text>
+          <text class="soft" x="714" y="220" font-size="11">只在合成漂移样本上验过</text>
+
+          <line class="flow accent" x1="792" y1="232" x2="792" y2="264" marker-end="url(#a3a)" />
+          <rect class="box" x="700" y="266" width="184" height="50" rx="10" />
+          <circle class="d-live" cx="716" cy="282" r="4" />
+          <text x="728" y="286" font-size="12.5">提案文件 → PR</text>
+          <text class="soft" x="714" y="304" font-size="11">三个 agent 都不能自己落地</text>
+
+          <text class="soft mono" x="700" y="344" font-size="10.5">「只能开 PR」是这三条回路唯一的出口</text>
+          <text class="soft mono" x="700" y="360" font-size="10.5">没有任何 agent 能改生产 prompt 或路由表</text>
+        </svg>
+      </div>
+      <figcaption>
+        产出与学习：每条回路都止在同一种地方 —— 需要人的判断（读 PR、标注、按发送键）。
+        虚线是四处断口，其中只有 ACS 投递是你主动划出去的。
+      </figcaption>
+    </figure>
+  </section>
+
+  <!-- ══════════════════════════════ 未完成 ══════════════════════════════ -->
+  <section>
+    <h2>还没完成的</h2>
+    <h3>按「卡在什么上」分，而不是按模块分</h3>
+    <p class="muted">
+      核心功能都有实现且都有调用点了。剩下的每一条都卡在代码之外的东西上 —— 这一列才是有信息量的。
+    </p>
+
+    <div class="tablewrap">
+      <table>
+        <thead>
+          <tr><th>卡在</th><th>事情</th><th>解锁什么</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><span class="chip you">你的操作</span></td>
+            <td>
+              <b>存 20+ 页 REA 房源</b>
+              <span class="why">现在 6 套。同时能验户型图键路径、跑通归一化补空的真实调用</span>
+            </td>
+            <td>precision@10 脱离退化、Spearman 有意义、质量 agent 第一次真的说话、README 两张指标表</td>
+          </tr>
+          <tr>
+            <td><span class="chip you">你的操作</span></td>
+            <td>
+              <b>在 ADO 建 pipeline + Build Validation 策略</b>
+              <span class="why">刚查过：build definitions <b>0</b> 个，历史构建 <b>0</b> 次</span>
+            </td>
+            <td>245 个测试、ruff、pyright、前端三步真正成为门禁，而不是靠我本地跑</td>
+          </tr>
+          <tr>
+            <td><span class="chip you">你的操作</span></td>
+            <td>
+              <b>重排准则，看 spearman_fit 能不能拉回来</b>
+              <span class="why">基线 −0.9487。当前权重 <code>weight_source</code> 全是占位先验</span>
+            </td>
+            <td>第一个「改了东西 → 指标动了」的完整回合</td>
+          </tr>
+          <tr>
+            <td><span class="chip money">要花钱</span></td>
+            <td>
+              <b>消融实验的 orchestrator 开关</b>
+              <span class="why">有/无政府基线、有/无历史反馈、Research 固定深度 vs 冲突驱动</span>
+            </td>
+            <td>README 那张消融表 —— 简历上最有价值的数字，也是「它是 agent」最硬的证据</td>
+          </tr>
+          <tr>
+            <td><span class="chip ext">外部依赖</span></td>
+            <td>
+              <b>Domain AVM 接入</b>
+              <span class="why">Price Estimation 是独立 package，要单独审批</span>
+            </td>
+            <td>三源对账变成真的三源。拿不到 key 就保持现在的诚实说法</td>
+          </tr>
+          <tr>
+            <td><span class="chip ext">外部依赖</span></td>
+            <td>
+              <b>deploy.yml 搬到 ADO</b>
+              <span class="why">GitHub Actions 在 ADO 仓库上永不触发；要 service connection 取代 OIDC</span>
+            </td>
+            <td>infra/ 里那套 AKS + KEDA 从「声明过」变成「部署过」。另有 4 条迁移要手动跑</td>
+          </tr>
+          <tr>
+            <td><span class="chip ext">外部依赖</span></td>
+            <td>
+              <b>ACS 邮件投递</b>
+              <span class="why">开资源、配域名、处理投递率</span>
+            </td>
+            <td>唯一一条你明确划出范围的 —— 摘要现在只能预览</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <footer>
+    数字取自 <code>bluebower.postgres.database.azure.com</code>，2026-08-17；代码状态为 main 合入 PR 19 之后，
+    PR 20（meta plane + memory 测试）待合。图中「跑过真实数据」指在这个库的 6 套房源或 296 条 span 上实际执行过，
+    不是指通过了单元测试。
+  </footer>
+</div>

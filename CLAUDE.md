@@ -51,10 +51,23 @@ validation comes from a *Build Validation branch policy* on `main`, configured i
 the ADO UI. Until someone adds that policy, the pipeline only runs post-merge. The
 file's header comment has the two steps.
 
+Deployment is [`azure-pipelines-deploy.yml`](azure-pipelines-deploy.yml) — build three
+images, migrate, roll out to AKS. It is a separate pipeline from CI on purpose: a red
+CI means *don't merge*, a red deploy means *production did not update*.
+
+⚠️ **It needs a service connection first.** `Project settings → Service connections →
+Azure Resource Manager → Workload Identity federation`, named `bluebower-azure`, plus a
+`bluebower-deploy` variable group. Federation keeps §8.4's no-long-lived-keys property
+on ADO, so don't fall back to a service principal secret. The file's header has all three
+steps. **Nothing has been deployed yet** — the manifests under `infra/` have never been
+applied, and PRs 15–21 carry migrations that a first deploy has to run.
+
 ⚠️ **`.github/workflows/` never runs.** GitHub Actions do not fire on an ADO repo.
-`ci.yml` is kept only as the record of what Prompt CI (§7) should look like once an
-`eval/` harness exists; `deploy.yml` describes a deploy that has to be re-pointed at
-an ADO service connection before it is real. Neither has ever executed.
+`ci.yml` is kept only as the record of what Prompt CI (§7) should look like — note that
+its shape assumes running the pipeline on a smoke subset, which costs money, so it is not
+the same thing as running `eval.run` + `eval.gate` (those are free: they read scores
+already in the database and compute arithmetic). `deploy.yml` was deleted when the ADO
+deploy pipeline replaced it.
 
 ## Running things
 

@@ -68,10 +68,24 @@ def _user_prompt(state: CandidateState, pref: UserPreference) -> str:
         if div.asking_vs_avm_pct is not None
         else "Domain AVM: unavailable"
     )
+    # market 为 None：`no_market_baseline` 消融臂，或这个 suburb 没有基线行。
+    # 说出「没有」而不是省掉这两行 —— 缺了基线还照常判「要不要调研」的话，
+    # 模型会把 divergence_score 里那个缺失贡献的 0 读成「没有偏离」。
+    median_line = (
+        f"Asking vs {listing.suburb} median for this property type "
+        f"(AUD {market.vic_median_price:,}): {div.median_delta_text}"
+        if market
+        else f"No government median available for {listing.suburb} in this run"
+    )
+    trend_line = (
+        f"Suburb four-quarter trend: {div.trend_direction} ({market.vic_median_trend_4q:+.1%})"
+        if market
+        else "Suburb trend: unknown (no baseline)"
+    )
     return f"""## Numeric signals (computed in code — use as given)
-Asking vs {listing.suburb} median for this property type (AUD {market.vic_median_price:,}): {div.median_delta_text}
+{median_line}
 {avm_line}
-Suburb four-quarter trend: {div.trend_direction} ({market.vic_median_trend_4q:+.1%})
+{trend_line}
 Days on market / suburb median: {div.days_on_market_vs_median:.2f}
 divergence_score: {div.divergence_score}
 

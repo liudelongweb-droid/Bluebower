@@ -25,6 +25,7 @@ import functools
 from typing import TYPE_CHECKING, Any, Literal
 
 from bluebower_contracts import (
+    Ablation,
     CandidateState,
     CriterionSet,
     Lane,
@@ -68,8 +69,17 @@ def route_after_divergence(state: CandidateState) -> Literal["triage", "valuatio
     return "valuation" if state["reuse"].reuse_research else "triage"
 
 
-def route_after_triage(state: CandidateState) -> Literal["research", "valuation"]:
-    """router C —— 触发调研的决策由 Triage 分类器做出，Orchestrator 只执行。"""
+def route_after_triage(
+    state: CandidateState, *, ablation: Ablation | None = None
+) -> Literal["research", "valuation"]:
+    """router C —— 触发调研的决策由 Triage 分类器做出，Orchestrator 只执行。
+
+    ⚠️ `fixed_depth` 消融臂在这里**绕过 Triage 的判断**，每个候选都去调研。
+    这一臂对照的正是「触发与深度都归模型」与「两者都写死」，所以绕过是这条
+    对照的定义本身，不是一个开关上的便利。默认（`ablation=None`）行为不变。
+    """
+    if ablation is not None and ablation.fixed_depth:
+        return "research"
     return "research" if require_triage(state).needs_research else "valuation"
 
 
@@ -98,6 +108,7 @@ def build_graph(
     listing_snapshot_id: int,
     checkpointer: BaseCheckpointSaver[Any],
     lane: Lane = Lane.INCREMENTAL,
+    ablation: Ablation | None = None,
 ) -> CompiledStateGraph[CandidateState, Any, Any, Any]:
     """依赖用 partial 注入，返回**已编译**的图。
 
@@ -124,7 +135,13 @@ def build_graph(
     g = StateGraph(CandidateState)
     g.add_node("divergence", divergence_node)
     g.add_node("triage", functools.partial(triage_node, client=client, preference=preference))
-    g.add_node("research", functools.partial(research_node, client=client, tools=tools))
+    ablation = ablation or Ablation()
+    g.add_node(
+        "research",
+        functools.partial(
+            research_node, client=client, tools=tools, fixed_depth=ablation.fixed_depth
+        ),
+    )
     g.add_node(
         "valuation",
         functools.partial(
@@ -139,7 +156,11 @@ def build_graph(
 
     g.add_conditional_edges(START, route_entry, ["divergence", "valuation"])
     g.add_conditional_edges("divergence", route_after_divergence, ["triage", "valuation"])
-    g.add_conditional_edges("triage", route_after_triage, ["research", "valuation"])
+    g.add_conditional_edges(
+        "triage",
+        functools.partial(route_after_triage, ablation=ablation),
+        ["research", "valuation"],
+    )
     g.add_edge("research", "valuation")
     g.add_conditional_edges("valuation", route_after_valuation, ["research", "persist"])
     g.add_edge("persist", END)

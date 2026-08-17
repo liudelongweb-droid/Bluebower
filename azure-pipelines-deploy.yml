@@ -1,0 +1,159 @@
+# BlueBower 部署流水线（ADO）。design.md §8.4。
+#
+# 这个文件取代 `.github/workflows/deploy.yml` —— 那个从来没有运行过，也永远不会：
+# GitHub Actions 在 Azure Repos 仓库上不触发。逐条搬过来时改动的只有**凭据机制**，
+# 三个阶段（build → migrate → deploy）与 kubectl 的每一条命令都保持原样。
+#
+# ⚠️ **光有这个文件还不够，要在 ADO 里配三样东西**（YAML 表达不了）：
+#
+#   1. Project settings → Service connections → New → Azure Resource Manager
+#      → Workload Identity federation (automatic)。命名为 `bluebower-azure`。
+#      **这是取代 GitHub OIDC 的那一步** —— 它同样是无长期密钥的联合凭据，
+#      §8.4 那条「全链路无长期密钥」在 ADO 上依然成立，不必退回 service principal secret。
+#   2. Pipelines → New pipeline → Existing YAML → 本文件。
+#   3. Pipelines → Library → Variable group `bluebower-deploy`，放下面 variables 里
+#      引用的那些非敏感 ID。**DATABASE_URL 不放这里** —— 见 migrate 阶段的说明。
+#
+# 与 azure-pipelines.yml（CI）的关系：那个跑测试，这个部署。刻意分成两个 pipeline，
+# 因为它们的触发条件与失败含义不同 —— CI 红了是「别合」，部署红了是「线上没更新」。
+
+trigger:
+  branches:
+    include:
+      - main
+
+pr: none # 部署只在 main 上发生。PR 校验是 CI 那条流水线的事。
+
+variables:
+  - group: bluebower-deploy
+  # 变量组里应有：ACR_LOGIN_SERVER · AZURE_RESOURCE_GROUP · AKS_CLUSTER_NAME
+  #              AZURE_CLIENT_ID · AZURE_TENANT_ID · PUBLIC_HOST · KEYVAULT_NAME
+  # 全部是非敏感 ID（§8.4：知道 client-id 不等于能拿到令牌）。
+  - name: serviceConnection
+    value: bluebower-azure
+
+pool:
+  vmImage: ubuntu-latest
+
+stages:
+  # ═════════════════════════════════════════════════════════ build
+  - stage: build
+    displayName: 构建并推镜像
+    jobs:
+      - job: images
+        strategy:
+          matrix:
+            api:
+              imageName: bluebower-api
+              dockerfilePath: apps/api/Dockerfile
+            worker:
+              imageName: bluebower-worker
+              dockerfilePath: apps/worker/Dockerfile
+            web:
+              imageName: bluebower-web
+              dockerfilePath: apps/web/Dockerfile
+        steps:
+          - task: AzureCLI@2
+            displayName: ACR 登录（RBAC，不用 admin 凭据）
+            inputs:
+              azureSubscription: $(serviceConnection)
+              scriptType: bash
+              scriptLocation: inlineScript
+              inlineScript: |
+                set -euo pipefail
+                # ACR_LOGIN_SERVER 形如 x.azurecr.io，az acr login 要的是注册表名
+                az acr login --name "${ACR_LOGIN_SERVER%%.*}"
+
+          - task: Docker@2
+            displayName: build & push $(imageName)
+            inputs:
+              command: buildAndPush
+              repository: $(ACR_LOGIN_SERVER)/$(imageName)
+              dockerfile: $(dockerfilePath)
+              buildContext: .
+              # 同时打 sha 与 latest —— kustomize 用 sha，方便回滚（与原 workflow 一致）
+              tags: |
+                $(Build.SourceVersion)
+                latest
+
+  # ═════════════════════════════════════════════════════════ migrate
+  - stage: migrate
+    displayName: 数据库迁移
+    dependsOn: build
+    jobs:
+      - job: alembic
+        steps:
+          - script: |
+              set -euo pipefail
+              curl -LsSf https://astral.sh/uv/install.sh | sh
+              echo "##vso[task.prependpath]$HOME/.local/bin"
+            displayName: 安装 uv
+
+          - task: AzureCLI@2
+            displayName: alembic upgrade head
+            inputs:
+              azureSubscription: $(serviceConnection)
+              scriptType: bash
+              scriptLocation: inlineScript
+              inlineScript: |
+                set -euo pipefail
+                # ⚠️ 连接串**从 Key Vault 现取**，不进变量组、不进仓库。
+                # 原 workflow 用的是 `secrets.DATABASE_URL`（GitHub Secret），
+                # 那与 §8.4「零长期密钥」自相矛盾 —— 搬过来时顺手修掉：
+                # 服务连接的联合身份已经有 Key Vault 读权限，直接读就是了。
+                DATABASE_URL="$(az keyvault secret show \
+                    --vault-name "$KEYVAULT_NAME" --name database-url \
+                    --query value -o tsv)"
+                export DATABASE_URL
+                uv sync --package bluebower-memory --frozen
+                uv run alembic -c packages/memory/alembic.ini upgrade head
+
+  # ═════════════════════════════════════════════════════════ deploy
+  - stage: deploy
+    displayName: 部署到 AKS
+    dependsOn: migrate
+    jobs:
+      - job: aks
+        steps:
+          - task: AzureCLI@2
+            displayName: 替换占位符并 apply
+            inputs:
+              azureSubscription: $(serviceConnection)
+              scriptType: bash
+              scriptLocation: inlineScript
+              inlineScript: |
+                set -euo pipefail
+                az aks get-credentials --resource-group "$AZURE_RESOURCE_GROUP" \
+                  --name "$AKS_CLUSTER_NAME" --overwrite-existing
+                cd infra/k8s/base
+                sed -i \
+                  -e "s|PLACEHOLDER_ACR|${ACR_LOGIN_SERVER}|g" \
+                  -e "s|PLACEHOLDER_HOST|${PUBLIC_HOST}|g" \
+                  -e "s|PLACEHOLDER_UAMI_CLIENT_ID|${AZURE_CLIENT_ID}|g" \
+                  -e "s|PLACEHOLDER_KEYVAULT_NAME|${KEYVAULT_NAME}|g" \
+                  -e "s|PLACEHOLDER_TENANT_ID|${AZURE_TENANT_ID}|g" \
+                  *.yaml
+                kubectl apply -k .
+
+          - task: AzureCLI@2
+            displayName: 按 sha 固定镜像并等待就绪
+            inputs:
+              azureSubscription: $(serviceConnection)
+              scriptType: bash
+              scriptLocation: inlineScript
+              inlineScript: |
+                set -euo pipefail
+                az aks get-credentials --resource-group "$AZURE_RESOURCE_GROUP" \
+                  --name "$AKS_CLUSTER_NAME" --overwrite-existing
+                SHA="$(Build.SourceVersion)"
+                kubectl -n bluebower set image deployment/backend-api \
+                  api="${ACR_LOGIN_SERVER}/bluebower-api:${SHA}"
+                kubectl -n bluebower set image deployment/frontend \
+                  nginx="${ACR_LOGIN_SERVER}/bluebower-web:${SHA}"
+                kubectl -n bluebower set image deployment/agent-worker \
+                  worker="${ACR_LOGIN_SERVER}/bluebower-worker:${SHA}"
+
+                kubectl -n bluebower rollout status deployment/backend-api --timeout=5m
+                kubectl -n bluebower rollout status deployment/frontend --timeout=5m
+                # agent-worker 刻意不等 —— 它由 KEDA 缩到 0，此刻没有副本是正常状态。
+                # 等它会让每次部署固定超时五分钟然后失败。

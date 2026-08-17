@@ -29,7 +29,16 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from bluebower_bower import Candidate, DigestConfig, build, decide, render_html, render_text
+from bluebower_bower import (
+    Candidate,
+    Digest,
+    DigestConfig,
+    build,
+    decide,
+    render_html,
+    render_text,
+    states_after,
+)
 from bluebower_contracts import NotificationState
 from bluebower_memory import create_pool
 
@@ -129,6 +138,11 @@ async def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--html", type=Path, default=None, help="写一份 HTML 出来")
     parser.add_argument("--explain", action="store_true", help="列出没通知的房源与原因")
+    parser.add_argument(
+        "--commit",
+        action="store_true",
+        help="把这一轮记进 notification_state —— 相当于「已发出」，会启动 7 天安静期",
+    )
     args = parser.parse_args(argv)
 
     now = datetime.now(UTC)
@@ -159,7 +173,71 @@ async def main(argv: list[str] | None = None) -> int:
     if args.html:
         args.html.write_text(render_html(digest), encoding="utf-8")
         log.info("HTML 写到 %s", args.html)
+
+    if args.commit:
+        await commit(digest)
+    elif not digest.is_empty():
+        log.info(
+            "预览而已，没有写 notification_state（%d 条）。要让 7 天去重开始计时，加 --commit。",
+            digest.total(),
+        )
     return 0
+
+
+COMMIT_SQL = """
+INSERT INTO notification_state
+    (listing_id, last_notified_at, last_notified_fit, last_notified_value,
+     last_notified_reason, last_notified_rubric_version, last_notified_criterion_set_version)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
+ON CONFLICT (listing_id) DO UPDATE
+   SET last_notified_at = EXCLUDED.last_notified_at,
+       last_notified_fit = EXCLUDED.last_notified_fit,
+       last_notified_value = EXCLUDED.last_notified_value,
+       last_notified_reason = EXCLUDED.last_notified_reason,
+       last_notified_rubric_version = EXCLUDED.last_notified_rubric_version,
+       last_notified_criterion_set_version = EXCLUDED.last_notified_criterion_set_version
+"""
+
+
+async def commit(digest: Digest) -> None:
+    """把这一轮记进 `notification_state`。
+
+    ## 为什么这件事需要一个显式开关
+
+    `decide()` 的三条判据（安静期、分数提高 +10、上次通知后降价）全部读这张表。
+    **没人写它，那些判据就永远读到 None** —— 每一轮都判「第一次越线」，于是同一套
+    房子天天出现，而系统看起来完全正常。实测：这张表现在 0 行，也就是说去重逻辑
+    从来没有真正生效过。
+
+    但反过来，让**预览**自动写它更糟：预览一次就消耗掉 7 天安静期，那套房子在真正
+    发信的那天会被自己的预览挡住。所以是 `--commit`，且默认关。
+
+    真正的投递（ACS）落地后，它调的就是这个函数 —— 而不是自己再写一遍 upsert。
+    `states_after` 的判断（只记进了邮件的、长尾也算、两个版本号都钉住）在那时同样成立。
+    """
+    states = states_after(digest)
+    if not states:
+        log.info("没有要记的 —— digest 是空的")
+        return
+
+    pool = await create_pool(os.environ["DATABASE_URL"])
+    try:
+        async with pool.acquire() as conn, conn.transaction():
+            for state in states:
+                await conn.execute(
+                    COMMIT_SQL,
+                    state.listing_id,
+                    state.last_notified_at,
+                    state.last_notified_fit,
+                    state.last_notified_value,
+                    state.last_notified_reason,
+                    state.last_notified_rubric_version,
+                    state.last_notified_criterion_set_version,
+                )
+    finally:
+        await pool.close()
+
+    log.info("已记 %d 条 notification_state —— 这些房源进入 7 天安静期", len(states))
 
 
 if __name__ == "__main__":

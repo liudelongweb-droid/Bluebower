@@ -67,26 +67,34 @@ def passes_hard_filter(listing: dict[str, Any], pref: UserPreference) -> tuple[b
 # ══════════════════════════════════════════════ B 阶段：信号对账
 def compute_divergence(
     listing: NormalizedListing,
-    market: MarketContext,
+    market: MarketContext | None,
     *,
     median_days_on_market: float = DEFAULT_MEDIAN_DAYS_ON_MARKET,
 ) -> DivergenceSignal:
-    """量化矛盾。模型只负责**解释**这个矛盾，不负责算它。"""
+    """量化矛盾。模型只负责**解释**这个矛盾，不负责算它。
+
+    `market` 为 `None` 有两种来路，处理方式相同：`no_market_baseline` 消融臂刻意
+    不查基线，或者这个 suburb 在 `market_baseline` 里没有行。此时**两条市场维度
+    一并变成 None、趋势记 FLAT**，divergence 退化成只看挂牌时长 —— 那正是这一臂
+    要测的东西：政府数据拿掉之后还剩多少判断力。
+
+    ⚠️ 缺基线时**不能把偏离填 0**，理由与无要价那条完全相同（见下）。
+    """
     asking = listing.asking_price
-    median = market.vic_median_price
+    median = market.vic_median_price if market else None
 
     # ⚠️ 无要价 ⇒ None，**不能填 0.0**。0.0 与「要价恰好等于中位价」不可区分，
     # 会把「数据缺失」伪装成「定价精准贴合市场」这个强信号（见 DivergenceSignal 的说明）。
-    asking_vs_median = ((asking - median) / median) if asking else None
+    asking_vs_median = ((asking - median) / median) if asking and median else None
 
     # AVM 可能不可得（Price Estimation 是 Domain 的独立 package）。
     # None 时 §2.3 退化为「要价 vs 政府基线 + Research 调研发现」——
     # 第三源从「另一个算法的意见」变成「agent 自己查出来的事实」，亮点仍成立。
     asking_vs_avm = None
-    if asking and market.domain_avm_estimate:
+    if asking and market and market.domain_avm_estimate:
         asking_vs_avm = (asking - market.domain_avm_estimate) / market.domain_avm_estimate
 
-    trend = market.vic_median_trend_4q
+    trend = market.vic_median_trend_4q if market else 0.0
     direction = (
         TrendDirection.RISING
         if trend > 0.02

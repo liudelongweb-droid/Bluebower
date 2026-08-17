@@ -4,11 +4,20 @@
     uv run python -m eval.run --subset smoke
     uv run python -m eval.run --kind ablation --variant no_market_baseline
 
-⚠️ **`--variant` 只是给这次度量打标签，它不会改变流水线的行为。** 真正的消融
-（关掉市场基线、关掉历史反馈检索、把 Research 换成固定深度）需要 orchestrator
-上对应的开关，那些开关还不存在。在它们到位之前，正确的用法是：手工改配置跑一次
-worker，再带着 `--variant` 跑一次本命令。把这件事写在这里，是因为一个能接受
-`--variant` 却什么都不做的参数，会让消融表上出现看起来像实验结果的数字。
+## `--variant` 在这里仍然只是标签 —— 改行为的开关在 worker 上
+
+一次消融是**两条命令**，顺序不能反：
+
+    uv run bluebower-worker --variant no_market_baseline      # ① 用那一臂的行为跑一遍
+    uv run python -m eval.run --kind ablation --variant no_market_baseline   # ② 度量它
+
+① 才是改行为的地方（`bluebower_contracts.Ablation` → `Orchestrator` → 图），
+② 只是把指标按臂名分组存下来。两条命令的 `--variant` 必须写同一个名字 ——
+写错的后果是表里那一行的标签与它实际跑的东西不一致，而这是这张表唯一不能出错
+的地方（所以 ① 对未知臂名直接报错，不会静默回落到 baseline）。
+
+⚠️ `no_feedback_history` 那一臂 ① 会拒绝执行：§5.6 的检索还没实现，它与 baseline
+完全相同，跑它只会在表里留下一对看起来像实验结果的相同数字。
 """
 
 from __future__ import annotations

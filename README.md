@@ -102,7 +102,7 @@ The golden set holds **four** labelled listings. A rank correlation over four po
 
 ### Ablations
 
-What each component is worth, measured rather than asserted. `eval.run --variant` currently records a variant label without changing pipeline behaviour; each row below needs a real orchestrator switch, and each costs money to run.
+What each component is worth, measured rather than asserted. The switches now exist — `bluebower-worker --variant no_market_baseline` really does skip the government baseline, and `--variant fixed_depth` really does bypass triage and prescribe the research depth — so the empty cells below are one paid run per arm away, not one feature away. The third arm refuses to run: retrieval of feedback history is not implemented, so that arm is identical to the baseline, and a pair of identical numbers under two different labels is worse than a blank.
 
 | Change | Effect | Cost delta |
 |---|---|---|
@@ -142,7 +142,7 @@ A separate offline agent reads the traces and *proposes* routing changes; it can
 **Backend** FastAPI, Pydantic, SQLAlchemy (schema) + raw asyncpg (queries), Alembic ·
 **Frontend** React 19, TypeScript, Vite, TanStack Query, Tailwind, Leaflet, Recharts ·
 **Data** PostgreSQL + pgvector · Redis for pub/sub and checkpoints ·
-**Infrastructure** Azure Kubernetes Service, KEDA, Service Bus, Key Vault, Bicep — declared in [`infra/`](infra/), not yet applied ·
+**Infrastructure** Azure Kubernetes Service, KEDA, Service Bus, Key Vault, Bicep — declared in [`infra/`](infra/) and deployed by [`azure-pipelines-deploy.yml`](azure-pipelines-deploy.yml), which is waiting on one service connection; nothing has been applied yet ·
 **CI** Azure Pipelines ([`azure-pipelines.yml`](azure-pipelines.yml)): ruff, pyright in strict mode, pytest, frontend typecheck and build
 
 ### Data sources

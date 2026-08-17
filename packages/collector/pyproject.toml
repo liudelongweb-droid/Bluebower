@@ -8,7 +8,11 @@ dependencies = [
     "bluebower-telemetry",
     "bluebower-memory",
     "httpx>=0.28",
-    "polars>=1.17",
+    # 上界不是摆设：polars 会对 `read_excel` 的返回类型做 breaking change
+    # （1.x 下已经在警告 `from_arrow(...) will return a Series instead of a
+    # DataFrame in 2.0`）。`read_grid` 拿到 Series 就没有 `iter_rows()`，
+    # 表现是一个来自库内部的 AttributeError，而不是「文件读不了」。
+    "polars>=1.17,<2",
     "fastexcel>=0.12",
     # 地块面积要在等距投影上算 —— 经纬度直接套鞋带公式会因纬度收敛而系统性偏大。
     # 投影公式不该自己维护：学区数据（EPSG:3111）之后还要再来一次。

@@ -77,7 +77,7 @@ CACHE_TTL_5M: dict[str, Any] = {"type": "ephemeral"}
 def build_valuation_system(
     preference: UserPreference,
     rubric: ValuationRubric,
-    market: MarketContext,
+    market: MarketContext | None,
     criteria: CriterionSet | None = None,
 ) -> list[dict[str, Any]]:
     """稳定前缀在前，`cache_control` 打在**最后一个稳定块**上。
@@ -173,7 +173,20 @@ def _rubric_block(r: ValuationRubric) -> str:
     )
 
 
-def _market_baseline(m: MarketContext) -> str:
+def _market_baseline(m: MarketContext | None) -> str:
+    """`None` = 这一轮没有政府基线（`no_market_baseline` 消融臂，或新 suburb）。
+
+    **明确写出「没有」而不是省略这一块**：省略的话模型不知道自己缺了什么，
+    会拿要价当成唯一锚点去推断「这个价合不合理」，而那正是这一臂要测的
+    能力差。写清楚它才知道该降低置信度。
+    """
+    if m is None:
+        return (
+            "# Market baseline\n"
+            "No government median is available for this suburb and property type in "
+            "this run. You have the asking price and the research findings only — "
+            "say so in value_rationale and lower your confidence accordingly.\n"
+        )
     avm = (
         f"Domain AVM estimate: AUD {m.domain_avm_estimate:,}\n"
         if m.domain_avm_estimate is not None
