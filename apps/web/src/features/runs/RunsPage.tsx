@@ -18,9 +18,19 @@ export function RunsPage() {
   const bottomRef = useRef<HTMLDivElement>(null);
 
   const runs = useQuery({ queryKey: ["runs"], queryFn: api.runs });
+  // 队列深度此前在界面上完全看不见 —— 点了按钮之后消息躺在队列里等 worker，
+  // 而页面上没有任何东西提示「排了一条」，表现就是「点了没反应」。
+  const queue = useQuery({
+    queryKey: ["queue"],
+    queryFn: api.queueDepth,
+    refetchInterval: 5_000,
+  });
   const trigger = useMutation({
     mutationFn: () => api.triggerRun(),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["runs"] }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["runs"] });
+      void queryClient.invalidateQueries({ queryKey: ["queue"] });
+    },
   });
 
   useEffect(() => {
@@ -46,22 +56,38 @@ export function RunsPage() {
         </button>
         <p className="text-xs text-neutral-500">
           {/* §8.2 统一执行路径：这个按钮只往队列发消息，worker 是唯一执行入口 */}
-          Enqueues only; the worker is the sole execution path (scheduled triggers
-          go through the same queue)
+          Queues listings that have never been scored. Already-scored ones are re-scored
+          from the card, or by the staleness query when an input changes.
         </p>
         {trigger.data && (
           <span className="font-mono text-xs text-neutral-600">
-            {trigger.data.run_id} · {trigger.data.enqueued} queued
+            {trigger.data.enqueued > 0
+              ? `${trigger.data.run_id} · ${trigger.data.enqueued} queued`
+              : "Nothing to queue — every listing already has a score"}
           </span>
         )}
       </section>
+
+      {/* 队列状态。**深度不变 ≠ 队列空** —— 前者说明没人消费，后者说明没事可做，
+          而「点了没反应」几乎总是前者。 */}
+      {queue.data && queue.data.depth > 0 && (
+        <section className="rounded border border-amber-500/30 bg-amber-500/[0.06] px-3 py-2.5 text-xs text-amber-800">
+          <strong>{queue.data.depth}</strong> listing{queue.data.depth === 1 ? "" : "s"} waiting
+          in the queue
+          {queue.data.oldest_enqueued_at &&
+            ` since ${new Date(queue.data.oldest_enqueued_at).toLocaleTimeString()}`}
+          . Nothing runs until a worker consumes it — <code>uv run bluebower-worker</code>.
+        </section>
+      )}
 
       <section>
         <h2 className="mb-2 text-sm font-semibold">Live progress</h2>
         <div className="h-64 overflow-auto rounded border border-neutral-200 bg-neutral-950 p-3 font-mono text-xs text-neutral-200">
           {lines.length === 0 && (
             <p className="text-neutral-500">
-              Waiting for events… (pushed while the worker runs)
+              Waiting for events… This stream needs REDIS_URL; without it the server says so
+              once and closes, and nothing will ever appear here. Per-listing progress on the
+              Listings page polls the database instead and works either way.
             </p>
           )}
           {lines.map((line, i) => (

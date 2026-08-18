@@ -1,0 +1,399 @@
+<title>门禁第一次变红</title>
+
+<style>
+  /* 与 apps/web/src/index.css 同一套 token —— 这份报告讲的就是那个看板 */
+  :root {
+    --ink: #1d1d1f; --ink-soft: #6e6e73; --canvas: #fbfbfd; --surface: #ffffff;
+    --hairline: #d2d2d7; --accent: #0071e3;
+    --live: #0f7b62;   /* 跑过真实数据 */
+    --idle: #9a6410;   /* 写完了，没在真数据上跑过 */
+    --shadow: 0 1px 2px rgba(0,0,0,.04), 0 10px 34px -18px rgba(0,0,0,.18);
+    --radius: 18px; --ease: cubic-bezier(0.32, 0.72, 0, 1);
+    --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", ui-sans-serif, system-ui, sans-serif;
+    --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, Menlo, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --ink: #f5f5f7; --ink-soft: #98989d; --canvas: #0b0b0d; --surface: #151517;
+      --hairline: #2c2c30; --accent: #2f97ff; --live: #35b39a; --idle: #d59a3c;
+      --shadow: 0 1px 2px rgba(0,0,0,.5), 0 12px 40px -20px rgba(0,0,0,.8);
+    }
+  }
+  :root[data-theme="dark"] {
+    --ink: #f5f5f7; --ink-soft: #98989d; --canvas: #0b0b0d; --surface: #151517;
+    --hairline: #2c2c30; --accent: #2f97ff; --live: #35b39a; --idle: #d59a3c;
+    --shadow: 0 1px 2px rgba(0,0,0,.5), 0 12px 40px -20px rgba(0,0,0,.8);
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--canvas); color: var(--ink);
+    font-family: var(--font-sans); font-size: 16px; line-height: 1.6;
+    -webkit-font-smoothing: antialiased; font-variant-numeric: tabular-nums;
+  }
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 64px 28px 96px; display: flex; flex-direction: column; gap: 56px; }
+  header { display: flex; flex-direction: column; gap: 18px; }
+  .eyebrow { font-family: var(--font-mono); font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: var(--ink-soft); }
+  h1 { margin: 0; font-size: clamp(30px, 4.6vw, 46px); line-height: 1.06; letter-spacing: -.024em; font-weight: 600; text-wrap: balance; }
+  .lede { margin: 0; max-width: 64ch; font-size: 17px; color: var(--ink-soft); }
+  .counts { display: grid; grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); gap: 1px; background: var(--hairline); border: 1px solid var(--hairline); border-radius: var(--radius); overflow: hidden; }
+  .count { background: var(--surface); padding: 14px 16px; display: flex; flex-direction: column; gap: 2px; }
+  .count b { font-size: 22px; font-weight: 600; letter-spacing: -.02em; }
+  .count b.up { color: var(--live); }
+  .count b.warn { color: var(--idle); }
+  .count span { font-size: 11.5px; color: var(--ink-soft); line-height: 1.35; }
+  .legend { display: flex; flex-wrap: wrap; gap: 8px 22px; padding: 14px 18px; border: 1px solid var(--hairline); border-radius: 14px; background: var(--surface); font-size: 12.5px; color: var(--ink-soft); }
+  .legend i { display: inline-flex; align-items: center; gap: 7px; font-style: normal; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+  .dot.live { background: var(--live); } .dot.idle { background: var(--idle); }
+  .dot.none { background: transparent; border: 1.5px dashed var(--ink-soft); }
+  section { display: flex; flex-direction: column; gap: 20px; }
+  h2 { margin: 0; font-size: 12px; font-family: var(--font-mono); letter-spacing: .14em; text-transform: uppercase; color: var(--accent); font-weight: 500; }
+  h3 { margin: 0; font-size: 24px; letter-spacing: -.018em; font-weight: 600; text-wrap: balance; }
+  p { margin: 0; max-width: 68ch; }
+  .muted { color: var(--ink-soft); font-size: 14.5px; }
+  code { font-family: var(--font-mono); font-size: .875em; background: color-mix(in srgb, var(--ink) 6%, transparent); padding: .1em .36em; border-radius: 5px; }
+  figure { margin: 0; border: 1px solid var(--hairline); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow); overflow: hidden; }
+  .scroll { overflow-x: auto; padding: 22px; }
+  figure svg { display: block; width: 100%; min-width: 700px; height: auto; }
+  figcaption { border-top: 1px solid var(--hairline); padding: 13px 20px; font-size: 13px; color: var(--ink-soft); background: color-mix(in srgb, var(--ink) 3%, transparent); }
+  svg text { font-family: var(--font-sans); fill: var(--ink); }
+  svg .mono { font-family: var(--font-mono); }
+  svg .soft { fill: var(--ink-soft); }
+  svg .box { fill: var(--surface); stroke: var(--ink); stroke-width: 1.2; }
+  svg .box.ghost { stroke: var(--ink-soft); stroke-dasharray: 5 4; stroke-width: 1; }
+  svg .store { fill: color-mix(in srgb, var(--accent) 7%, var(--surface)); stroke: var(--accent); stroke-width: 1.2; }
+  svg .band { fill: color-mix(in srgb, var(--ink) 3.5%, transparent); stroke: none; }
+  svg .fixed { fill: color-mix(in srgb, var(--live) 10%, transparent); stroke: var(--live); stroke-width: 1.2; }
+  svg .flow { stroke: var(--ink); stroke-width: 1.3; fill: none; }
+  svg .flow.dead { stroke: var(--ink-soft); stroke-dasharray: 5 4; stroke-width: 1.1; }
+  svg .flow.accent { stroke: var(--accent); stroke-width: 1.6; }
+  svg .tip { fill: var(--ink); } svg .tip.soft { fill: var(--ink-soft); } svg .tip.accent { fill: var(--accent); }
+  svg .d-live { fill: var(--live); } svg .d-idle { fill: var(--idle); }
+  svg .d-none { fill: none; stroke: var(--ink-soft); stroke-width: 1.2; stroke-dasharray: 3 2; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(272px, 1fr)); gap: 14px; }
+  .card { border: 1px solid var(--hairline); border-radius: 14px; background: var(--surface); padding: 16px 18px; display: flex; flex-direction: column; gap: 8px; }
+  .card header { flex-direction: row; align-items: center; gap: 9px; }
+  .card h4 { margin: 0; font-size: 15px; font-weight: 600; letter-spacing: -.01em; }
+  .card p { font-size: 13.5px; color: var(--ink-soft); }
+  .path { font-family: var(--font-mono); font-size: 11.5px; color: var(--ink-soft); }
+  .tablewrap { overflow-x: auto; border: 1px solid var(--hairline); border-radius: var(--radius); background: var(--surface); }
+  table { border-collapse: collapse; width: 100%; min-width: 620px; font-size: 14px; }
+  th, td { text-align: left; padding: 13px 18px; border-bottom: 1px solid var(--hairline); vertical-align: top; }
+  th { font-family: var(--font-mono); font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--ink-soft); font-weight: 500; }
+  tbody tr:last-child td { border-bottom: none; }
+  td .why { display: block; color: var(--ink-soft); font-size: 13px; margin-top: 3px; }
+  .tnum { font-variant-numeric: tabular-nums; }
+  .chip { display: inline-block; font-family: var(--font-mono); font-size: 10.5px; letter-spacing: .06em; text-transform: uppercase; padding: 3px 8px; border-radius: 999px; white-space: nowrap; }
+  .chip.you { background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent); }
+  .chip.money { background: color-mix(in srgb, var(--idle) 16%, transparent); color: var(--idle); }
+  .chip.ext { background: color-mix(in srgb, var(--ink) 8%, transparent); color: var(--ink-soft); }
+  .quote { border-left: 2px solid var(--accent); padding: 6px 0 6px 16px; margin: 0; font-size: 14.5px; color: var(--ink-soft); max-width: 68ch; }
+  footer { border-top: 1px solid var(--hairline); padding-top: 22px; color: var(--ink-soft); font-size: 13px; }
+  @media (prefers-reduced-motion: no-preference) {
+    .wrap > * { animation: rise .7s var(--ease) both; }
+    .wrap > *:nth-child(2) { animation-delay: .06s; }
+    .wrap > *:nth-child(3) { animation-delay: .12s; }
+  }
+  @keyframes rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+</style>
+
+<div class="wrap">
+  <header>
+    <span class="eyebrow">BlueBower · 2026-08-18 · main @ PR 22</span>
+    <h1>门禁第一次变红</h1>
+    <p class="lede">
+      昨天到今天：两次花钱的运行（schema 自愈第一次真调模型、一次重评清掉占位行），
+      三个只有<strong>用起来</strong>才会暴露的静默 bug，以及回归门禁第一次真的拦下了东西 ——
+      而拦下的那个「回归」，查下去发现是旧数字本来就假。
+    </p>
+  </header>
+
+  <div class="counts">
+    <div class="count"><b class="up">22</b><span>PR 已合，0 个开着</span></div>
+    <div class="count"><b class="up">277</b><span>测试（昨天 272）</span></div>
+    <div class="count"><b>55</b><span>模型调用，共 $2.67</span></div>
+    <div class="count"><b class="up">0</b><span>placeholder 行（昨天 1）</span></div>
+    <div class="count"><b class="warn">3</b><span>队列里等着，没人取</span></div>
+    <div class="count"><b>6</b><span>房源 · 4 条标注</span></div>
+    <div class="count"><b class="warn">0</b><span>ADO pipeline</span></div>
+  </div>
+
+  <div class="legend">
+    <i><span class="dot live"></span>在真实数据上跑过</i>
+    <i><span class="dot idle"></span>代码写完，没在真数据上跑过</i>
+    <i><span class="dot none"></span>没实现</i>
+    <i>实线 = 今天真的会走；虚线 = 设计里有、现在不走</i>
+  </div>
+
+  <!-- ═══════════════ 1 ═══════════════ -->
+  <section>
+    <h2>花钱的运行 · 其一</h2>
+    <h3>schema 自愈 agent 第一次真的跑了</h3>
+    <p>
+      8 次工具调用、130 秒、<strong>三个 fixture 全 PASS</strong> —— 修好了漂移样本，
+      而且没弄坏当前格式与旧格式。它写出来的解析器代码在
+      <code>var/repair-proposals/</code> 里，是一份提案，不是一次提交。
+    </p>
+
+    <figure>
+      <div class="scroll">
+        <svg viewBox="0 0 900 260" role="img"
+             aria-label="自愈循环：解析失败到 agent 试策略、被打回一次、提交后三个 fixture 全过，最后写成提案等人开 PR">
+          <defs>
+            <marker id="r1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><polygon class="tip" points="0,1 9,5 0,9"/></marker>
+            <marker id="r1a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><polygon class="tip accent" points="0,1 9,5 0,9"/></marker>
+          </defs>
+
+          <rect class="box" x="16" y="34" width="176" height="48" rx="10"/>
+          <circle class="d-live" cx="32" cy="50" r="4"/>
+          <text class="mono" x="44" y="54" font-size="11.5">parse_vpsr 失败</text>
+          <text class="soft" x="30" y="72" font-size="10">no suburb column in first 8 rows</text>
+
+          <line class="flow" x1="192" y1="58" x2="226" y2="58" marker-end="url(#r1)"/>
+
+          <rect class="band" x="228" y="14" width="396" height="126" rx="14"/>
+          <text class="mono soft" x="244" y="32" font-size="10.5" letter-spacing="1.2">AGENT · SONNET · 8 次工具调用</text>
+
+          <rect class="box" x="244" y="44" width="112" height="40" rx="9"/>
+          <text class="mono" x="256" y="62" font-size="10.5">read_sample</text>
+          <text class="soft" x="256" y="76" font-size="10">看新网格</text>
+
+          <rect class="box" x="372" y="44" width="112" height="40" rx="9"/>
+          <text class="mono" x="384" y="62" font-size="10.5">run_parser</text>
+          <text class="soft" x="384" y="76" font-size="10">试一版策略</text>
+
+          <rect class="box" x="500" y="44" width="108" height="40" rx="9"/>
+          <text class="mono" x="512" y="62" font-size="10.5">submit</text>
+          <text class="soft" x="512" y="76" font-size="10">交卷</text>
+
+          <line class="flow" x1="356" y1="64" x2="370" y2="64" marker-end="url(#r1)"/>
+          <line class="flow" x1="484" y1="64" x2="498" y2="64" marker-end="url(#r1)"/>
+
+          <path class="flow accent" d="M 428 84 L 428 110 L 300 110 L 300 86" marker-end="url(#r1a)"/>
+          <text class="mono" x="248" y="128" font-size="10">子串匹配被标题行的 by Locality 骗到 → 改成归一化后精确匹配</text>
+
+          <line class="flow" x1="624" y1="58" x2="662" y2="58" marker-end="url(#r1)"/>
+
+          <rect class="fixed" x="664" y="24" width="220" height="70" rx="10"/>
+          <text x="680" y="46" font-size="12.5">3 / 3 fixture PASS</text>
+          <text class="soft" x="680" y="64" font-size="10.5">drifted · 2025Q4 · 2024Q3 legacy</text>
+          <text class="soft" x="680" y="81" font-size="10.5">新格式修好，旧格式没弄坏</text>
+
+          <line class="flow" x1="774" y1="94" x2="774" y2="132" marker-end="url(#r1)"/>
+          <rect class="box" x="664" y="134" width="220" height="46" rx="10"/>
+          <circle class="d-live" cx="680" cy="150" r="4"/>
+          <text x="692" y="154" font-size="12">提案文件 → 人读 → PR</text>
+          <text class="soft" x="678" y="170" font-size="10">agent 不写生产代码，硬约束</text>
+        </svg>
+      </div>
+      <figcaption>
+        自愈那一轮实际走过的路。蓝色回环是它自己发现并绕开的陷阱 —— 那个陷阱是故意埋在漂移样本标题行里的。
+      </figcaption>
+    </figure>
+
+    <blockquote class="quote">
+      Using substring matching alone was tried first but <strong>wrongly matched the word
+      Locality appearing inside the report title row</strong>, so an exact-after-normalisation
+      match is used instead. —— 模型自己写在提案里的说明
+    </blockquote>
+
+    <p class="muted">
+      ⚠️ 这次运行的<strong>成本没被记账</strong>：<code>shutdown()</code> 只取消 drain 任务，
+      排队中的 span 全丢。所以下文那 55 次调用<strong>不含</strong>这 8 次。bug 已在 PR 22 修掉
+      （新增 <code>telemetry.traced()</code>：先 flush 再 shutdown），但修完后的复跑撞上网络中断，
+      所以准确数字仍然缺失 —— 估计几毛。
+    </p>
+  </section>
+
+  <!-- ═══════════════ 2 ═══════════════ -->
+  <section>
+    <h2>花钱的运行 · 其二</h2>
+    <h3>重评清掉了占位行，然后门禁红了</h3>
+    <p>
+      <code>27 Rob Roy Road</code> 那条 value_rationale 是 placeholder 的旧行没了：
+      重评花 <strong>$0.0907</strong>、40 秒，value 从占位的 0.0 变成 70.0，理由是一段真的分析
+      （引了政府中位价 2,180,000、+5.3% 四季度趋势、divergence 0.071）。
+    </p>
+    <p>
+      随后 <code>eval.run</code> + <code>eval.gate</code>（都不花钱，只读库里的分数做算术）
+      第一次拿到可比对象，然后<strong>退出码 1</strong>：
+    </p>
+
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>指标</th><th>run 4</th><th>run 5</th><th>门禁</th></tr></thead>
+        <tbody>
+          <tr><td>spearman_value</td><td class="tnum">+0.6325</td><td class="tnum">−0.2582</td><td><strong>回归 0.89</strong><span class="why">超过 0.05 阈值 → exit 1</span></td></tr>
+          <tr><td>spearman_fit</td><td class="tnum">−0.9487</td><td class="tnum">−0.9487</td><td>没动</td></tr>
+          <tr><td>precision_at_10（两轴）</td><td class="tnum">0.25 / 0.50</td><td class="tnum">0.25 / 0.50</td><td>退化，不设门禁</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <p>
+      <strong>但这不是重评弄坏了什么 —— 是旧的 +0.63 本来就是假的。</strong>
+      那条 placeholder 的 value_score = 0.0 恰好把「实际低于要价 4.1% 成交」的那套房排在最后一名。
+      排对了，但靠一个占位符排对的。占位符换成真分数，这个巧合就没了。
+    </p>
+
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>房源</th><th>value_score</th><th>实际溢价</th></tr></thead>
+        <tbody>
+          <tr><td>57 Relowe Crescent</td><td class="tnum"><strong>70.0</strong></td><td class="tnum">+6.5%</td></tr>
+          <tr><td>24 Kawarren Street</td><td class="tnum"><strong>70.0</strong></td><td class="tnum">−1.4%</td></tr>
+          <tr><td>27 Rob Roy Road</td><td class="tnum"><strong>70.0</strong></td><td class="tnum">−4.1%</td></tr>
+          <tr><td>12 Abbotsford Avenue</td><td class="tnum">66.0</td><td class="tnum">+2.3%</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <p>
+      真正的发现是<strong>三套并列 70.0</strong>，全库 value_score 只取过四个值（70 / 66 / 58 / 55）。
+      Spearman 第一步就把分数换成秩 —— 并列一多，秩就由偶然决定。所以 −0.26 和 +0.63
+      都不该当信号读，而这正是 quality agent 在 n=4 时拒答的理由（它今天也确实拒答了，
+      产出在 <code>var/quality-reviews/</code>）。
+    </p>
+    <p class="muted">
+      <strong>没有</strong>去调 rubric 把这个数字修回来 —— 那是对四条噪音的拟合。
+      value 轴要不要更大的分数展度，是设计决定，不是调参。
+    </p>
+  </section>
+
+  <!-- ═══════════════ 3 ═══════════════ -->
+  <section>
+    <h2>用起来才发现的</h2>
+    <h3>点按钮之后到底发生什么</h3>
+    <p>
+      你在浏览器里点 Run now「没反应」，查下去是三件事叠在一起 —— 其中两件是真 bug，
+      都是<strong>静默</strong>的：接口返回成功、日志无错、界面无变化。
+    </p>
+
+    <figure>
+      <div class="scroll">
+        <svg viewBox="0 0 900 300" role="img"
+             aria-label="从点按钮到评分落库的路径：界面入队、worker 取队、五节点图、span 落库，以及新的轮询进度通道">
+          <defs>
+            <marker id="q1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><polygon class="tip" points="0,1 9,5 0,9"/></marker>
+            <marker id="q1s" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><polygon class="tip soft" points="0,1 9,5 0,9"/></marker>
+          </defs>
+
+          <rect class="box" x="16" y="30" width="150" height="50" rx="10"/>
+          <circle class="d-live" cx="32" cy="46" r="4"/>
+          <text x="44" y="50" font-size="12.5">卡片 Re-score</text>
+          <text class="soft" x="30" y="68" font-size="10.5">POST /runs/trigger</text>
+
+          <line class="flow" x1="166" y1="55" x2="206" y2="55" marker-end="url(#q1)"/>
+
+          <rect class="store" x="208" y="30" width="150" height="50" rx="10"/>
+          <text class="mono" x="224" y="50" font-size="11.5">work_queue</text>
+          <text class="soft" x="222" y="68" font-size="10.5">现在躺着 3 条</text>
+
+          <line class="flow" x1="358" y1="55" x2="398" y2="55" marker-end="url(#q1)"/>
+
+          <rect class="box" x="400" y="30" width="150" height="50" rx="10"/>
+          <circle class="d-live" cx="416" cy="46" r="4"/>
+          <text x="428" y="50" font-size="12.5">worker</text>
+          <text class="soft" x="414" y="68" font-size="10.5">唯一执行入口</text>
+
+          <line class="flow" x1="550" y1="55" x2="590" y2="55" marker-end="url(#q1)"/>
+
+          <rect class="box" x="592" y="30" width="292" height="50" rx="10"/>
+          <circle class="d-live" cx="608" cy="46" r="4"/>
+          <text class="mono" x="620" y="50" font-size="10.5">divergence → triage → research → valuation</text>
+          <text class="soft" x="618" y="68" font-size="10.5">四个条件路由决定跳过哪些</text>
+
+          <line class="flow" x1="738" y1="80" x2="738" y2="116" marker-end="url(#q1)"/>
+          <rect class="store" x="592" y="118" width="292" height="44" rx="10"/>
+          <text class="soft" x="610" y="145" font-size="11">分数 · 判定 · span（318 条，55 次模型调用）</text>
+
+          <path class="flow dead" d="M 738 162 L 738 196 L 92 196 L 92 214" marker-end="url(#q1s)"/>
+          <rect class="box" x="16" y="216" width="300" height="46" rx="10"/>
+          <circle class="d-live" cx="32" cy="232" r="4"/>
+          <text x="44" y="236" font-size="12">进度弹窗轮询这些 span</text>
+          <text class="soft" x="30" y="252" font-size="10.5">SSE 要 Redis，没有也照样看得到</text>
+
+          <rect class="box ghost" x="348" y="216" width="244" height="46" rx="10"/>
+          <circle class="d-none" cx="364" cy="232" r="4"/>
+          <text class="soft" x="376" y="236" font-size="12">SSE 实时推送</text>
+          <text class="soft" x="362" y="252" font-size="10.5">REDIS_URL 为空 —— 不开也不缺</text>
+        </svg>
+      </div>
+      <figcaption>
+        入队与执行是两件事。虚线那条是新做的轮询通道：它读的是同一批 span，所以没有 Redis 也能看到进度。
+      </figcaption>
+    </figure>
+
+    <div class="cards">
+      <div class="card">
+        <header><span class="dot live"></span><h4>入队但没变化的房源被丢掉</h4></header>
+        <p>worker 只处理失效查询的结果；队列里那条 consume + ack 之后就没了。接口回 enqueued: 1，worker 说「没有候选」—— 两边都不报错。用契约里躺着零调用点的 <code>force_full</code> 修掉。</p>
+        <span class="path">PR 22 · runner.py::_collect</span>
+      </div>
+      <div class="card">
+        <header><span class="dot live"></span><h4>span 排队时被扔了</h4></header>
+        <p><code>shutdown()</code> 只取消 drain 任务。自愈跑完 8 次工具调用后，成本视图说「最近 1 天没有带成本的 span」。新增 <code>traced()</code>：先 flush 再 shutdown。</p>
+        <span class="path">PR 22 · telemetry/setup.py</span>
+      </div>
+      <div class="card">
+        <header><span class="dot live"></span><h4>弹窗蒙层被卡片困住</h4></header>
+        <p><code>position: fixed</code> 遇到祖先的 transform 就改成相对那个祖先定位 —— 卡片有 animate-rise、hover 位移和 overflow-hidden，三条全占。改 z-index 没用，portal 到 body 才是修法。</p>
+        <span class="path">未提交 · RunProgressDialog.tsx</span>
+      </div>
+    </div>
+
+    <p class="muted">
+      Run now 的「没反应」本身<strong>不是 bug</strong>：那条 SQL 只入队「从没评过分」的房源，
+      你 6 套全评过 → 0 条。文案已改成 Nothing to queue — every listing already has a score，
+      Runs 页也新增了队列深度横幅（现在会显示 3 listings waiting）。
+    </p>
+  </section>
+
+  <!-- ═══════════════ 4 ═══════════════ -->
+  <section>
+    <h2>还没完成的</h2>
+    <h3>按「卡在什么上」分</h3>
+    <p class="muted">代码侧没有不花钱还能推的东西了。每一行都卡在代码之外。</p>
+
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>卡在</th><th>事情</th><th>解锁什么</th></tr></thead>
+        <tbody>
+          <tr>
+            <td><span class="chip you">你的操作</span></td>
+            <td><b>起一个 worker 消费队列</b><span class="why">现在 3 条排着，约 $0.27</span></td>
+            <td>你刚点的那几下第一次跑完；弹窗从 Queued 走到 SCORED</td>
+          </tr>
+          <tr>
+            <td><span class="chip you">你的操作</span></td>
+            <td><b>存 20+ 页 REA</b><span class="why">现在 6 套。顺带能验户型图键路径 —— 6 套照片 11–24 张，户型图全 0</span></td>
+            <td>秩相关脱离噪音、precision@10 不再退化、quality agent 第一次真的说话</td>
+          </tr>
+          <tr>
+            <td><span class="chip you">你的操作</span></td>
+            <td><b>ADO 建 pipeline + Build Validation</b><span class="why">刚查：build definitions 仍然 0 个</span></td>
+            <td>277 个测试真正成为门禁，而不是只在我本地跑</td>
+          </tr>
+          <tr>
+            <td><span class="chip money">要花钱</span></td>
+            <td><b>消融三组对照</b><span class="why">开关已经是真的（--variant no_market_baseline / fixed_depth），第三臂会主动拒跑</span></td>
+            <td>README 那张消融表。⚠️ 建议等房源够了再跑，否则只有成本/延迟两列可信</td>
+          </tr>
+          <tr>
+            <td><span class="chip ext">外部依赖</span></td>
+            <td><b>Domain AVM key · ACS 邮件 · deploy service connection</b></td>
+            <td>三源对账变真三源；摘要能发出去；infra/ 从「声明过」变「部署过」</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <footer>
+    数字取自 <code>bluebower.postgres.database.azure.com</code>，2026-08-18 查得；代码状态为 main 合入 PR 22 之后，
+    <strong>0 个 PR 开着</strong>，工作区有 10 个未提交文件（进度弹窗、归因行、队列深度、SSE 修复）。
+    「跑过真实数据」指在这个库的 6 套房源或 318 条 span 上实际执行过，不是指通过了单元测试 ——
+    例如 acquisition_normalize 有 12 条测试，但一次也没读过真实房源页面。
+    Redis 未开（Bicep 里已声明），所以 SSE 实时流仍不可用，进度改由轮询提供。
+  </footer>
+</div>

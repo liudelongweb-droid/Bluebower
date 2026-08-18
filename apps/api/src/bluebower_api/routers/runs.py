@@ -12,6 +12,8 @@ from __future__ import annotations
 import json
 from collections.abc import AsyncIterator
 
+from asyncpg.exceptions import UndefinedTableError
+from bluebower_contracts import SERIALIZED_DEFAULTS_REQUIRED
 from bluebower_memory import progress_subscriber
 from fastapi import APIRouter
 from pydantic import BaseModel
@@ -157,3 +159,44 @@ async def run_spans(run_id: str, pool: PoolDep) -> list[dict[str, object]]:
         }
         for r in rows
     ]
+
+
+class QueueDepth(BaseModel):
+    """队列里还有多少条没人取。
+
+    ⚠️ **这个数字此前在界面上完全看不见。** 点了 Re-score / Run now 之后，消息躺在
+    `work_queue` 里等 worker，而看板上没有任何东西提示「排了一条」—— 表现就是
+    「点了没反应」。深度是队列唯一需要暴露的状态，KEDA 也正是按它伸缩（§8.2）。
+    """
+
+    model_config = SERIALIZED_DEFAULTS_REQUIRED
+
+    depth: int
+    oldest_enqueued_at: str | None = None
+    """最早那条排了多久 —— 一直不变就说明没有 worker 在消费，而不是队列是空的。"""
+
+
+@router.get("/queue", response_model=QueueDepth)
+async def queue_depth(pool: PoolDep) -> QueueDepth:
+    """本地 Postgres 队列的深度。
+
+    ⚠️ 只对 Postgres 实现有意义。生产用 Service Bus 时这张表不存在，
+    此时返回 0 而不是 500 —— 队列深度是**展示信息**，取不到不该让整页挂掉。
+    """
+    try:
+        async with pool.acquire() as conn:
+            row = await conn.fetchrow(
+                """
+                SELECT count(*) AS depth, min(enqueued_at) AS oldest
+                FROM work_queue WHERE locked_at IS NULL
+                """
+            )
+    except UndefinedTableError:
+        # 生产走 Service Bus，这张表根本不存在 —— 那不是错误，是另一种部署
+        return QueueDepth(depth=0)
+    if row is None:
+        return QueueDepth(depth=0)
+    return QueueDepth(
+        depth=int(row["depth"]),
+        oldest_enqueued_at=row["oldest"].isoformat() if row["oldest"] else None,
+    )

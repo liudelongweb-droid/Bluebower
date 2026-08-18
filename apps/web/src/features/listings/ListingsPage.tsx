@@ -12,6 +12,7 @@ import { ListingFeedback } from "./ListingFeedback";
 import { FloorplanStrip, PhotoStrip, Thumbnail } from "./ListingPhotos";
 import { ListingReview, ReviewDot } from "./ListingReview";
 import { PriceComparison } from "./PriceComparison";
+import { ScoreProvenance } from "./ScoreProvenance";
 
 type Sort = "fit" | "value" | "newest";
 
@@ -187,6 +188,9 @@ function ListingRow({ listing, delayMs }: { listing: ListingCard; delayMs: numbe
             {/* 标注放最后 —— 它是你**看完之后**的判断。放在理由前面会让你先
                 打分再读依据，而那正好把「独立于系统的标签」这件事做反了。 */}
             <ListingReview listing={listing} />
+            {/* 归因与重评在最底下：它讲的是「这个分数本身」而不是这套房子，
+                属于读完全部内容之后才会问的问题。 */}
+            <ScoreProvenance listing={listing} />
           </div>
         </div>
       </div>

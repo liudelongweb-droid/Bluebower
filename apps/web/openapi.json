@@ -774,6 +774,135 @@
         "title": "ListingLabel",
         "type": "object"
       },
+      "ListingProgress": {
+        "description": "这套房源现在跑到哪了。§9 的运行进度，按房源看而不是按运行看。\n\n## 为什么要按房源查，而不是复用 run_id\n\n界面上点「Re-score」拿到的是**入队消息的** run_id，而 worker 每轮自己生成一个新的\nrun_id（`run_once()` 不读队列消息里那个）。拿着前者去查 span 会一条都查不到。\n房源 id 是两边都稳定的键，所以进度按它查。\n\n## 为什么是轮询而不是 SSE\n\nSSE（`/api/runs/progress`）走 Redis pub/sub，`REDIS_URL` 为空时**永远不会有事件**。\n而 span 本身是落 Postgres 的（§6.1：主存储与领域表同库），所以轮询这张表拿到的是\n同一份真相，只是慢几秒。两条通道并存：有 Redis 时 SSE 更实时，没有时这条仍然可用。",
+        "properties": {
+          "cost_usd": {
+            "default": 0.0,
+            "title": "Cost Usd",
+            "type": "number"
+          },
+          "lane": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lane"
+          },
+          "listing_id": {
+            "title": "Listing Id",
+            "type": "string"
+          },
+          "queued": {
+            "title": "Queued",
+            "type": "boolean"
+          },
+          "queued_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Queued At"
+          },
+          "reuse_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reuse Reason"
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id"
+          },
+          "scored_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scored At"
+          },
+          "spans": {
+            "items": {
+              "$ref": "#/components/schemas/SpanLine"
+            },
+            "title": "Spans",
+            "type": "array"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State"
+          },
+          "state_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State At"
+          },
+          "state_detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State Detail"
+          }
+        },
+        "required": [
+          "listing_id",
+          "queued",
+          "queued_at",
+          "state",
+          "state_detail",
+          "state_at",
+          "run_id",
+          "scored_at",
+          "cost_usd",
+          "reuse_reason",
+          "lane",
+          "spans"
+        ],
+        "title": "ListingProgress",
+        "type": "object"
+      },
       "MetricPoint": {
         "properties": {
           "criterion_set_version": {
@@ -1017,6 +1146,32 @@
         "title": "ProximityCriterion",
         "type": "object"
       },
+      "QueueDepth": {
+        "description": "队列里还有多少条没人取。\n\n⚠️ **这个数字此前在界面上完全看不见。** 点了 Re-score / Run now 之后，消息躺在\n`work_queue` 里等 worker，而看板上没有任何东西提示「排了一条」—— 表现就是\n「点了没反应」。深度是队列唯一需要暴露的状态，KEDA 也正是按它伸缩（§8.2）。",
+        "properties": {
+          "depth": {
+            "title": "Depth",
+            "type": "integer"
+          },
+          "oldest_enqueued_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oldest Enqueued At"
+          }
+        },
+        "required": [
+          "depth",
+          "oldest_enqueued_at"
+        ],
+        "title": "QueueDepth",
+        "type": "object"
+      },
       "RunSummary": {
         "properties": {
           "cost_usd": {
@@ -1120,6 +1275,54 @@
           "description"
         ],
         "title": "SemanticCriterion",
+        "type": "object"
+      },
+      "SpanLine": {
+        "description": "一条 span。与 SSE 推的那行同形 —— 两条通道，一种形状。",
+        "properties": {
+          "cost_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Usd"
+          },
+          "latency_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latency Ms"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "started_at": {
+            "title": "Started At",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "status",
+          "latency_ms",
+          "cost_usd",
+          "started_at"
+        ],
+        "title": "SpanLine",
         "type": "object"
       },
       "ThresholdCriterion": {
@@ -2177,6 +2380,49 @@
         ]
       }
     },
+    "/listings/{listing_id}/progress": {
+      "get": {
+        "description": "轮询这一条的进度。**只读，不触发任何东西。**",
+        "operationId": "progress_listings__listing_id__progress_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "listing_id",
+            "required": true,
+            "schema": {
+              "title": "Listing Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListingProgress"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Progress",
+        "tags": [
+          "listings"
+        ]
+      }
+    },
     "/preferences": {
       "get": {
         "operationId": "current_preference_preferences_get",
@@ -2325,6 +2571,28 @@
           }
         },
         "summary": "Progress",
+        "tags": [
+          "runs"
+        ]
+      }
+    },
+    "/runs/queue": {
+      "get": {
+        "description": "本地 Postgres 队列的深度。\n\n⚠️ 只对 Postgres 实现有意义。生产用 Service Bus 时这张表不存在，\n此时返回 0 而不是 500 —— 队列深度是**展示信息**，取不到不该让整页挂掉。",
+        "operationId": "queue_depth_runs_queue_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueueDepth"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Queue Depth",
         "tags": [
           "runs"
         ]

@@ -9,6 +9,7 @@
 而历史快照拆表、索引、pgvector 列、CHECK 约束在 agent 契约里没有位置。
 """
 
+from ._schema import SERIALIZED_DEFAULTS_REQUIRED
 from .ablation import Ablation, Variant, VariantNotImplementedError
 from .agents import (
     CostFinding,
@@ -104,6 +105,7 @@ __all__ = [
     "MIN_RATIONALE_CHARS",
     "NEEDS_COORDINATES",
     "NEEDS_ZONE_LOOKUP",
+    "SERIALIZED_DEFAULTS_REQUIRED",
     "Ablation",
     "CandidateInput",
     "CandidateState",

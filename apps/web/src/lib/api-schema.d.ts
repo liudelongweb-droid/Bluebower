@@ -252,6 +252,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/listings/{listing_id}/progress": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Progress
+         * @description 轮询这一条的进度。**只读，不触发任何东西。**
+         */
+        get: operations["progress_listings__listing_id__progress_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/preferences": {
         parameters: {
             query?: never;
@@ -322,6 +342,29 @@ export interface paths {
          *     （见 infra/k8s/ingress.yaml 的 annotation）。
          */
         get: operations["progress_runs_progress_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/runs/queue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Queue Depth
+         * @description 本地 Postgres 队列的深度。
+         *
+         *     ⚠️ 只对 Postgres 实现有意义。生产用 Service Bus 时这张表不存在，
+         *     此时返回 0 而不是 500 —— 队列深度是**展示信息**，取不到不该让整页挂掉。
+         */
+        get: operations["queue_depth_runs_queue_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -657,6 +700,51 @@ export interface components {
             /** Sold Price */
             sold_price: number | null;
         };
+        /**
+         * ListingProgress
+         * @description 这套房源现在跑到哪了。§9 的运行进度，按房源看而不是按运行看。
+         *
+         *     ## 为什么要按房源查，而不是复用 run_id
+         *
+         *     界面上点「Re-score」拿到的是**入队消息的** run_id，而 worker 每轮自己生成一个新的
+         *     run_id（`run_once()` 不读队列消息里那个）。拿着前者去查 span 会一条都查不到。
+         *     房源 id 是两边都稳定的键，所以进度按它查。
+         *
+         *     ## 为什么是轮询而不是 SSE
+         *
+         *     SSE（`/api/runs/progress`）走 Redis pub/sub，`REDIS_URL` 为空时**永远不会有事件**。
+         *     而 span 本身是落 Postgres 的（§6.1：主存储与领域表同库），所以轮询这张表拿到的是
+         *     同一份真相，只是慢几秒。两条通道并存：有 Redis 时 SSE 更实时，没有时这条仍然可用。
+         */
+        ListingProgress: {
+            /**
+             * Cost Usd
+             * @default 0
+             */
+            cost_usd: number;
+            /** Lane */
+            lane: string | null;
+            /** Listing Id */
+            listing_id: string;
+            /** Queued */
+            queued: boolean;
+            /** Queued At */
+            queued_at: string | null;
+            /** Reuse Reason */
+            reuse_reason: string | null;
+            /** Run Id */
+            run_id: string | null;
+            /** Scored At */
+            scored_at: string | null;
+            /** Spans */
+            spans: components["schemas"]["SpanLine"][];
+            /** State */
+            state: string | null;
+            /** State At */
+            state_at: string | null;
+            /** State Detail */
+            state_detail: string | null;
+        };
         /** MetricPoint */
         MetricPoint: {
             /** Criterion Set Version */
@@ -766,6 +854,20 @@ export interface components {
             /** @default market_prior */
             weight_source: components["schemas"]["WeightSource"];
         };
+        /**
+         * QueueDepth
+         * @description 队列里还有多少条没人取。
+         *
+         *     ⚠️ **这个数字此前在界面上完全看不见。** 点了 Re-score / Run now 之后，消息躺在
+         *     `work_queue` 里等 worker，而看板上没有任何东西提示「排了一条」—— 表现就是
+         *     「点了没反应」。深度是队列唯一需要暴露的状态，KEDA 也正是按它伸缩（§8.2）。
+         */
+        QueueDepth: {
+            /** Depth */
+            depth: number;
+            /** Oldest Enqueued At */
+            oldest_enqueued_at: string | null;
+        };
         /** RunSummary */
         RunSummary: {
             /** Cost Usd */
@@ -816,6 +918,22 @@ export interface components {
             weight_rationale: string | null;
             /** @default market_prior */
             weight_source: components["schemas"]["WeightSource"];
+        };
+        /**
+         * SpanLine
+         * @description 一条 span。与 SSE 推的那行同形 —— 两条通道，一种形状。
+         */
+        SpanLine: {
+            /** Cost Usd */
+            cost_usd: number | null;
+            /** Latency Ms */
+            latency_ms: number | null;
+            /** Name */
+            name: string;
+            /** Started At */
+            started_at: string;
+            /** Status */
+            status: string;
         };
         /**
          * ThresholdCriterion
@@ -1444,6 +1562,37 @@ export interface operations {
             };
         };
     };
+    progress_listings__listing_id__progress_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                listing_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListingProgress"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     current_preference_preferences_get: {
         parameters: {
             query?: never;
@@ -1566,6 +1715,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+        };
+    };
+    queue_depth_runs_queue_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QueueDepth"];
                 };
             };
         };

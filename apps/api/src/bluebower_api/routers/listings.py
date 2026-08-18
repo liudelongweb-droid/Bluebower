@@ -10,6 +10,7 @@ import re
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 
+from asyncpg.exceptions import UndefinedTableError
 from bluebower_contracts import (
     FIT_MAX,
     FIT_MIN,
@@ -19,6 +20,7 @@ from bluebower_contracts import (
     Verdict,
     value_state,
 )
+from bluebower_contracts._schema import SERIALIZED_DEFAULTS_REQUIRED
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
@@ -443,3 +445,136 @@ async def put_label(listing_id: str, body: LabelUpdate, pool: PoolDep) -> Listin
     if row is None:  # pragma: no cover
         raise HTTPException(500, "upsert returned no row")
     return ListingLabel(**dict(row))
+
+
+class SpanLine(BaseModel):
+    """一条 span。与 SSE 推的那行同形 —— 两条通道，一种形状。"""
+
+    name: str
+    status: str
+    latency_ms: float | None
+    cost_usd: float | None
+    started_at: str
+
+
+class ListingProgress(BaseModel):
+    """这套房源现在跑到哪了。§9 的运行进度，按房源看而不是按运行看。
+
+    ## 为什么要按房源查，而不是复用 run_id
+
+    界面上点「Re-score」拿到的是**入队消息的** run_id，而 worker 每轮自己生成一个新的
+    run_id（`run_once()` 不读队列消息里那个）。拿着前者去查 span 会一条都查不到。
+    房源 id 是两边都稳定的键，所以进度按它查。
+
+    ## 为什么是轮询而不是 SSE
+
+    SSE（`/api/runs/progress`）走 Redis pub/sub，`REDIS_URL` 为空时**永远不会有事件**。
+    而 span 本身是落 Postgres 的（§6.1：主存储与领域表同库），所以轮询这张表拿到的是
+    同一份真相，只是慢几秒。两条通道并存：有 Redis 时 SSE 更实时，没有时这条仍然可用。
+    """
+
+    model_config = SERIALIZED_DEFAULTS_REQUIRED
+
+    listing_id: str
+    queued: bool
+    queued_at: str | None = None
+    """在队列里等着。**一直不变就说明没有 worker 在消费** —— 那是「点了没反应」
+    最常见的真实原因，界面应当直说。"""
+    state: str | None = None
+    """`candidate_state` 的终态：SCORED / SCORED_DEGRADED / FAILED / DEFERRED_BUDGET …"""
+    state_detail: str | None = None
+    state_at: str | None = None
+    run_id: str | None = None
+    """最近一次**真正处理过**这套房源的运行 —— worker 生成的那个，不是入队时的。"""
+    scored_at: str | None = None
+    cost_usd: float = 0.0
+    reuse_reason: str | None = None
+    """这一轮**为什么**跑 —— §5.1.4 那张映射表的输出，写在 candidate span 上。
+
+    时间线里看不到 `divergence` / `triage` 时，读的人只能从缺失去反推原因，而原因
+    本来就在数据里。带出来之后界面能直接说「准则变了、房源事实没变，所以复用了
+    divergence 与 research」，而不是让人自己发现少了两个节点。
+    """
+    lane: str | None = None
+    """incremental / backfill。同一套房源在两条 lane 上的等待时间完全不同。"""
+    spans: list[SpanLine] = Field(default_factory=list[SpanLine])
+
+
+PROGRESS_SQL = """
+WITH last_run AS (
+    SELECT run_id FROM trace_span
+    WHERE listing_id = $1 AND run_id IS NOT NULL
+    ORDER BY started_at DESC LIMIT 1
+)
+SELECT s.name, s.status, s.latency_ms, s.started_at, s.run_id,
+       (s.attributes->>'bluebower.cost.usd')::float8 AS cost_usd
+FROM trace_span s, last_run
+WHERE s.listing_id = $1 AND s.run_id = last_run.run_id
+ORDER BY s.started_at
+"""
+
+
+@router.get("/{listing_id}/progress", response_model=ListingProgress)
+async def progress(listing_id: str, pool: PoolDep) -> ListingProgress:
+    """轮询这一条的进度。**只读，不触发任何东西。**"""
+    async with pool.acquire() as conn:
+        try:
+            queued = await conn.fetchrow(
+                "SELECT min(enqueued_at) AS at, count(*) AS n FROM work_queue "
+                "WHERE listing_id = $1 AND locked_at IS NULL",
+                listing_id,
+            )
+        except UndefinedTableError:
+            queued = None  # 生产走 Service Bus，没有这张表
+
+        state = await conn.fetchrow(
+            "SELECT state, detail, run_id, updated_at FROM candidate_state "
+            "WHERE listing_id = $1 ORDER BY updated_at DESC LIMIT 1",
+            listing_id,
+        )
+        scored_at = await conn.fetchval(
+            "SELECT scored_at FROM listing_valuation WHERE listing_id = $1", listing_id
+        )
+        spans = await conn.fetch(PROGRESS_SQL, listing_id)
+        # 归因写在 candidate span 上。**必须限定在同一个 run**：取最新的 candidate
+        # span 而不管 run，会把上一轮的原因贴到这一轮的时间线上，而两者往往不同
+        # （上一轮可能是 criteria_change，这一轮是 forced）。
+        attribution = (
+            await conn.fetchrow(
+                """
+                SELECT attributes->>'bluebower.reuse.reason' AS reuse_reason,
+                       attributes->>'bluebower.lane'         AS lane
+                FROM trace_span
+                WHERE listing_id = $1 AND run_id = $2 AND name LIKE 'candidate%'
+                ORDER BY started_at DESC LIMIT 1
+                """,
+                listing_id,
+                spans[0]["run_id"],
+            )
+            if spans
+            else None
+        )
+
+    return ListingProgress(
+        listing_id=listing_id,
+        queued=bool(queued and queued["n"]),
+        queued_at=queued["at"].isoformat() if queued and queued["at"] else None,
+        state=state["state"] if state else None,
+        state_detail=state["detail"] if state else None,
+        state_at=state["updated_at"].isoformat() if state else None,
+        run_id=spans[0]["run_id"] if spans else None,
+        scored_at=scored_at.isoformat() if scored_at else None,
+        cost_usd=sum(float(r["cost_usd"] or 0.0) for r in spans),
+        reuse_reason=attribution["reuse_reason"] if attribution else None,
+        lane=attribution["lane"] if attribution else None,
+        spans=[
+            SpanLine(
+                name=r["name"],
+                status=r["status"],
+                latency_ms=r["latency_ms"],
+                cost_usd=r["cost_usd"],
+                started_at=r["started_at"].isoformat(),
+            )
+            for r in spans
+        ],
+    )

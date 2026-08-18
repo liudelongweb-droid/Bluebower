@@ -66,6 +66,9 @@ export type ContractsInSync = [
   AssertTrue<Equals<AblationRow, Schema<"AblationRow">>>,
   AssertTrue<Equals<CostSummary, Schema<"CostSummary">>>,
   AssertTrue<Equals<RunSummary, Schema<"RunSummary">>>,
+  AssertTrue<Equals<SpanLine, Schema<"SpanLine">>>,
+  AssertTrue<Equals<ListingProgress, Schema<"ListingProgress">>>,
+  AssertTrue<Equals<QueueDepth, Schema<"QueueDepth">>>,
 ];
 
 // ─────────────────────────────────────────────── 读模型（与后端 response_model 对应）
@@ -279,6 +282,44 @@ export interface ZoneCatalog {
   names: string[];
 }
 
+/** 一条 span，进度弹窗里的一行。与 SSE 推的 `ProgressEvent` 是两条通道、一种含义。 */
+export interface SpanLine {
+  name: string;
+  status: string;
+  latency_ms: number | null;
+  cost_usd: number | null;
+  started_at: string;
+}
+
+/**
+ * 一套房源现在跑到哪了。**按房源查，不按 run 查** —— 界面拿到的 run_id 是入队消息的，
+ * 而 worker 每轮自己生成一个新的，拿前者查 span 会一条都查不到。
+ */
+export interface ListingProgress {
+  listing_id: string;
+  queued: boolean;
+  queued_at: string | null;
+  state: string | null;
+  state_detail: string | null;
+  state_at: string | null;
+  run_id: string | null;
+  scored_at: string | null;
+  cost_usd: number;
+  /**
+   * 这一轮**为什么**跑（§5.1.4 的映射表）。时间线里少了 `divergence` / `triage` 时，
+   * 原因就在这里 —— 不该让人从缺失去反推。
+   */
+  reuse_reason: string | null;
+  lane: string | null;
+  spans: SpanLine[];
+}
+
+/** 队列深度。**一直不变说明没有 worker 在消费**，而不是队列空了。 */
+export interface QueueDepth {
+  depth: number;
+  oldest_enqueued_at: string | null;
+}
+
 export interface MetricPoint {
   run_id: number;
   started_at: string;
@@ -379,6 +420,13 @@ export const api = {
 
   runs: () => get<RunSummary[]>("/runs"),
 
+  /** 队列里还有多少条没人取。0 与「没有 worker」是两件事，界面要分开说。 */
+  queueDepth: () => get<QueueDepth>("/runs/queue"),
+
+  /** 轮询一套房源的进度。**只读**，不触发任何东西。 */
+  progress: (listingId: string) =>
+    get<ListingProgress>(`/listings/${encodeURIComponent(listingId)}/progress`),
+
   triggerRun: async (listingIds?: string[]) => {
     const res = await fetch(`${config.apiBaseUrl}/api/runs/trigger`, {
       method: "POST",
@@ -457,9 +505,17 @@ export interface ProgressEvent {
   cost_usd: number | null;
 }
 
-/** 原生 EventSource —— 不需要额外库。同源之后无需处理 CORS。 */
+/**
+ * 原生 EventSource —— 不需要额外库。同源之后无需处理 CORS。
+ *
+ * ⚠️ **收到 `notice` 必须主动 close()。** 无 Redis 时后端发一条 notice 就结束流，
+ * 而 EventSource 把「流结束」一律当成断线并自动重连 —— 于是每几秒打一次 API，
+ * 无限循环（实测日志里刷了十几条 `GET /api/runs/progress`）。这一路既浪费，
+ * 又会把真正的断线淹掉。
+ */
 export function subscribeProgress(onEvent: (e: ProgressEvent) => void): () => void {
   const source = new EventSource(config.progressPath);
+  source.addEventListener("notice", () => source.close());
   source.addEventListener("span", (evt) => {
     try {
       onEvent(JSON.parse((evt as MessageEvent<string>).data) as ProgressEvent);
