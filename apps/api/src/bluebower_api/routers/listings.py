@@ -25,7 +25,7 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from ..auth import CurrentUser
-from ..deps import PoolDep
+from ..deps import PoolDep, as_user
 
 router = APIRouter(prefix="/listings", tags=["listings"])
 
@@ -188,7 +188,7 @@ async def assessments(listing_id: str, user: CurrentUser, pool: PoolDep) -> list
     join 准则集是为了拿 `weight` 与 `label` —— 判定表只存 key，权重属于准则定义。
     按权重降序：读的人先看到影响最大的那条。
     """
-    async with pool.acquire() as conn:
+    async with as_user(pool, user.id) as conn:
         rows = await conn.fetch(
             """
             WITH current AS (
@@ -247,7 +247,7 @@ async def list_listings(
         "newest": "l.first_seen_at DESC",
     }[sort]
 
-    async with pool.acquire() as conn:
+    async with as_user(pool, user.id) as conn:
         # 「标签过不过期」要和**当前**版本比，所以先把当前版本取出来。
         # 一次查询、循环外，而不是每张卡片各查一次。
         current_pref, current_criteria = await _current_versions(conn, user.id)
@@ -425,7 +425,7 @@ async def put_label(
     """
     now = datetime.now(UTC)
     if body.fit is None and body.sold_price is None and not (body.note or "").strip():
-        async with pool.acquire() as conn:
+        async with as_user(pool, user.id) as conn:
             await conn.execute(
                 "DELETE FROM listing_label WHERE listing_id = $1 AND user_id = $2",
                 listing_id,
@@ -434,7 +434,7 @@ async def put_label(
         # 形状保持一致 —— 前端看到 fit=None 就渲染成 unlabelled，与从未标过无异
         return ListingLabel(listing_id=listing_id, labelled_at=now)
 
-    async with pool.acquire() as conn:
+    async with as_user(pool, user.id) as conn:
         current_pref, current_criteria = await _current_versions(conn, user.id)
         row = await conn.fetchrow(
             """
@@ -536,7 +536,7 @@ ORDER BY s.started_at
 @router.get("/{listing_id}/progress", response_model=ListingProgress)
 async def progress(listing_id: str, user: CurrentUser, pool: PoolDep) -> ListingProgress:
     """轮询这一条的进度。**只读，不触发任何东西。**"""
-    async with pool.acquire() as conn:
+    async with as_user(pool, user.id) as conn:
         try:
             queued = await conn.fetchrow(
                 "SELECT min(enqueued_at) AS at, count(*) AS n FROM work_queue "

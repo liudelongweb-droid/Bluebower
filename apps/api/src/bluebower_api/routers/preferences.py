@@ -26,7 +26,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field, ValidationError
 
 from ..auth import CurrentUser
-from ..deps import AnthropicDep, PoolDep, RepoDep
+from ..deps import AnthropicDep, PoolDep, RepoDep, as_user
 
 router = APIRouter(tags=["preferences"])
 
@@ -83,7 +83,7 @@ async def update_criteria(update: CriteriaUpdate, user: CurrentUser, pool: PoolD
 
     validated = validated.model_copy(update={"criteria": weights_from_ranking(validated.criteria)})
     payload = [c.model_dump(mode="json") for c in validated.criteria]
-    async with pool.acquire() as conn:
+    async with as_user(pool, user.id) as conn:
         row = await conn.fetchrow(
             "INSERT INTO criterion_set (changed_at, payload, user_id) VALUES ($1,$2,$3)"
             " RETURNING version",
@@ -223,7 +223,7 @@ async def update_preference(
     body: PreferenceUpdate, user: CurrentUser, pool: PoolDep
 ) -> PreferenceVersionInfo:
     now = datetime.now(UTC)
-    async with pool.acquire() as conn:
+    async with as_user(pool, user.id) as conn:
         version = await conn.fetchval(
             "INSERT INTO user_preference (changed_at, payload, user_id) VALUES ($1,$2,$3)"
             " RETURNING version",
@@ -247,7 +247,7 @@ async def submit_feedback(body: Feedback, user: CurrentUser, pool: PoolDep) -> d
     `reason` 同时是 §5.6 方案 C 的 embedding 输入 ——
     支撑「这套房命中了我过去拒绝的理由」这个检索（阶段 8）。
     """
-    async with pool.acquire() as conn:
+    async with as_user(pool, user.id) as conn:
         await conn.execute(
             "INSERT INTO feedback (listing_id, verdict, reason, created_at, user_id)"
             " VALUES ($1,$2,$3,$4,$5)",

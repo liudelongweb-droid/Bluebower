@@ -20,7 +20,7 @@ from pydantic import BaseModel
 from sse_starlette.sse import EventSourceResponse
 
 from ..auth import CurrentUser
-from ..deps import PoolDep, QueueDep, RedisDep, SettingsDep
+from ..deps import PoolDep, QueueDep, RedisDep, SettingsDep, as_user
 
 router = APIRouter(prefix="/runs", tags=["runs"])
 
@@ -51,7 +51,7 @@ async def trigger(
         #
         # 候选从**这个人当前收藏着的**房源里取，不是表里所有还在售的 —— 后者在
         # 扩展采集下等于"他浏览过的一切"，会把一堆只扫过一眼的房子塞进队列。
-        async with pool.acquire() as conn:
+        async with as_user(pool, user.id) as conn:
             rows = await conn.fetch(
                 """
                 SELECT l.id FROM listing l
@@ -114,7 +114,7 @@ async def list_runs(user: CurrentUser, pool: PoolDep, limit: int = 20) -> list[R
     span 的 `user_id` 可空（系统级任务不属于任何人），所以这里是 `= $2` 而不是
     `IS NOT DISTINCT FROM` —— 系统轮次不该出现在用户的列表里。
     """
-    async with pool.acquire() as conn:
+    async with as_user(pool, user.id) as conn:
         rows = await conn.fetch(
             """
             SELECT s.run_id,
@@ -154,7 +154,7 @@ async def list_runs(user: CurrentUser, pool: PoolDep, limit: int = 20) -> list[R
 @router.get("/{run_id}/spans")
 async def run_spans(run_id: str, user: CurrentUser, pool: PoolDep) -> list[dict[str, object]]:
     """span 明细。给评估看板与调试用，不做完整树渲染（那是 Langfuse 的活）。"""
-    async with pool.acquire() as conn:
+    async with as_user(pool, user.id) as conn:
         rows = await conn.fetch(
             """
             SELECT span_id, parent_span_id, name, listing_id, latency_ms, status,
@@ -203,7 +203,7 @@ async def queue_depth(user: CurrentUser, pool: PoolDep) -> QueueDepth:
     此时返回 0 而不是 500 —— 队列深度是**展示信息**，取不到不该让整页挂掉。
     """
     try:
-        async with pool.acquire() as conn:
+        async with as_user(pool, user.id) as conn:
             row = await conn.fetchrow(
                 """
                 SELECT count(*) AS depth, min(enqueued_at) AS oldest

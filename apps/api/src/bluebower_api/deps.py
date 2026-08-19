@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from typing import Annotated
+from typing import Annotated, Any
 
 import asyncpg
 from anthropic import AsyncAnthropic
@@ -17,6 +17,8 @@ from bluebower_memory import (
     build_queue,
     create_pool,
     create_redis,
+    reset_scope,
+    scope_to_user,
 )
 from bluebower_telemetry import InstrumentedAnthropic
 from fastapi import Depends, FastAPI, Request
@@ -122,6 +124,28 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
         if redis is not None:
             await redis.aclose()
         await pool.close()
+
+
+@asynccontextmanager
+async def as_user(pool: asyncpg.Pool, user_id: str) -> AsyncGenerator[Any]:
+    """取一条连接并绑上归属 —— **RLS 从这一句起生效**（迁移 0015）。
+
+    路由里 `as_user(pool, user.id)` 与 `pool.acquire()` 是两种连接，差别不是风格：
+    前者切到 `bluebower_app` 角色，策略把每个查询限制在这个人的行上；后者仍是
+    owner，绕过策略。所以直接写 `pool.acquire()` 的地方都是**有意为之的系统路径**
+    （登录时按 Google sub 找人 —— 那时还不知道自己是谁；eval 跨用户算指标），
+    一眼能数得过来。
+
+    ⚠️ 忘了用它的后果是**查不到**，不是查到别人的：策略比较的是
+    `current_setting('app.user_id', true)`，没设时它是 NULL。
+    """
+    async with pool.acquire() as conn:
+        await scope_to_user(conn, user_id)
+        try:
+            yield conn
+        finally:
+            # 连接池不会替我们还原角色 —— 理由见 reset_scope 的 docstring。
+            await reset_scope(conn)
 
 
 def _state(request: Request) -> AppState:

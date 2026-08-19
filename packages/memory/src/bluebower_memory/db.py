@@ -80,6 +80,22 @@ async def _register_json_codec(conn: Any) -> None:
         )
 
 
+async def reset_scope(conn: Any) -> None:
+    """把连接还原成 owner 身份。**`scope_to_user` 之后必须调用，放在 finally 里。**
+
+    指望 asyncpg 归还连接时收拾是不够的，而且失败方式很隐蔽：它发的是
+    `RESET ALL`，那条命令**不动 `role`** —— Postgres 给 `role` 和
+    `session_authorization` 标了 `GUC_NO_RESET_ALL`，正是为了不让批量重置改变
+    身份。实测（Azure Postgres 17）：归还再取出的连接上 `app.user_id` 已经没了，
+    `current_user` 却仍是 `bluebower_app`。
+
+    这个组合最难查：角色还在、归属没了，于是从池里拿到这条连接的**系统路径**
+    （worker 查「谁有待办」、队列、telemetry 写 span）会安静地返回 0 行或撞
+    permission denied —— 症状离原因隔着好几个请求。
+    """
+    await conn.execute("RESET ROLE")
+
+
 async def create_pool(dsn: str, *, min_size: int = 2, max_size: int = 10) -> asyncpg.Pool:
     """asyncpg 直连池。`init` 在**每条新连接**上注册 JSON codec（池会复用连接，
     所以不能只在第一条上设）。"""
@@ -88,6 +104,33 @@ async def create_pool(dsn: str, *, min_size: int = 2, max_size: int = 10) -> asy
         min_size=min_size,
         max_size=max_size,
         init=_register_json_codec,
+    )
+
+
+APP_ROLE = "bluebower_app"
+"""运行时角色（迁移 0015）。**RLS 不作用于表的 owner**，而应用连库用的就是建表的
+那个账号 —— 不切到这个角色，策略一行都不生效。"""
+
+
+async def scope_to_user(conn: Any, user_id: str) -> None:
+    """把这条连接限制成「只看得见这个人的行」。
+
+    一句话两件事，**一个来回**：切角色 + 设归属。写成两条 `SET` 也对，但 Repo
+    的每个方法各取一次连接，两倍的往返在跨区连 Azure Postgres 时是能感觉到的。
+    `SET ROLE` 不能带参数，`set_config('role', ...)` 可以 —— 于是 user_id 也就
+    不必拼进 SQL 文本里。
+
+    第三个参数 `false` = 会话级而非事务级：调用方不一定开事务。**用完必须
+    `reset_scope`** —— 见那个函数里为什么不能指望连接池自己收拾。
+
+    ⚠️ **忘记调用的后果是查不到，不是查到全部**：`current_setting('app.user_id',
+    true)` 在没设时返回 NULL，策略里的 `user_id = NULL` 恒为 NULL。失败方向是
+    安全的那侧 —— 这正是 RLS 相对应用层 `WHERE user_id` 的全部价值。
+    """
+    await conn.execute(
+        "SELECT set_config('role', $1, false), set_config('app.user_id', $2, false)",
+        APP_ROLE,
+        user_id,
     )
 
 

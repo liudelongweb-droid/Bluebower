@@ -21,6 +21,8 @@ from bluebower_contracts import (
     ValuationRubric,
 )
 
+from .db import reset_scope, scope_to_user
+
 if TYPE_CHECKING:
     import asyncpg
 
@@ -44,8 +46,9 @@ class Repo:
         漏掉一处不会有任何反应：查询照样返回结果，只是那是别人的数据。绑在对象上
         之后，"忘了指定用户"从一次静默串数据变成一次异常。
 
-        ⚠️ 这只是应用层的保险，不是数据库层的。真正的隔离要靠 RLS（下一步）——
-        那时漏写 WHERE 的后果是"查不到"，而不是"查到别人的"。
+        应用层的保险到此为止；数据库层的那道在 `_acquire` 里 —— 绑了用户的 Repo
+        会把连接切到 `bluebower_app` 角色并设上 `app.user_id`，于是漏写 WHERE 的
+        后果是"查不到"，而不是"查到别人的"（迁移 0015）。
         """
         if self._user_id is None:
             raise RuntimeError(
@@ -72,8 +75,28 @@ class Repo:
         设计价值仍在 —— **消费侧**标 `SqlConn`（见 `find_stale`），
         于是 `staleness.py` 不依赖 asyncpg 的内部类型层次，且测试可塞假连接。
         """
-        async with self._pool.acquire() as conn:
+        async with self._acquire() as conn:
             yield conn
+
+    @asynccontextmanager
+    async def _acquire(self) -> AsyncGenerator[Any]:
+        """取一条连接，**绑了用户就顺手把 RLS 的归属设上**（迁移 0015）。
+
+        放在这一层而不是每个方法里：这个类有二十来处取连接，逐个记得设一次是
+        「漏掉一处不会报错」的那种要求 —— 而 RLS 存在的理由正是消灭这一类。
+
+        没绑用户时不切角色，仍以 owner 身份跑，策略不生效。那是给系统路径用的
+        （eval、脚本、worker 找「谁有待办」），它们本来就跨用户。
+        """
+        async with self._pool.acquire() as conn:
+            if self._user_id is None:
+                yield conn
+                return
+            await scope_to_user(conn, self._user_id)
+            try:
+                yield conn
+            finally:
+                await reset_scope(conn)
 
     # ══════════════════════════════════════════════ 预算（§3.1.4 控制路径）
     async def run_cost(self, run_id: str) -> float:
@@ -82,7 +105,7 @@ class Repo:
         ⚠️ 调用前必须先 `await span_processor.flush()` —— 否则读到的是尚未落库的
         陈旧花费。这是 trace 承担 usage metering 角色的直接后果（§6.1）。
         """
-        async with self._pool.acquire() as conn:
+        async with self._acquire() as conn:
             value = await conn.fetchval(
                 """
                 SELECT COALESCE(SUM((attributes->>'bluebower.cost.usd')::float8), 0)
@@ -102,7 +125,7 @@ class Repo:
 
         ⚠️ 同样要先 `flush()`，理由与 `run_cost` 相同。
         """
-        async with self._pool.acquire() as conn:
+        async with self._acquire() as conn:
             value = await conn.fetchval(
                 """
                 SELECT COALESCE(SUM((attributes->>'bluebower.cost.usd')::float8), 0)
@@ -125,7 +148,7 @@ class Repo:
         注意 `preference_version` 条件：终态是相对偏好版本终止的，不是绝对终止 ——
         偏好放宽后 `SKIPPED_HARD_FILTER` 的房源必须被重新考虑。
         """
-        async with self._pool.acquire() as conn:
+        async with self._acquire() as conn:
             rows = await conn.fetch(
                 """
                 SELECT listing_id FROM candidate_state
@@ -153,7 +176,7 @@ class Repo:
         lane: Lane = Lane.INCREMENTAL,
         detail: str | None = None,
     ) -> None:
-        async with self._pool.acquire() as conn:
+        async with self._acquire() as conn:
             await conn.execute(
                 """
                 INSERT INTO candidate_state
@@ -181,7 +204,7 @@ class Repo:
 
     # ══════════════════════════════════════════════ 评估输入
     async def current_preference(self) -> UserPreference:
-        async with self._pool.acquire() as conn:
+        async with self._acquire() as conn:
             row = await conn.fetchrow(
                 "SELECT version, changed_at, payload FROM user_preference "
                 "WHERE user_id = $1 ORDER BY version DESC LIMIT 1",
@@ -202,7 +225,7 @@ class Repo:
         """
         if not listing_ids:
             return {}
-        async with self._pool.acquire() as conn:
+        async with self._acquire() as conn:
             rows = await conn.fetch(
                 "SELECT id, latitude, longitude FROM listing "
                 "WHERE id = ANY($1::text[]) AND latitude IS NOT NULL AND longitude IS NOT NULL",
@@ -218,7 +241,7 @@ class Repo:
         """
         if not listing_ids:
             return {}
-        async with self._pool.acquire() as conn:
+        async with self._acquire() as conn:
             rows = await conn.fetch(
                 "SELECT id, address FROM listing "
                 "WHERE id = ANY($1::text[]) AND (latitude IS NULL OR longitude IS NULL)",
@@ -239,7 +262,7 @@ class Repo:
         """
         if not points:
             return
-        async with self._pool.acquire() as conn:
+        async with self._acquire() as conn:
             await conn.executemany(
                 "UPDATE listing SET latitude = $2, longitude = $3 "
                 "WHERE id = $1 AND (latitude IS NULL OR longitude IS NULL)",
@@ -253,7 +276,7 @@ class Repo:
         都做不了），而准则是叠加在上面的打分机制。既有部署没有准则集也应当照常跑完
         一轮，只是不产出准则判定 —— 让新功能的缺席变成致命错误是没有道理的。
         """
-        async with self._pool.acquire() as conn:
+        async with self._acquire() as conn:
             row = await conn.fetchrow(
                 "SELECT version, changed_at, payload FROM criterion_set "
                 "WHERE user_id = $1 ORDER BY version DESC LIMIT 1",
@@ -301,7 +324,7 @@ class Repo:
             )
             for item in assessments
         ]
-        async with self._pool.acquire() as conn, conn.transaction():
+        async with self._acquire() as conn, conn.transaction():
             # ⚠️ 删除必须也按用户收紧 —— 少了这个条件，A 重跑一遍会把 B 对同一
             # 套房、同一版准则的判定一起删掉，而且不会有任何报错。
             await conn.execute(
@@ -322,7 +345,7 @@ class Repo:
             )
 
     async def current_rubric(self) -> ValuationRubric:
-        async with self._pool.acquire() as conn:
+        async with self._acquire() as conn:
             row = await conn.fetchrow(
                 "SELECT version_hash, changed_at, prompt, anchors FROM valuation_rubric "
                 "ORDER BY changed_at DESC LIMIT 1"
@@ -351,7 +374,7 @@ class Repo:
 
         `quarter` 是 '2025Q4' 这种格式，字典序恰好等于时间序。
         """
-        async with self._pool.acquire() as conn:
+        async with self._acquire() as conn:
             baseline = await conn.fetchrow(
                 """
                 SELECT median_price, published_at, quarter FROM market_baseline
@@ -391,7 +414,7 @@ class Repo:
     # ══════════════════════════════════════════════ 房源
     async def load_listing(self, listing_id: str) -> tuple[NormalizedListing, int]:
         """返回 (契约对象, latest_snapshot_id)。快照 id 供 persist 绑定。"""
-        async with self._pool.acquire() as conn:
+        async with self._acquire() as conn:
             row = await conn.fetchrow(
                 """
                 SELECT l.*, s.id AS snapshot_id, s.asking_price, s.price_guide_text,
@@ -434,7 +457,7 @@ class Repo:
 
     async def still_listed(self) -> list[tuple[str, dict[str, Any]]]:
         """§5.1.2 硬过滤重放的输入。零模型成本的前置 pass。"""
-        async with self._pool.acquire() as conn:
+        async with self._acquire() as conn:
             rows = await conn.fetch(
                 """
                 SELECT l.id, l.suburb, l.property_type, l.beds, l.baths,
@@ -452,7 +475,7 @@ class Repo:
     # ══════════════════════════════════════════════ 复用（§5.1.4）
     async def latest_research(self, listing_id: str) -> ResearchReport | None:
         """存量重评复用已有调研 —— 改预算不会改变「这套房临主干道」这个事实。"""
-        async with self._pool.acquire() as conn:
+        async with self._acquire() as conn:
             row = await conn.fetchrow(
                 "SELECT payload FROM research_report WHERE listing_id = $1 "
                 "ORDER BY created_at DESC LIMIT 1",
@@ -461,7 +484,7 @@ class Repo:
         return ResearchReport.model_validate(row["payload"]) if row else None
 
     async def save_research(self, report: ResearchReport, *, listing_snapshot_id: int) -> None:
-        async with self._pool.acquire() as conn:
+        async with self._acquire() as conn:
             await conn.execute(
                 """
                 INSERT INTO research_report
@@ -486,7 +509,7 @@ class Repo:
         listing_snapshot_id: int,
     ) -> None:
         """`persist_node` 的唯一写入。**不与 span 同事务**（§6.5）。"""
-        async with self._pool.acquire() as conn, conn.transaction():
+        async with self._acquire() as conn, conn.transaction():
             await conn.execute(
                 """
                 INSERT INTO listing_valuation (

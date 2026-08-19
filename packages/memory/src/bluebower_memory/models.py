@@ -5,6 +5,14 @@
 而 append-only 快照拆表、索引、pgvector 列、CHECK 约束在 agent 契约里没有位置。
 两侧由显式的 `to_contract()` / `from_contract()` 转换（约 30 行样板），
 换来的是可以自由加索引、拆历史表、写 raw SQL 聚合而不惊动 agent 契约。
+
+
+## 行级安全不在这个文件里
+
+RLS 策略只能写在迁移里（SQLAlchemy 的元数据表达不了它）。**加一张带 `user_id`
+的表时，迁移 0015 的 `OWNED` 也要补一行** —— 漏了不会报错，那张表只是没有策略。
+`packages/memory/tests/test_rls_coverage.py` 把这两份清单对起来，就是为了让"漏了"
+变成一条失败的测试。
 """
 
 from __future__ import annotations

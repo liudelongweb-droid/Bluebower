@@ -32,7 +32,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..auth import CurrentUser
-from ..deps import PoolDep, QueueDep
+from ..deps import PoolDep, QueueDep, as_user
 
 router = APIRouter(prefix="/ingest", tags=["ingest"])
 
@@ -243,7 +243,7 @@ async def record_view(body: Capture, user: CurrentUser, pool: PoolDep) -> ViewRe
     """看了一眼。每次都记一行浏览，内容变了才追加快照。"""
     page = _parse(body)
     now = datetime.now(UTC)
-    async with pool.acquire() as conn, conn.transaction():
+    async with as_user(pool, user.id) as conn, conn.transaction():
         listing_id, snapshot_written = await _upsert(conn, page, now)
         await conn.execute(
             "INSERT INTO browse_event (user_id, listing_id, seen_at, url) VALUES ($1,$2,$3,$4)",
@@ -276,7 +276,7 @@ async def record_favorite(
         if not body.listing_id:
             raise HTTPException(422, "unsave needs a listingId")
         listing_id = f"rea-{body.listing_id}"
-        async with pool.acquire() as conn:
+        async with as_user(pool, user.id) as conn:
             # **不删行，改状态。**"收了又取消"是最强的那一类负向信号 —— 看过、
             # 认真到愿意收藏、然后改了主意。DELETE 掉之后这套房子与从未被看上过
             # 的毫无区别。
@@ -299,7 +299,7 @@ async def record_favorite(
 
     page = _parse(body)
     now = datetime.now(UTC)
-    async with pool.acquire() as conn, conn.transaction():
+    async with as_user(pool, user.id) as conn, conn.transaction():
         listing_id, _ = await _upsert(conn, page, now)
         # 一条语句同时处理三种情况，且没有先查后插的竞态：
         #

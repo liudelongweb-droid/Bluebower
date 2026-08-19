@@ -34,7 +34,7 @@ from ..auth import (
     verify_google_id_token,
     verify_state,
 )
-from ..deps import ApiSettings, PoolDep, SettingsDep
+from ..deps import ApiSettings, PoolDep, SettingsDep, as_user
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -179,7 +179,7 @@ async def me(user: CurrentUser, pool: PoolDep) -> Me:
     它同时是扩展验证登录成功的探针：token 能换回一个 email，说明整条链路
     （state 签名 → Google → 落库 → 会话签发 → 会话校验）都通了。
     """
-    async with pool.acquire() as conn:
+    async with as_user(pool, user.id) as conn:
         row = await conn.fetchrow(
             "SELECT id, email, display_name, picture_url FROM app_user WHERE id = $1",
             user.id,

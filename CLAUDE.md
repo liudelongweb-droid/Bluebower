@@ -123,4 +123,12 @@ git (`data/rea-raw/` is ignored); do not commit third-party listing content.
   a stale one either rejects a legal write or quietly stops guarding an illegal
   one. Migrations are the one exception — they must stay self-contained, so they
   spell the values out; see `bluebower_contracts.favorites` for why.
+- **A per-user query goes through `Repo.for_user()` or `as_user()`; a bare
+  `pool.acquire()` is a system path.** The difference is the database role: the
+  scoped ones switch to `bluebower_app`, where row-level security (migration 0015)
+  confines every statement to one person's rows; a bare acquire stays the owner and
+  bypasses the policies. That is why the system paths — migrations, scripts, eval,
+  the worker asking *who has work*, the queue, telemetry — read as bare acquires:
+  they are cross-user on purpose and can be counted at a glance. Forgetting to scope
+  returns nothing rather than someone else's rows, which is the whole point.
 - Numeric work stays in code; models explain the numbers, they do not compute them.
