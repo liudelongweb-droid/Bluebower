@@ -133,7 +133,9 @@ async def main() -> int:
         await pool.close()
 
     if not rows:
-        log.info("最近 %d 天没有带成本的 span —— 先跑一次 `uv run bluebower-worker`", args.days)
+        log.info(
+            "最近 %d 天没有带成本的 span —— 先跑一次 `uv run bluebower-worker --once`", args.days
+        )
         return 0
 
     nodes = aggregate_spans([dict(r) for r in rows])

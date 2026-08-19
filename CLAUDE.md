@@ -80,7 +80,8 @@ uv sync --all-packages
 
 uv run alembic -c packages/memory/alembic.ini upgrade head   # schema
 uv run python scripts/bootstrap_local.py                     # queue table + seed
-uv run bluebower-worker                                      # one orchestrator run
+uv run bluebower-worker                                      # resident: consume the queue
+uv run bluebower-worker --once                               # one orchestrator pass, then exit
 uv run uvicorn bluebower_api.main:app --port 8000            # API
 cd apps/web && npm run dev                                   # UI on :5173, proxies /api
 ```

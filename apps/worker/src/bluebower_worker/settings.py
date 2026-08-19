@@ -45,5 +45,25 @@ class WorkerSettings(BaseSettings):
     incremental_batch_size: int = 32
     backfill_limit: int = 200
 
+    # ── 常驻消费（默认模式；`--once` 回到跑一轮就退出）
+    poll_interval_seconds: float = 2.0
+    """空闲时多久问一次队列。**这是「收藏后多久开始跑」的下限**，不是总时长 ——
+    §5.2 承诺的 70 秒里绝大部分是那一轮本身。2 秒 × 一条 SQL 的开销可以忽略，
+    再短就只是在空转。"""
+
+    sweep_interval_seconds: float = 900.0
+    """多久做一次失效查询（存量 lane）。
+
+    **两种触发的节奏本来就不同**：入队是「有人刚收藏，现在就要」，失效是「偏好/准则/
+    基线变了，该重评了」。把存量扫描也放进 2 秒的轮询里，等于每 2 秒为每个有收藏的
+    用户重放一次硬过滤并写一遍 candidate_state —— 零模型成本，但纯属数据库空转。"""
+
+    user_error_backoff_seconds: float = 300.0
+    """某个用户的一轮抛异常后，多久之内不再为他重试。
+
+    **常驻进程不能被一个用户毒死。** 譬如没设偏好的用户收藏了房源：入队成功，
+    `current_preference()` 抛 LookupError。没有这条退避，那一条工作项会让循环
+    每 2 秒失败一次，日志淹没，其他用户排在他后面。"""
+
     otel_exporter_otlp_endpoint: str = ""
     """非空则注册第二 sink（本地 Phoenix / 生产 Langfuse）。"""

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import TYPE_CHECKING, Protocol
 
 if TYPE_CHECKING:
@@ -46,6 +47,10 @@ class Queue(Protocol):
     async def ack(self, item: WorkItem) -> None: ...
     async def depth(self, *, user_id: str | None = None) -> int: ...
 
+    # 常驻 worker 的唤醒信号。`consume` 要求先知道用户是谁 —— 一轮 run 属于一个人 ——
+    # 所以在能取工作之前，必须先能问「现在有谁有工作」。
+    async def pending_users(self, *, limit: int = 32) -> list[str]: ...
+
 
 # ════════════════════════════════════════════════════════ 本地：Postgres
 _DDL = """
@@ -58,6 +63,17 @@ CREATE TABLE IF NOT EXISTS work_queue (
     locked_at   timestamptz,
     UNIQUE (run_id, listing_id)
 );
+"""
+
+_LOCK_TTL = timedelta(minutes=5)
+"""认领后多久回到可取状态 —— Postgres 侧的「可见性超时」，对应 Service Bus 的锁过期。
+
+没有它，进程在 `consume`（写 locked_at）与 `ack`（删行）之间死掉，那几行就永远锁着：
+不会被任何人处理，又让常驻循环每个轮询周期都看见「这个用户有工作」而空转。5 分钟远
+大于这两步之间的间隔（同一个 for 循环体内），所以不会造成重复处理。
+
+必须是 timedelta 而不是 `'5 minutes'`：asyncpg 按 interval 的二进制格式编码参数，
+喂字符串会在 bind 阶段直接报 `'str' object has no attribute 'days'`。
 """
 
 
@@ -91,7 +107,8 @@ class PostgresQueue:
                 UPDATE work_queue SET locked_at = now()
                 WHERE id IN (
                     SELECT id FROM work_queue
-                    WHERE locked_at IS NULL AND user_id = $2
+                    WHERE user_id = $2
+                      AND (locked_at IS NULL OR locked_at < now() - $3::interval)
                     ORDER BY enqueued_at
                     FOR UPDATE SKIP LOCKED
                     LIMIT $1
@@ -100,6 +117,7 @@ class PostgresQueue:
                 """,
                 max_items,
                 user_id,
+                _LOCK_TTL,
             )
         for row in rows:
             yield WorkItem(
@@ -109,6 +127,22 @@ class PostgresQueue:
     async def ack(self, item: WorkItem) -> None:
         async with self._pool.acquire() as conn:
             await conn.execute("DELETE FROM work_queue WHERE id = $1", item.receipt)
+
+    async def pending_users(self, *, limit: int = 32) -> list[str]:
+        async with self._pool.acquire() as conn:
+            rows = await conn.fetch(
+                """
+                SELECT user_id FROM work_queue
+                WHERE locked_at IS NULL OR locked_at < now() - $2::interval
+                GROUP BY user_id
+                ORDER BY min(enqueued_at)
+                LIMIT $1
+                """,
+                limit,
+                _LOCK_TTL,
+            )
+        # 按各自最早的入队时刻排 —— 多个用户同时有工作时，先来的先跑。
+        return [r["user_id"] for r in rows]
 
     async def depth(self, *, user_id: str | None = None) -> int:
         async with self._pool.acquire() as conn:
@@ -165,6 +199,19 @@ class ServiceBusQueue:
     async def ack(self, item: WorkItem) -> None:
         receiver, msg = item.receipt  # type: ignore[misc]
         await receiver.complete_message(msg)
+
+    async def pending_users(self, *, limit: int = 32) -> list[str]:
+        """**peek，不是 receive。** peek 不加锁、不改投递计数，消息仍留在队列里等
+        `consume` 真正取走 —— 常驻循环只需要知道「该为谁跑一轮」，不需要现在就占住它们。
+        """
+        async with self._client.get_queue_receiver(self._queue_name) as receiver:
+            messages = await receiver.peek_messages(max_message_count=limit)
+        users: list[str] = []
+        for msg in messages:
+            user_id = json.loads(str(msg)).get("user_id")
+            if user_id and user_id not in users:
+                users.append(user_id)
+        return users
 
     async def depth(self, *, user_id: str | None = None) -> int:
         # Service Bus 的深度由 KEDA 直接查管理 API —— 应用侧不需要

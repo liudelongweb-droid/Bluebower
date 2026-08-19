@@ -11,7 +11,7 @@
     gate.py      两次 eval_run 相比         需要 Postgres
 
 ⚠️ **这一层不产生分数**，只度量已经存在的分数。评分是 orchestrator 的事
-（`uv run bluebower-worker`）。理由见 `harness` 的模块 docstring。
+（`uv run bluebower-worker --once`）。理由见 `harness` 的模块 docstring。
 """
 
 __all__: list[str] = []

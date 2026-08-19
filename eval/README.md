@@ -99,7 +99,7 @@ value 轴刻意**不是**一个 1–5 的评分。凭感觉给价格打分是把
 ## 一次完整的循环
 
 ```bash
-uv run bluebower-worker                            # ① 产生分数
+uv run bluebower-worker --once                     # ① 产生分数（跑完就退出）
 # ② 看板上展开房源 → Your verdict → 打 1–5；卖掉的补成交价
 uv run python -m eval.run --dry-run                # ③ 先看数字
 uv run python -m eval.run                          # ④ 落 eval_run / eval_metric

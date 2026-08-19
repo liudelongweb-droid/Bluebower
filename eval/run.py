@@ -8,7 +8,7 @@
 
 一次消融是**两条命令**，顺序不能反：
 
-    uv run bluebower-worker --variant no_market_baseline      # ① 用那一臂的行为跑一遍
+    uv run bluebower-worker --once --variant no_market_baseline   # ① 用那一臂的行为跑一遍
     uv run python -m eval.run --kind ablation --variant no_market_baseline   # ② 度量它
 
 ① 才是改行为的地方（`bluebower_contracts.Ablation` → `Orchestrator` → 图），

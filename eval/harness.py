@@ -4,8 +4,8 @@
 
 评测**读的是已经存在的分数**，不负责产生它们。产生分数是 orchestrator 的事：
 
-    uv run bluebower-worker      # 评分
-    uv run python -m eval.run    # 度量
+    uv run bluebower-worker --once   # 评分（`--once` 是「跑完就退出」，默认那个是常驻的）
+    uv run python -m eval.run        # 度量
 
 分开的理由是它们的失败模式完全不同。评分会因为预算熔断、模型超时、候选进
 FAILED 而少算几套；度量则永远应该能跑完并如实报告「这次只有 4/6 有分数」。

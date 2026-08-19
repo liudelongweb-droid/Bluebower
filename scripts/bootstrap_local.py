@@ -279,7 +279,7 @@ async def main_async(database_url: str) -> None:
             await seed(conn)
     await pool.close()
 
-    log.info("bootstrap done. 下一步：设置 ANTHROPIC_API_KEY 后 uv run bluebower-worker")
+    log.info("bootstrap done. 下一步：设置 ANTHROPIC_API_KEY 后 uv run bluebower-worker --once")
 
 
 def main() -> None:
