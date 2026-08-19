@@ -1,11 +1,10 @@
 // 转发抓取结果；以及 Google 登录。
 //
 // **为什么 fetch 必须在这里而不在 content script 里**：content script 的 fetch
-// 走页面的 origin，发去 127.0.0.1 是跨域请求，会被 CORS 拦。service worker 的
+// 走页面的 origin，发去 localhost 是跨域请求，会被 CORS 拦。service worker 的
 // fetch 用扩展自己的身份，对 host_permissions 里列出的主机不受 CORS 约束 ——
 // 于是后端不用为了这个开 CORS，design.md §9.2「前后端同源、不配 CORS」保持不变。
 
-const RECEIVER = "http://127.0.0.1:8848/ingest"; // 开发期接收器（scripts/ingest_dev_server.py）
 const API = "http://localhost:8000/api";
 
 // `https://<扩展 id>.chromiumapp.org/cb`。这个地址必须原样出现在后端的
@@ -83,9 +82,22 @@ chrome.runtime.onInstalled.addListener(() => {
 // 抓取消息的三种形态与它们的角标。收藏用 ★ 而不是同一个 OK —— 浏览快照每开一页
 // 都会发一条，收藏是用户的一次明确动作，两者在工具栏上必须一眼分得开。
 const KINDS = {
-  "bb:listing": { badge: "OK", color: "#16a34a" },
-  "bb:favorite": { badge: "★", color: "#ca8a04" },
+  "bb:listing": { path: "/ingest/view", badge: "OK", color: "#16a34a" },
+  "bb:favorite": { path: "/ingest/favorite", badge: "★", color: "#ca8a04" },
 };
+
+/** 一条抓取消息读起来是什么样。收据的字段随端点不同。 */
+function summarise(message, body) {
+  if (message.type === "bb:favorite") {
+    if (!body.changed) return "already recorded";
+    return body.state === "unsaved" ? "unfavorited" : `favorited, queued ${body.run_id}`;
+  }
+  const parts = [`view ${body.views}`];
+  if (body.snapshot_written) parts.push("new snapshot");
+  // 拦到的 payload 带不带介绍文案 —— 缺了会静默地压低分数，必须看得见。
+  if (!body.has_description) parts.push("NO DESCRIPTION");
+  return parts.join(", ");
+}
 
 chrome.runtime.onMessage.addListener((message, sender) => {
   const tabId = sender.tab?.id;
@@ -100,28 +112,46 @@ chrome.runtime.onMessage.addListener((message, sender) => {
 
   badge(tabId, "...", "#64748b");
   (async () => {
-    // 开发期接收器还不校验身份，但 token 现在就带上：等 ingest 端点搬进 API，
-    // 只需要改 URL，不用再动这条链路。
+    // 没登录就不发。**丢掉这一条，不排队重试** —— 排队意味着要在扩展里维护一个
+    // 持久队列和过期策略，而代价完全不成比例：用户登录后刷新页面就会重新发一次。
     const token = await storedToken();
-    const headers = { "Content-Type": "application/json" };
-    if (token) headers.Authorization = `Bearer ${token}`;
+    if (!token) {
+      badge(tabId, "?", "#b45309");
+      console.warn("[bluebower] not signed in — click the extension icon");
+      return;
+    }
 
-    const response = await fetch(RECEIVER, {
+    const response = await fetch(`${API}${kind.path}`, {
       method: "POST",
-      headers,
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
       body: JSON.stringify(message),
     });
+    if (response.status === 401) {
+      await chrome.storage.local.remove("bbToken");
+      badge(tabId, "?", "#b45309");
+      console.warn("[bluebower] session expired — click the extension icon to sign in again");
+      return;
+    }
     const body = await response.json().catch(() => ({}));
-    if (!response.ok || body.ok === false) {
+    if (response.status === 409) {
+      // URL 与 payload 说的不是同一条房源 —— 站内跳转留下的旧文档。content.js
+      // 那边已经会拦掉大部分，这里兜底：**这不是故障，是校验起作用了**，
+      // 所以用橙色而不是红色，措辞也给出可执行的下一步。
+      badge(tabId, "F5", "#b45309");
+      console.warn("[bluebower] stale document —", body.detail, "— press F5 on this listing");
+      return;
+    }
+    if (!response.ok) {
       badge(tabId, "!", "#dc2626");
-      console.warn("[bluebower] rejected:", body.error || response.status);
+      // FastAPI 把错误放在 detail 里；422 的 detail 是校验错误的数组。
+      console.warn("[bluebower] rejected:", response.status, JSON.stringify(body.detail));
       return;
     }
     badge(tabId, kind.badge, kind.color);
-    console.info("[bluebower] %s:", body.recorded ?? "captured", body.address ?? message.url);
+    console.info("[bluebower] %s — %s", body.listing_id, summarise(message, body));
   })().catch((error) => {
-    // 接收器没起来就是这一条。不重试：下次刷新页面自然会再发一次。
+    // API 没起来就是这一条。不重试：下次刷新页面自然会再发一次。
     badge(tabId, "!", "#dc2626");
-    console.warn("[bluebower] receiver unreachable:", error.message);
+    console.warn("[bluebower] API unreachable:", error.message);
   });
 });

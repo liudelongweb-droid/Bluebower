@@ -10,8 +10,10 @@
 from __future__ import annotations
 
 from datetime import date, datetime
+from enum import StrEnum
 from typing import Any, ClassVar
 
+from bluebower_contracts import FavoriteStatus, FavoriteTrigger
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
     BigInteger,
@@ -37,6 +39,17 @@ JsonDict = dict[str, Any]
 JsonList = list[Any]
 """JSONB 数组列。与 JsonDict 分开是因为 red_flags / comparisons 存的是**列表**，
 标成 dict 会让读侧的 `list(row[...])` 在类型上说不通，也误导后来的人。"""
+
+
+def _in_enum(column: str, values: type[StrEnum]) -> str:
+    """`column IN ('a', 'b')` —— 取值由枚举生成，不再手写。
+
+    手写的字面量会与枚举悄悄分家：加一个取值时若忘了改 CHECK，写入直接被数据库
+    拒掉；删一个取值时若忘了改，约束就白留着。让它们同源，这两种情况都不存在。
+
+    ⚠️ 迁移里**不能**这么写 —— 见 `bluebower_contracts.favorites` 的说明。
+    """
+    return f"{column} IN ({', '.join(repr(v.value) for v in values)})"
 
 
 class Base(DeclarativeBase):
@@ -82,6 +95,83 @@ class AppUserRow(Base):
     last_seen_at: Mapped[datetime] = mapped_column(index=True)
     """每次签发会话时刷新。留着是为了将来按活跃度清理数据 —— 一旦开始存浏览
     快照，「多久没来过」就是保留期策略的输入。"""
+
+
+class BrowseEventRow(Base):
+    """看过一次。**只有时间戳和 id，没有内容。**
+
+    房源长什么样记在 `listing_snapshot` 里，而且只在**变了**的时候追加一行。
+    这两件事的生命周期完全不同：同一套房子可能被看十次而内容一次没变，按浏览
+    次数存 payload 就是十份 64 KB 里有八份重复。拆开之后浏览计数几乎不花钱。
+
+    重复本身就是数据 —— 看过几次、隔多久回头再看，是偏好的信号，所以这张表
+    **不去重**。
+    """
+
+    __tablename__ = "browse_event"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("app_user.id", ondelete="CASCADE"), index=True)
+    listing_id: Mapped[str] = mapped_column(ForeignKey("listing.id"), index=True)
+    seen_at: Mapped[datetime] = mapped_column(index=True)
+    url: Mapped[str] = mapped_column(Text)
+    """当时那条 URL。房源 id 已经在 listing_id 里了，留 URL 是因为它带着 suburb
+    与房型的写法，将来查"这个人在看哪一片"不用回表拼。"""
+
+    __table_args__ = (Index("ix_browse_user_listing", "user_id", "listing_id"),)
+
+
+class FavoriteRow(Base):
+    """用户在 REA 上收藏了这一条。**状态，不是流水** —— 一个人一套房一行。
+
+    取消收藏**不删行**，改 `status`。"收了又取消"是一条真实的负向信号，而且是
+    最强的那一类 —— 看过、认真到愿意收藏、然后改了主意。删掉之后这套房子与从未
+    被看上过的毫无区别。
+
+    状态用显式的列而不是一个可空的 `removed_at`：拿"时间戳是不是 NULL"隐含状态，
+    读侧每条查询都得记得写 `IS NULL`，漏写不报错、只会把取消掉的当成还在清单里。
+    这也与 `listing.status` / `candidate_state.state` 一致 —— 本项目的状态一律是
+    「字符串列 + CHECK」。
+    """
+
+    __tablename__ = "favorite"
+
+    user_id: Mapped[str] = mapped_column(
+        ForeignKey("app_user.id", ondelete="CASCADE"), primary_key=True
+    )
+    listing_id: Mapped[str] = mapped_column(ForeignKey("listing.id"), primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(index=True)
+    """**第一次**收藏的时刻。重新收藏不重置 —— 「什么时候第一次进了我的清单」
+    比「最近一次」更有信息量，而最近一次由 `status_changed_at` 承担。"""
+
+    status: Mapped[str] = mapped_column(String(16), default="active", server_default="active")
+    """`active` = 还在清单里；`removed` = 收过又取消了。
+
+    ⚠️ **`default=` 不够，必须同时给 `server_default=`**（同 `Listing.status`）——
+    本项目所有写入都是裸 SQL，Python 侧默认值不会生效。
+
+    **刻意不建单列索引。** 两个取值的列选择性太差，规划器多半还是走顺序扫描；
+    真正会被问的是「我现在收藏了哪些」，那由部分索引 `ix_favorite_active`
+    （`WHERE status = 'active'`）覆盖。
+    """
+    status_changed_at: Mapped[datetime] = mapped_column()
+    """最近一次状态翻转的时刻。
+
+    ⚠️ 不保留完整的开关历史：收了取消收了取消，只留得下最后一次翻转。真要完整
+    历史那是一张事件表，目前没有消费方需要它。这里存的是**状态**。"""
+
+    detected_as: Mapped[str] = mapped_column(String(16))
+    """`user-action` = 我们看着他点的；`on-load` = 打开页面时就已经是收藏态。
+
+    两者必须分开：装扩展之前收藏过的房源全是后者，混为一谈会让"今天收藏了几套"
+    这个数字失真。判定依据见扩展的 content.js —— 只有紧跟真实手势的状态翻转
+    才算 user-action，其余是 REA 客户端补上收藏态。
+    """
+
+    __table_args__ = (
+        CheckConstraint(_in_enum("detected_as", FavoriteTrigger), name="ck_favorite_detected_as"),
+        CheckConstraint(_in_enum("status", FavoriteStatus), name="ck_favorite_status"),
+    )
 
 
 # ═══════════════════════════════════════════════════════════ 房源与历史
@@ -174,7 +264,13 @@ class ListingSnapshot(Base):
     auction_date: Mapped[date | None] = mapped_column()
     next_inspection_at: Mapped[datetime | None] = mapped_column()
     change_kind: Mapped[str] = mapped_column(String(16))
-    """diff 引擎输出：NEW / PRICE_CHANGED / RELISTED / REMOVED / UNCHANGED。"""
+    """diff 引擎输出：NEW / PRICE_CHANGED / CONTENT_CHANGED / RELISTED /
+    REMOVED / UNCHANGED。
+
+    `CONTENT_CHANGED` 是 ingest 端点加的：改文案、换图、加户型图同样会让
+    divergence 与 triage 失效，但它们不是改价 —— 记成 `PRICE_CHANGED` 会污染
+    价格历史。
+    """
 
 
 # ═══════════════════════════════════════════════════════════ 评估输入（版本化）

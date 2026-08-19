@@ -230,6 +230,7 @@ version = "0.1.0"
 source = { editable = "apps/api" }
 dependencies = [
     { name = "anthropic" },
+    { name = "bluebower-collector" },
     { name = "bluebower-contracts" },
     { name = "bluebower-memory" },
     { name = "bluebower-telemetry" },
@@ -244,6 +245,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "anthropic", specifier = ">=0.121" },
+    { name = "bluebower-collector", editable = "packages/collector" },
     { name = "bluebower-contracts", editable = "packages/contracts" },
     { name = "bluebower-memory", editable = "packages/memory" },
     { name = "bluebower-telemetry", editable = "packages/telemetry" },

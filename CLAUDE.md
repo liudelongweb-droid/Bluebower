@@ -114,4 +114,12 @@ git (`data/rea-raw/` is ignored); do not commit third-party listing content.
   wrapper is where cost, tokens, and cache-hit attribution are recorded.
 - **Structured output and tool loops must stream.** `max_tokens` above ~16k makes
   the SDK refuse a non-streaming request *before sending it*.
+- **A closed set of values is an enum, never a bare string.** They live in
+  `packages/contracts` as `StrEnum` — `ListingStatus`, `Lane`, `TerminalState`,
+  `FavoriteStatus` — and everything downstream derives from there: the CHECK
+  constraint (`_in_enum()` in `models.py`), the request/response models, the SQL
+  parameters. A hand-written `IN ('a','b')` drifts from the enum in silence, and
+  a stale one either rejects a legal write or quietly stops guarding an illegal
+  one. Migrations are the one exception — they must stay self-contained, so they
+  spell the values out; see `bluebower_contracts.favorites` for why.
 - Numeric work stays in code; models explain the numbers, they do not compute them.

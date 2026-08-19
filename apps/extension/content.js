@@ -1,21 +1,47 @@
-// 抓取当前房源详情页的 hydration payload，并跟踪 REA 自己的收藏状态。
+// 页面里的抓取逻辑：读当前房源的数据，跟踪 REA 自己的收藏状态。
 //
-// **只读这一篇文档，绝不发请求到 REA。** 页面是服务端渲染的：markup 和
-// `window.ArgonautExchange` 由同一次响应一起吐出来，所以要的东西已经在 DOM 里，
-// 没有需要拦截的 XHR，也不需要注入到 MAIN world —— 内联 <script> 的 textContent
-// 在 isolated world 直接读得到。
+// **只读这个页面已经有的东西，绝不发请求到 REA。** 数据有两个来源，对应两种进入
+// 房源页的方式：
 //
-// 这里**不解析**。整段脚本文本原样送到后端，由 scripts/parse_rea_saved.py 那套
-// 实测出来的逻辑去剥（三层嵌套的转义 JSON、价格取值顺序、media 的正确键路径）。
-// 在 JS 里复制一份必然和 Python 那份漂移。
+//   整页加载   服务端渲染的文档里内联着 `window.ArgonautExchange` —— 直接从 DOM 读
+//   站内跳转   URL 变了但文档没换，新房源的数据是页面自己 fetch 回来的 ——
+//              由 inject.js 在 MAIN world 里旁路观察，postMessage 过来
+//
+// 第二条是主要路径：从搜索结果页点进详情走的就是它。只做第一条的话，用户正常浏览
+// 时**什么都抓不到**，而且是完全静默的。
+//
+// 这里**不解析**。payload 原样送到后端，由 `bluebower_collector.rea_payload` 那套
+// 实测出来的逻辑去读（价格取值顺序、`media.images` 才是正确的键路径、区间取中值）。
+// 唯一在 JS 里做的判断是"这份响应是不是房源详情"—— 那是路由决策，不是解析，而且
+// 没有别的地方可以问。
 
 const ANCHOR = "window.ArgonautExchange=";
+const CHANNEL = "bluebower:payload";
 
 // REA 的收藏按钮。**认 aria-label，不认 class** —— 页面上那几个 class
-// （`iqdgrg` / `kypfbP`）是 styled-components 的构建哈希，每次发版都会变；
-// `save-listing__button` 看着稳定些，但它和哈希类混在同一个 class 列表里，
-// 谁先失效无从判断。aria-label 是给读屏软件的语义，改它等于改无障碍行为。
+// （`iqdgrg` / `kypfbP`）是 styled-components 的构建哈希，每次发版都会变。
+// aria-label 是给读屏软件的语义，改它等于改无障碍行为。
 const SAVE_BUTTON = 'button[aria-label="Save property"], button[aria-label="Unsave property"]';
+
+/** 从 URL 尾部取 listing id：`/property-house-vic-malvern+east-151772328`。 */
+function listingIdFromUrl() {
+  const match = location.pathname.match(/-(\d+)\/?$/);
+  return match ? match[1] : null;
+}
+
+/** 本脚本注入那一刻的房源 id。此刻 URL 与内联 payload 必然是同一条。 */
+const DOCUMENT_LISTING_ID = listingIdFromUrl();
+
+/**
+ * 当前这条房源的数据从哪来。
+ *
+ * `payload` 非空 = 站内跳转，数据是拦到的；为空则回落到文档里的内联脚本。
+ * `listingId` 是这份数据属于谁 —— 与当前 URL 对不上就什么都不发。
+ */
+const source = { listingId: DOCUMENT_LISTING_ID, payload: null };
+
+/** 已经上报过浏览的那条房源。站内 A→B→A 会记三次，是对的。 */
+let lastViewed = null;
 
 /** 找到写着 ArgonautExchange 的那个内联 <script>。 */
 function findPayloadScript() {
@@ -26,10 +52,46 @@ function findPayloadScript() {
   return null;
 }
 
-/** 从 URL 尾部取 listing id：`/property-house-vic-malvern+east-151772328`。 */
-function listingIdFromUrl() {
-  const match = location.pathname.match(/-(\d+)\/?$/);
-  return match ? match[1] : null;
+/** 当前 URL 的房源，我们手上有没有它的数据。 */
+function haveDataForCurrentListing() {
+  const id = listingIdFromUrl();
+  return id !== null && id === source.listingId;
+}
+
+/** 观察者，`stop()` 要用它。 */
+let observer = null;
+
+/**
+ * 扩展还在不在。
+ *
+ * ⚠️ 开发期点 ↻ 重载扩展后，**已经打开的页面里那份旧 content script 不会被卸载**，
+ * 但它持有的 `chrome.runtime` 已经失效。MutationObserver 还在跑，于是每次 DOM 变动
+ * 都抛一次 `Extension context invalidated` —— 页面控制台被刷满，真正的日志全被淹没，
+ * `chrome://extensions` 上也会挂一片红色错误。
+ *
+ * 用 `chrome.runtime?.id` 判活：上下文失效后它是 undefined，而读它本身也可能抛，
+ * 所以整个包在 try 里。
+ */
+function extensionAlive() {
+  try {
+    return Boolean(chrome.runtime?.id);
+  } catch {
+    return false;
+  }
+}
+
+/** 收手：断开观察者，不再发任何消息。 */
+function stop(reason) {
+  observer?.disconnect();
+  observer = null;
+  console.info("[bluebower] stopped —", reason);
+}
+
+/** 组装消息里数据的那一半：优先用拦到的 payload，其次是文档里的内联脚本。 */
+function dataFields() {
+  if (source.payload) return { payload: source.payload };
+  const script = findPayloadScript();
+  return script ? { script } : null;
 }
 
 function baseMessage() {
@@ -40,30 +102,18 @@ function baseMessage() {
   };
 }
 
-// ────────────────────────────────────────────────────────────── 浏览快照
+// ────────────────────────────────────────────────────────────── 浏览
 
-function capture() {
-  // 这一行是排查的起点：页面控制台里看不到它，就说明 content script 根本没注入
-  // —— 那是 manifest 的 matches 或扩展没加载的问题，跟解析无关。
-  console.info("[bluebower] content script on", location.href);
-
-  const script = findPayloadScript();
-  if (!script) {
-    const inline = document.querySelectorAll("script:not([src])").length;
-    console.warn(`[bluebower] no ArgonautExchange (inline scripts: ${inline})`);
-    chrome.runtime.sendMessage({ type: "bb:error", reason: "no-payload", url: location.href });
-    return;
-  }
-  console.info(`[bluebower] payload found, ${script.length} chars — sending`);
-  chrome.runtime.sendMessage({ type: "bb:listing", ...baseMessage(), script });
+function reportView() {
+  if (!haveDataForCurrentListing()) return;
+  if (source.listingId === lastViewed) return; // 同一条房源的重复响应，不重复计次
+  const data = dataFields();
+  if (!data) return;
+  lastViewed = source.listingId;
+  chrome.runtime.sendMessage({ type: "bb:listing", ...baseMessage(), ...data });
 }
 
 // ────────────────────────────────────────────────────────────── 收藏状态
-
-/** 按钮写着 "Unsave" ⇒ 这条**当前是收藏着的**。 */
-function isSaved(button) {
-  return (button.getAttribute("aria-label") || "").toLowerCase().startsWith("unsave");
-}
 
 /** 最近一次真实用户手势的时刻。见 `watchSaveState` 里的水合竞态。 */
 let lastGesture = 0;
@@ -72,6 +122,11 @@ const GESTURE_WINDOW_MS = 5000;
 for (const type of ["pointerdown", "keydown"]) {
   // 捕获阶段：REA 的处理器会 stopPropagation，冒泡阶段收不全。
   document.addEventListener(type, () => (lastGesture = Date.now()), true);
+}
+
+/** 按钮写着 "Unsave" ⇒ 这条**当前是收藏着的**。 */
+function isSaved(button) {
+  return (button.getAttribute("aria-label") || "").toLowerCase().startsWith("unsave");
 }
 
 /**
@@ -89,60 +144,113 @@ for (const type of ["pointerdown", "keydown"]) {
  *
  *   已收藏的房源，首屏渲染出来的按钮是 `Save property`：文档由服务端渲染，
  *   而服务端不知道**你**收藏过什么。页面加载约一秒后，REA 的客户端拉到你的
- *   收藏列表，才把它改成 `Unsave property`。
- *
- *   于是每打开一个已收藏的房源，都会看到一次"从未收藏翻到已收藏" —— 与用户
- *   真的点了收藏在 DOM 上完全一样。实测日志里这条比浏览快照晚 1 秒到达，
- *   而整场没有出现过一条 on-load，正是这个原因。
+ *   收藏列表，才把它改成 `Unsave property`。实测这条比浏览快照晚 0.25 秒到达，
+ *   在 DOM 上与用户真的点了收藏完全一样。
  *
  *   所以用**最近是否有真实手势**来分辨：水合翻转前面没有任何 pointerdown /
  *   keydown，用户操作前面必然有（Done 那一下就是）。分不清的代价是把一次
  *   on-load 记成 user-action；不分的代价是每个已收藏房源都被记成"刚刚收藏"。
+ *
+ * 状态按房源重置：站内跳到另一条时 `known` 归零，否则上一条的收藏状态会被当成
+ * 这一条的起点，翻转判断整个错位。
  */
-function watchSaveState() {
-  let known = null;
-  let queued = false;
+let known = null;
+let queued = false;
 
-  const check = () => {
-    queued = false;
-    const button = document.querySelector(SAVE_BUTTON);
-    if (!button) return; // 按钮还没渲染出来，等下一次 mutation
-    const saved = isSaved(button);
-    if (saved === known) return;
+function checkSaveState() {
+  queued = false;
+  // 每次进来先自检 —— 这是重载扩展后旧脚本唯一还会被调用的地方。
+  if (!extensionAlive()) return stop("the extension was reloaded; refresh the page");
+  if (!haveDataForCurrentListing()) return; // 还不知道现在是哪条房源
 
-    const first = known === null;
-    known = saved;
-    if (saved) {
-      // 首次读到就是收藏态 = 装扩展之前就收过；此外只有紧跟着手势的翻转才算
-      // 用户操作，其余是 REA 客户端补上收藏状态（见上面的 ⚠️）。
-      const byUser = !first && Date.now() - lastGesture < GESTURE_WINDOW_MS;
-      const trigger = byUser ? "user-action" : "on-load";
-      const script = findPayloadScript();
-      console.info(`[bluebower] saved on REA (${trigger})`);
-      chrome.runtime.sendMessage({
-        type: "bb:favorite",
-        state: "saved",
-        trigger,
-        ...baseMessage(),
-        script,
-      });
-    } else if (!first) {
-      // 取消收藏不带 payload —— 它是一条状态变更，不是一份快照。
-      console.info("[bluebower] unsaved on REA");
-      chrome.runtime.sendMessage({ type: "bb:favorite", state: "unsaved", ...baseMessage() });
+  const button = document.querySelector(SAVE_BUTTON);
+  if (!button) return; // 按钮还没渲染出来，等下一次 mutation
+  const saved = isSaved(button);
+  if (saved === known) return;
+
+  const first = known === null;
+  known = saved;
+
+  if (saved) {
+    // 首次读到就是收藏态 = 装扩展之前就收过；此外只有紧跟着手势的翻转才算
+    // 用户操作，其余是 REA 客户端补上收藏状态（见上面的 ⚠️）。
+    const byUser = !first && Date.now() - lastGesture < GESTURE_WINDOW_MS;
+    const trigger = byUser ? "user-action" : "on-load";
+    const data = dataFields();
+    if (!data) return;
+    console.info(`[bluebower] saved on REA (${trigger})`);
+    chrome.runtime.sendMessage({
+      type: "bb:favorite",
+      state: "saved",
+      trigger,
+      ...baseMessage(),
+      ...data,
+    });
+  } else if (!first) {
+    // 取消收藏不带 payload —— 它是一条状态变更，不是一份快照。
+    console.info("[bluebower] unsaved on REA");
+    chrome.runtime.sendMessage({ type: "bb:favorite", state: "unsaved", ...baseMessage() });
+  }
+}
+
+/** 合并成一帧一次。REA 的页面在加载期每秒产生成百上千次 mutation，
+ *  逐条跑 querySelector 是白烧 CPU；状态翻转晚一帧没有任何影响。 */
+function scheduleCheck() {
+  if (queued) return;
+  queued = true;
+  requestAnimationFrame(checkSaveState);
+}
+
+// ────────────────────────────────────────────────────────────── 站内跳转
+
+window.addEventListener("message", (event) => {
+  // 只收本页面 MAIN world 发来的。iframe 里的广告脚本 source 不是 window。
+  if (event.source !== window || event.data?.channel !== CHANNEL) return;
+  // inject.js 是页面世界的脚本，重载扩展杀不死它 —— 消息会一直来。
+  if (!extensionAlive()) return stop("the extension was reloaded; refresh the page");
+
+  const payload = event.data.payload;
+  const id = payload?.details?.listing?.id;
+  if (!id) return;
+
+  // 拦到的响应可能属于用户刚离开的那条房源（请求发出后又点了别处）。
+  // 与当前 URL 对不上就丢掉 —— 宁可少记一次，也不能把 A 的数据配上 B 的 URL。
+  if (String(id) !== listingIdFromUrl()) return;
+
+  if (source.listingId !== String(id)) {
+    source.listingId = String(id);
+    source.payload = payload;
+    known = null; // 换房源了，收藏状态重新判定
+    console.info("[bluebower] picked up", id, "from the page's own request");
+  } else {
+    source.payload = payload;
+  }
+  reportView();
+  scheduleCheck();
+});
+
+// ────────────────────────────────────────────────────────────── 启动
+
+function start() {
+  console.info("[bluebower] content script on", location.href);
+
+  // 详情页的整页加载：数据就在文档里，立刻上报。搜索结果页没有这一步 ——
+  // 它上面没有 ArgonautExchange 的房源节点，等站内跳转时由 inject.js 供给。
+  if (DOCUMENT_LISTING_ID) {
+    const script = findPayloadScript();
+    if (script) {
+      console.info(`[bluebower] payload found in the document, ${script.length} chars`);
+      reportView();
+    } else {
+      const inline = document.querySelectorAll("script:not([src])").length;
+      console.warn(`[bluebower] no ArgonautExchange (inline scripts: ${inline})`);
+      chrome.runtime.sendMessage({ type: "bb:error", reason: "no-payload", url: location.href });
     }
-  };
+  }
 
-  /** 合并成一帧一次。REA 的页面在加载期每秒产生成百上千次 mutation，
-   *  逐条跑 querySelector 是白烧 CPU；状态翻转晚一帧没有任何影响。 */
-  const schedule = () => {
-    if (queued) return;
-    queued = true;
-    requestAnimationFrame(check);
-  };
-
-  check();
-  new MutationObserver(schedule).observe(document.body, {
+  checkSaveState();
+  observer = new MutationObserver(scheduleCheck);
+  observer.observe(document.body, {
     subtree: true,
     childList: true,
     attributes: true,
@@ -155,8 +263,7 @@ function watchSaveState() {
 // 它持有的 chrome.runtime 已经失效 —— 抛的是 "Extension context invalidated"。
 // 不接住的话这个报错会盖住上面所有日志，看起来像是抓取逻辑坏了。
 try {
-  capture();
-  watchSaveState();
+  start();
 } catch (error) {
   console.warn("[bluebower] capture failed:", error.message);
 }

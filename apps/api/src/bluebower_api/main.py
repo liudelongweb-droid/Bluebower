@@ -11,7 +11,7 @@ from __future__ import annotations
 from fastapi import FastAPI
 
 from .deps import lifespan
-from .routers import auth, evals, listings, preferences, runs, zones
+from .routers import auth, evals, ingest, listings, preferences, runs, zones
 
 app = FastAPI(
     title="BlueBower API",
@@ -26,6 +26,7 @@ app = FastAPI(
 )
 
 app.include_router(auth.router)
+app.include_router(ingest.router)
 app.include_router(listings.router)
 app.include_router(evals.router)
 app.include_router(runs.router)

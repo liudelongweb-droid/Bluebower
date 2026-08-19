@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "BlueBower Collector (dev)",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Capture the listing payload of the realestate.com.au page you are viewing.",
   "icons": {
     "16": "icons/icon16.png",
@@ -10,10 +10,16 @@
     "128": "icons/icon128.png"
   },
   "permissions": ["identity", "storage"],
-  "host_permissions": ["http://127.0.0.1:8848/*", "http://localhost:8000/*"],
+  "host_permissions": ["http://localhost:8000/*"],
   "content_scripts": [
     {
-      "matches": ["https://www.realestate.com.au/property-*"],
+      "matches": ["https://www.realestate.com.au/property-*", "https://www.realestate.com.au/buy/*"],
+      "js": ["inject.js"],
+      "world": "MAIN",
+      "run_at": "document_start"
+    },
+    {
+      "matches": ["https://www.realestate.com.au/property-*", "https://www.realestate.com.au/buy/*"],
       "js": ["content.js"],
       "run_at": "document_idle"
     }

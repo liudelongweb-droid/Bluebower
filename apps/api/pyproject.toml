@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "FastAPI 后端 —— 房源查询、进度流、评估指标、偏好 CRUD、触发运行"
 requires-python = ">=3.13"
 dependencies = [
+    "bluebower-collector",
     "bluebower-contracts",
     "bluebower-memory",
     "bluebower-telemetry",

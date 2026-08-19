@@ -61,6 +61,7 @@ from .evaluation import (
     ValueState,
     value_state,
 )
+from .favorites import FavoriteStatus, FavoriteTrigger
 from .listing import (
     ListingChange,
     ListingStatus,
@@ -121,6 +122,8 @@ __all__ = [
     "CriterionProposal",
     "CriterionSet",
     "DivergenceSignal",
+    "FavoriteStatus",
+    "FavoriteTrigger",
     "Feedback",
     "FieldFill",
     "Finding",
