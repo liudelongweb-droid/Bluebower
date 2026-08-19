@@ -15,6 +15,9 @@ dependencies = [
     "sse-starlette>=2.2",
     "pydantic-settings>=2.7",
     "pyjwt[crypto]>=2.10",
+    # Google 的 token 端点由 routers/auth.py 直接调用。anthropic 会传递
+    # 带进来，但直接 import 就该直接声明（同上面 anthropic 那条注释的理由）。
+    "httpx>=0.28",
 ]
 
 [build-system]

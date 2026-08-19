@@ -8,26 +8,17 @@
 
 **为什么解析 `window.ArgonautExchange` 而不是 `application/ld+json`**：
 
-  实测发现页面里的 `ld+json` 是**过期的** —— REA 是 SPA，`<head>` 里的 schema.org
-  标记由服务端首次渲染，客户端路由跳转时不更新。从房源 A 点进房源 B 保存下来，
-  head 里留的仍是 A 的地址和 id。
+  ld+json 里只有两块：一个 `Residence`（地址 + 名称）和一个开放看房的 `Event`。
+  价格、房型、地块面积、坐标、图片模板、中介文案 —— 契约需要的字段一条都不供。
+  `ArgonautExchange` 是同一篇服务端渲染文档里的 hydration payload，页面上看得到的
+  东西都在里面。
 
-  照 `ld+json` 解析会拼出「A 的地址 + B 的价格描述」这种科学怪人记录，而且
-  **不会报错** —— 两边都是合法 JSON。
+  ⚠️ 这里原先写的是「ld+json 是过期的，REA 是 SPA」。**不成立**：页面是服务端
+  渲染的，ld+json 与内联 payload 随同一篇文档一起产出，实测 6 页两者都与文件名
+  一致。留着这行是为了别再从当时那批另存结果里重新推出同一个错误结论。
 
-⚠️ **`ArgonautExchange` 得的是同一种病，这里原先的结论只对了一半。**
-
-  它同样是服务端首屏写入的内联 `<script>`，同样不随客户端路由更新。站内点击
-  跳转到房源 B 再另存，标题、URL、文件名**全都正确变成 B**，但内联数据仍是 A。
-  实测七个文件名互不相同的页面，解析出的主房源全是同一条（`8 Jolie Vue Road`）。
-  七分之六的数据根本不在文件里 —— 不是解析漏了，是压根没保存下来。
-
-  这类错误最坏的地方是**静默通过**：字段齐全、类型正确、去重后条数看着也合理。
-  所以 `parse_saved_page` 里加了文件名与主房源地址的一致性校验（见该函数）。
-
-  **正确的另存方式**：每个房源页面按 F5 刷新（触发一次完整文档请求 = 重新 SSR）
-  后再另存；不要在站内点击跳转后直接另存。存「网页，仅 HTML」即可 ——
-  描述与坐标都在内联 payload 里，不依赖任何子资源。
+**另存的操作要求**：每个房源页面单独打开、按 F5 刷新后再另存。存「网页，仅 HTML」
+即可 —— 描述与坐标都在内联 payload 里，不依赖任何子资源。
 
 `ArgonautExchange` 是三层嵌套的转义 JSON（对象 → `urqlClientCache` 字符串 →
 每个 cache entry 的 `data` 字符串），逐层 `json.loads` 剥开。
@@ -335,18 +326,18 @@ def parse_saved_page(html_path: Path) -> list[NormalizedListing]:
     details = payload.get("details") or {}
     main_node = details.get("listing") or {}
 
-    # ── 陈旧 payload 检测（见模块 docstring 的 ⚠️ 段）
+    # ── 文件名与内联数据的一致性校验
     #
-    # 站内点击跳转后另存，文件名会正确地变成新房源，内联数据却停在首屏那一条。
-    # 不校验的话整页会被当成合法数据收下 —— 七个页面产出同一条房源且不报错。
-    # 这里宁可整页丢弃：related 条目来自同一份陈旧 payload，同样不可信。
+    # 挡的是**另存操作**存错文档（文件名是这一条，文档里是另一条），不是解析问题。
+    # 人手一页页地存，存错是会发生的，而且**静默通过**：字段齐全、类型正确、
+    # 去重后条数看着也合理，只是内容属于另一套房子。
+    # 对不上就整页丢弃：related 条目来自同一份 payload，同样不是这一页的。
     expected = _address_from_filename(html_path)
     actual = ((main_node.get("address") or {}).get("display") or {}).get("shortAddress")
     if expected and actual and _norm_address(expected) != _norm_address(actual):
         log.error(
             "%s: 内联数据是「%s」的，与文件名对不上 —— 整页丢弃。\n"
-            "        这是站内点击跳转后另存造成的。请打开该房源页按 F5 刷新"
-            "（触发重新 SSR）后再另存，存「网页，仅 HTML」即可。",
+            "        请单独打开该房源页、按 F5 刷新后重新另存（「网页，仅 HTML」）。",
             html_path.name,
             actual,
         )

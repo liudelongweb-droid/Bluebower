@@ -50,6 +50,40 @@ class Base(DeclarativeBase):
     }
 
 
+# ═══════════════════════════════════════════════════════════ 用户与身份
+class AppUserRow(Base):
+    """一个登录过的人。design.md §9.4。
+
+    **身份锚点是 `google_sub` 而不是 email。** Google 的 `sub` 是这个账号在这个
+    OAuth client 下永不改变的标识；email 会变（改名、换域、企业账号迁移），
+    而且被释放的地址可以重新分配给另一个人。拿 email 当主键的系统，会在某人改了
+    邮箱之后把他变成一个新用户，或者更糟 —— 把新用户接到旧用户的数据上。
+
+    所以 email 这一列**不加唯一约束**：它是展示用的联系方式，不是身份。
+
+    ⚠️ 这张表是多租户改造的地基，但**本次只建表**。既有的 20 来张表仍然没有
+    `user_id`，看板与 worker 照旧按单用户跑。先落地身份，租户列与 RLS 是下一步 ——
+    两件事混在一次迁移里，出问题时分不清是登录坏了还是查询漏了过滤。
+    """
+
+    __tablename__ = "app_user"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    """我们自己的 uuid4。**不用 `google_sub` 当主键** —— 将来接第二个身份提供方
+    （Apple / 邮箱魔法链接）时，主键不该带着「这是个 Google 用户」的语义，
+    否则那次迁移要动每一张引用它的外键。"""
+
+    google_sub: Mapped[str] = mapped_column(String(255), unique=True, index=True)
+    email: Mapped[str] = mapped_column(String(320))
+    display_name: Mapped[str | None] = mapped_column(String(255))
+    picture_url: Mapped[str | None] = mapped_column(Text)
+
+    created_at: Mapped[datetime] = mapped_column()
+    last_seen_at: Mapped[datetime] = mapped_column(index=True)
+    """每次签发会话时刷新。留着是为了将来按活跃度清理数据 —— 一旦开始存浏览
+    快照，「多久没来过」就是保留期策略的输入。"""
+
+
 # ═══════════════════════════════════════════════════════════ 房源与历史
 class Listing(Base):
     """稳定实体。价格与状态的变化历史在 ListingSnapshot（append-only）。"""

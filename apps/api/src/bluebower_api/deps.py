@@ -39,11 +39,34 @@ class ApiSettings(BaseSettings):
     service_bus_queue_name: str = "bluebower-incremental"
     progress_channel: str = "bluebower:progress"
 
-    # §9.4 认证：ingress 层由 oauth2-proxy + Entra ID 承担，应用只校验它注入的头。
-    # 留一个 JWT 校验开关备用（若改走 MSAL 前端直连）。
+    # ── §9.4 认证。见 auth.py 的模块 docstring。
+    #
+    # 原先这里假设 ingress 的 oauth2-proxy + Entra ID 挡在前面，应用只读它注入的
+    # 头 —— 前提是单用户。面向多用户之后前提没了：**浏览器扩展没有 ingress 可以
+    # 挡在前面**，它得自己拿一个能带在请求上的凭证，而且必须和看板是同一套身份。
+    # 于是认证落回本服务：Google OIDC + 自签会话 JWT。
     auth_required: bool = False
-    entra_tenant_id: str = ""
-    entra_audience: str = ""
+    """⚠️ 目前**还没有任何既有端点读它**。看板与偏好那几条路依旧匿名可读 ——
+    前端还没有登录界面，现在就打开会把看板锁在门外。它是下一步（租户列 + RLS）
+    真正启用的开关，留在这里是为了那一步不用再改配置形状。"""
+
+    google_client_id: str = ""
+    google_client_secret: str = ""
+    google_redirect_uri: str = "http://localhost:8000/api/auth/google/callback"
+    """必须与 Google Cloud Console 里登记的**完全一致**，包括 `/api` 前缀 ——
+    FastAPI 的 `root_path="/api"` 只影响生成的文档，不会改写这个值。"""
+
+    auth_redirect_allowlist: str = ""
+    """逗号分隔的完整回跳 URI。扩展那条形如
+    `https://<扩展 id>.chromiumapp.org/cb`。
+    ⚠️ 空 = 谁都不许回跳，登录会在 start 那一步就被拒。这是刻意的默认值：
+    见 `auth.check_redirect` 里为什么不能放宽成域名通配。"""
+
+    jwt_secret: str = ""
+    """会话与 state 的签名密钥。空 = 登录整条路返回 503。"""
+    session_ttl_hours: int = 720
+    """30 天。扩展没有刷新令牌流程，过短会让人每周重新登录一次；真正的护栏是
+    下一步的 per-user 配额，而不是把会话弄短。"""
 
 
 @dataclass(slots=True)
