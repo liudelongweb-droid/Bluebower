@@ -23,8 +23,11 @@ RUN = "run_test"
 
 # `find_stale` 是 async 的，替身也必须是。写成具名函数而不是 lambda：
 # pyright strict 下 lambda 的参数类型是 unknown，十条 error 全来自那里。
+USER = "user_test"
+
+
 def _returns(candidates: list[StaleCandidate]) -> Any:
-    async def _stub(_conn: Any, _cfg: Any = None) -> list[StaleCandidate]:
+    async def _stub(_conn: Any, _user_id: str, _cfg: Any = None) -> list[StaleCandidate]:
         return list(candidates)
 
     return _stub
@@ -39,21 +42,23 @@ class _FakeQueue:
         ]
         self.acked: list[str] = []
 
-    async def enqueue(self, run_id: str, listing_id: str) -> None: ...
+    async def enqueue(self, run_id: str, listing_id: str, *, user_id: str) -> None: ...
 
-    async def consume(self, *, max_items: int) -> AsyncIterator[WorkItem]:
+    async def consume(self, *, max_items: int, user_id: str) -> AsyncIterator[WorkItem]:
         for item in self._items[:max_items]:
             yield item
 
     async def ack(self, item: WorkItem) -> None:
         self.acked.append(item.listing_id)
 
-    async def depth(self) -> int:
+    async def depth(self, *, user_id: str | None = None) -> int:
         return len(self._items)
 
 
 class _FakeRepo:
-    """`_collect` 只用 `acquire()`，而 `find_stale` 被下面替换掉。"""
+    """`_collect` 用 `acquire()` 与 `user_id`；`find_stale` 被下面替换掉。"""
+
+    user_id = USER
 
     def acquire(self) -> Any:
         class _Ctx:

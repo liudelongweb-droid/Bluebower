@@ -24,6 +24,7 @@ from bluebower_contracts._schema import SERIALIZED_DEFAULTS_REQUIRED
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
+from ..auth import CurrentUser
 from ..deps import PoolDep
 
 router = APIRouter(prefix="/listings", tags=["listings"])
@@ -181,7 +182,7 @@ class AssessmentRow(BaseModel):
 
 
 @router.get("/{listing_id}/assessments", response_model=list[AssessmentRow])
-async def assessments(listing_id: str, pool: PoolDep) -> list[AssessmentRow]:
+async def assessments(listing_id: str, user: CurrentUser, pool: PoolDep) -> list[AssessmentRow]:
     """某房源在**当前准则集版本**下的全部判定。
 
     join 准则集是为了拿 `weight` 与 `label` —— 判定表只存 key，权重属于准则定义。
@@ -191,7 +192,8 @@ async def assessments(listing_id: str, pool: PoolDep) -> list[AssessmentRow]:
         rows = await conn.fetch(
             """
             WITH current AS (
-                SELECT version, payload FROM criterion_set ORDER BY version DESC LIMIT 1
+                SELECT version, payload FROM criterion_set
+                 WHERE user_id = $2 ORDER BY version DESC LIMIT 1
             ), defs AS (
                 SELECT c->>'key' AS key,
                        (c->>'weight')::float8 AS weight,
@@ -204,10 +206,11 @@ async def assessments(listing_id: str, pool: PoolDep) -> list[AssessmentRow]:
             FROM criterion_assessment a
             JOIN current ON current.version = a.criterion_set_version
             LEFT JOIN defs d ON d.key = a.criterion_key
-            WHERE a.listing_id = $1
+            WHERE a.listing_id = $1 AND a.user_id = $2
             ORDER BY COALESCE(d.weight, 0) DESC, a.criterion_key
             """,
             listing_id,
+            user.id,
         )
     return [
         AssessmentRow(
@@ -224,6 +227,7 @@ async def assessments(listing_id: str, pool: PoolDep) -> list[AssessmentRow]:
 
 @router.get("", response_model=list[ListingCard])
 async def list_listings(
+    user: CurrentUser,
     pool: PoolDep,
     sort: Annotated[Literal["fit", "value", "newest"], Query()] = "fit",
     min_fit: Annotated[float, Query(ge=0, le=100)] = 0,
@@ -246,7 +250,7 @@ async def list_listings(
     async with pool.acquire() as conn:
         # 「标签过不过期」要和**当前**版本比，所以先把当前版本取出来。
         # 一次查询、循环外，而不是每张卡片各查一次。
-        current_pref, current_criteria = await _current_versions(conn)
+        current_pref, current_criteria = await _current_versions(conn, user.id)
         rows = await conn.fetch(
             f"""
             SELECT l.id AS listing_id, l.address, l.suburb, l.beds, l.baths,
@@ -267,10 +271,13 @@ async def list_listings(
                    fb.verdict AS feedback_verdict, fb.reason AS feedback_reason,
                    fb.created_at AS feedback_at
             FROM listing l
-            JOIN listing_valuation v ON v.listing_id = l.id
+            -- 每一处按人分的表都要带 user_id。**JOIN 而不是 WHERE** 是有意的：
+            -- 写成 WHERE 时漏掉一处不会有任何反应，写成 JOIN 条件则和这张表的
+            -- 语义绑在一起 —— "这个人的分数"，而不是"任何人的分数"。
+            JOIN listing_valuation v ON v.listing_id = l.id AND v.user_id = $5
             JOIN listing_snapshot s ON s.id = v.listing_snapshot_id
             -- LEFT JOIN：没标过的房源照样要出现在看板上，只是状态是 unlabelled
-            LEFT JOIN listing_label lab ON lab.listing_id = l.id
+            LEFT JOIN listing_label lab ON lab.listing_id = l.id AND lab.user_id = $5
             LEFT JOIN LATERAL (
                 SELECT median_price FROM market_baseline
                 WHERE suburb = l.suburb AND property_type = l.property_type
@@ -287,7 +294,7 @@ async def list_listings(
             -- 历史留在表里 —— §5.6 的检索要的是全部理由，不是最新状态。
             LEFT JOIN LATERAL (
                 SELECT verdict, reason, created_at FROM feedback
-                WHERE listing_id = l.id
+                WHERE listing_id = l.id AND user_id = $5
                 ORDER BY created_at DESC LIMIT 1
             ) fb ON TRUE
             WHERE ($4 OR l.status = 'still_listed')
@@ -299,6 +306,7 @@ async def list_listings(
             min_value,
             limit,
             include_closed,
+            user.id,
         )
 
     cards: list[ListingCard] = []
@@ -358,10 +366,14 @@ async def list_listings(
     return cards
 
 
-async def _current_versions(conn: Any) -> tuple[int | None, int | None]:
+async def _current_versions(conn: Any, user_id: str) -> tuple[int | None, int | None]:
     """当前偏好版本与准则集版本。两者都可能不存在（全新库）。"""
-    pref = await conn.fetchval("SELECT max(version) FROM user_preference")
-    criteria = await conn.fetchval("SELECT max(version) FROM criterion_set")
+    pref = await conn.fetchval(
+        "SELECT max(version) FROM user_preference WHERE user_id = $1", user_id
+    )
+    criteria = await conn.fetchval(
+        "SELECT max(version) FROM criterion_set WHERE user_id = $1", user_id
+    )
     return pref, criteria
 
 
@@ -395,7 +407,9 @@ class LabelUpdate(BaseModel):
 
 
 @router.put("/{listing_id}/label", response_model=ListingLabel)
-async def put_label(listing_id: str, body: LabelUpdate, pool: PoolDep) -> ListingLabel:
+async def put_label(
+    listing_id: str, body: LabelUpdate, user: CurrentUser, pool: PoolDep
+) -> ListingLabel:
     """记下（或改写）一套房源的人工标签。
 
     ⚠️ **写入时把当前的偏好/准则版本一起钉住。** 那两个数字是这条标签的有效期：
@@ -412,19 +426,23 @@ async def put_label(listing_id: str, body: LabelUpdate, pool: PoolDep) -> Listin
     now = datetime.now(UTC)
     if body.fit is None and body.sold_price is None and not (body.note or "").strip():
         async with pool.acquire() as conn:
-            await conn.execute("DELETE FROM listing_label WHERE listing_id = $1", listing_id)
+            await conn.execute(
+                "DELETE FROM listing_label WHERE listing_id = $1 AND user_id = $2",
+                listing_id,
+                user.id,
+            )
         # 形状保持一致 —— 前端看到 fit=None 就渲染成 unlabelled，与从未标过无异
         return ListingLabel(listing_id=listing_id, labelled_at=now)
 
     async with pool.acquire() as conn:
-        current_pref, current_criteria = await _current_versions(conn)
+        current_pref, current_criteria = await _current_versions(conn, user.id)
         row = await conn.fetchrow(
             """
             INSERT INTO listing_label
                 (listing_id, fit, sold_price, note, labelled_at,
-                 preference_version, criterion_set_version)
-            VALUES ($1,$2,$3,$4,$5,$6,$7)
-            ON CONFLICT (listing_id) DO UPDATE SET
+                 preference_version, criterion_set_version, user_id)
+            VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+            ON CONFLICT (listing_id, user_id) DO UPDATE SET
                 fit = EXCLUDED.fit,
                 sold_price = EXCLUDED.sold_price,
                 note = EXCLUDED.note,
@@ -441,6 +459,7 @@ async def put_label(listing_id: str, body: LabelUpdate, pool: PoolDep) -> Listin
             now,
             current_pref,
             current_criteria,
+            user.id,
         )
     if row is None:  # pragma: no cover
         raise HTTPException(500, "upsert returned no row")
@@ -515,7 +534,7 @@ ORDER BY s.started_at
 
 
 @router.get("/{listing_id}/progress", response_model=ListingProgress)
-async def progress(listing_id: str, pool: PoolDep) -> ListingProgress:
+async def progress(listing_id: str, user: CurrentUser, pool: PoolDep) -> ListingProgress:
     """轮询这一条的进度。**只读，不触发任何东西。**"""
     async with pool.acquire() as conn:
         try:
@@ -529,8 +548,9 @@ async def progress(listing_id: str, pool: PoolDep) -> ListingProgress:
 
         state = await conn.fetchrow(
             "SELECT state, detail, run_id, updated_at FROM candidate_state "
-            "WHERE listing_id = $1 ORDER BY updated_at DESC LIMIT 1",
+            "WHERE listing_id = $1 AND user_id = $2 ORDER BY updated_at DESC LIMIT 1",
             listing_id,
+            user.id,
         )
         scored_at = await conn.fetchval(
             "SELECT scored_at FROM listing_valuation WHERE listing_id = $1", listing_id

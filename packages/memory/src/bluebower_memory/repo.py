@@ -32,8 +32,31 @@ class Repo:
     ORM 表达它们得不偿失。ORM 模型（models.py）的价值在迁移与 schema 定义。
     """
 
-    def __init__(self, pool: asyncpg.Pool) -> None:
+    def __init__(self, pool: asyncpg.Pool, *, user_id: str | None = None) -> None:
         self._pool = pool
+        self._user_id = user_id
+
+    @property
+    def user_id(self) -> str:
+        """当前操作属于谁。没绑用户就调按人分的方法 —— **直接抛错**。
+
+        这是刻意的设计选择。另一种做法是给八个方法各加一个 `user_id` 参数，但
+        漏掉一处不会有任何反应：查询照样返回结果，只是那是别人的数据。绑在对象上
+        之后，"忘了指定用户"从一次静默串数据变成一次异常。
+
+        ⚠️ 这只是应用层的保险，不是数据库层的。真正的隔离要靠 RLS（下一步）——
+        那时漏写 WHERE 的后果是"查不到"，而不是"查到别人的"。
+        """
+        if self._user_id is None:
+            raise RuntimeError(
+                "这个查询按用户区分，但 Repo 是不带用户构造的。"
+                " 用 repo.for_user(<id>) 取一个绑定了用户的实例。"
+            )
+        return self._user_id
+
+    def for_user(self, user_id: str) -> Repo:
+        """同一个连接池，绑定到某个用户。共享的读（房源、调研、市场基线）不受影响。"""
+        return Repo(self._pool, user_id=user_id)
 
     @asynccontextmanager
     async def acquire(self) -> AsyncGenerator[Any]:
@@ -70,6 +93,28 @@ class Repo:
             )
         return float(value or 0.0)
 
+    async def user_spend_since(self, since: datetime) -> float:
+        """这个用户从 `since` 起累计花了多少。配额的读数。
+
+        与 `run_cost` 的区别是问题不同：`run_cost` 问"这一轮花了多少"，是失控保险；
+        这个问"这个人今天花了多少"，是产品护栏。两者都要留 —— 只有后者的话，
+        一次死循环能在一天内烧光额度而中途没有任何刹车。
+
+        ⚠️ 同样要先 `flush()`，理由与 `run_cost` 相同。
+        """
+        async with self._pool.acquire() as conn:
+            value = await conn.fetchval(
+                """
+                SELECT COALESCE(SUM((attributes->>'bluebower.cost.usd')::float8), 0)
+                FROM trace_span
+                WHERE user_id = $1 AND started_at >= $2
+                  AND attributes ? 'bluebower.cost.usd'
+                """,
+                self.user_id,
+                since,
+            )
+        return float(value or 0.0)
+
     # ══════════════════════════════════════════════ 终态（§3.1.2）
     async def terminal_listing_ids(self, preference_version: int) -> set[str]:
         """粗粒度恢复：一行 SQL 跳过已完成候选，**零成本且不依赖 checkpointer**。
@@ -84,7 +129,8 @@ class Repo:
             rows = await conn.fetch(
                 """
                 SELECT listing_id FROM candidate_state
-                WHERE preference_version = $1
+                WHERE user_id = $3
+                  AND preference_version = $1
                   AND state = ANY($2::text[])
                 """,
                 preference_version,
@@ -93,6 +139,7 @@ class Repo:
                     TerminalState.SKIPPED_HARD_FILTER,
                     TerminalState.SCORED_DEGRADED,
                 ],
+                self.user_id,
             )
         return {r["listing_id"] for r in rows}
 
@@ -110,9 +157,10 @@ class Repo:
             await conn.execute(
                 """
                 INSERT INTO candidate_state
-                    (listing_id, preference_version, run_id, state, lane, updated_at, detail)
-                VALUES ($1,$2,$3,$4,$5,$6,$7)
-                ON CONFLICT (listing_id, preference_version) DO UPDATE
+                    (listing_id, user_id, preference_version, run_id, state, lane,
+                     updated_at, detail)
+                VALUES ($1,$8,$2,$3,$4,$5,$6,$7)
+                ON CONFLICT (listing_id, user_id, preference_version) DO UPDATE
                 SET state = EXCLUDED.state,
                     run_id = EXCLUDED.run_id,
                     lane = EXCLUDED.lane,
@@ -128,6 +176,7 @@ class Repo:
                 lane.value,
                 datetime.now(UTC),
                 detail,
+                self.user_id,
             )
 
     # ══════════════════════════════════════════════ 评估输入
@@ -135,10 +184,11 @@ class Repo:
         async with self._pool.acquire() as conn:
             row = await conn.fetchrow(
                 "SELECT version, changed_at, payload FROM user_preference "
-                "ORDER BY version DESC LIMIT 1"
+                "WHERE user_id = $1 ORDER BY version DESC LIMIT 1",
+                self.user_id,
             )
         if row is None:
-            raise LookupError("no user_preference row — seed one before running")
+            raise LookupError(f"user {self.user_id} has no preference — set one before running")
         return UserPreference.model_validate(
             {**row["payload"], "version": row["version"], "changed_at": row["changed_at"]}
         )
@@ -206,7 +256,8 @@ class Repo:
         async with self._pool.acquire() as conn:
             row = await conn.fetchrow(
                 "SELECT version, changed_at, payload FROM criterion_set "
-                "ORDER BY version DESC LIMIT 1"
+                "WHERE user_id = $1 ORDER BY version DESC LIMIT 1",
+                self.user_id,
             )
         if row is None:
             return None
@@ -246,22 +297,26 @@ class Repo:
                 item.score,
                 item.evidence,
                 now,
+                self.user_id,
             )
             for item in assessments
         ]
         async with self._pool.acquire() as conn, conn.transaction():
+            # ⚠️ 删除必须也按用户收紧 —— 少了这个条件，A 重跑一遍会把 B 对同一
+            # 套房、同一版准则的判定一起删掉，而且不会有任何报错。
             await conn.execute(
                 "DELETE FROM criterion_assessment "
-                "WHERE listing_id = $1 AND criterion_set_version = $2",
+                "WHERE listing_id = $1 AND criterion_set_version = $2 AND user_id = $3",
                 listing_id,
                 criterion_set_version,
+                self.user_id,
             )
             await conn.executemany(
                 """
                 INSERT INTO criterion_assessment (
                     listing_id, run_id, criterion_set_version, criterion_key,
-                    verdict, score, evidence, assessed_at
-                ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+                    verdict, score, evidence, assessed_at, user_id
+                ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
                 """,
                 rows,
             )
@@ -438,9 +493,9 @@ class Repo:
                     listing_id, scored_at, preference_version, rubric_version,
                     listing_snapshot_id, fit_score, value_score,
                     fit_rationale, value_rationale, red_flags, comparisons,
-                    divergence, confidence
-                ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
-                ON CONFLICT (listing_id) DO UPDATE SET
+                    divergence, confidence, user_id
+                ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+                ON CONFLICT (listing_id, user_id) DO UPDATE SET
                     scored_at = EXCLUDED.scored_at,
                     preference_version = EXCLUDED.preference_version,
                     rubric_version = EXCLUDED.rubric_version,
@@ -467,4 +522,5 @@ class Repo:
                 [c.model_dump(mode="json") for c in result.comparisons],
                 divergence,
                 result.confidence,
+                self.user_id,
             )

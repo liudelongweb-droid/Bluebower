@@ -25,24 +25,25 @@ from bluebower_telemetry import CACHE_TTL_1H, ROUTES
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field, ValidationError
 
+from ..auth import CurrentUser
 from ..deps import AnthropicDep, PoolDep, RepoDep
 
 router = APIRouter(tags=["preferences"])
 
 
 @router.get("/preferences", response_model=UserPreference)
-async def current_preference(repo: RepoDep) -> UserPreference:
+async def current_preference(user: CurrentUser, repo: RepoDep) -> UserPreference:
     try:
-        return await repo.current_preference()
+        return await repo.for_user(user.id).current_preference()
     except LookupError as exc:
         raise HTTPException(404, str(exc)) from exc
 
 
 @router.get("/criteria", response_model=CriterionSet | None)
-async def current_criteria(repo: RepoDep) -> CriterionSet | None:
+async def current_criteria(user: CurrentUser, repo: RepoDep) -> CriterionSet | None:
     """当前准则集。**没配置时返回 null 而不是 404** —— 与 `Repo.current_criteria`
     的语义一致：偏好是运行前提，准则是叠在上面的打分机制，缺席不是错误。"""
-    return await repo.current_criteria()
+    return await repo.for_user(user.id).current_criteria()
 
 
 class CriteriaUpdate(BaseModel):
@@ -56,7 +57,7 @@ class CriteriaUpdate(BaseModel):
 
 
 @router.put("/criteria", response_model=CriterionSet)
-async def update_criteria(update: CriteriaUpdate, pool: PoolDep) -> CriterionSet:
+async def update_criteria(update: CriteriaUpdate, user: CurrentUser, pool: PoolDep) -> CriterionSet:
     """写入新版本（append-only，与偏好同一套版本化语义）。
 
     ⚠️ 校验走契约层 —— `CriterionSet` 的 validator 会拦下重复 key 与
@@ -84,9 +85,11 @@ async def update_criteria(update: CriteriaUpdate, pool: PoolDep) -> CriterionSet
     payload = [c.model_dump(mode="json") for c in validated.criteria]
     async with pool.acquire() as conn:
         row = await conn.fetchrow(
-            "INSERT INTO criterion_set (changed_at, payload) VALUES ($1, $2) RETURNING version",
+            "INSERT INTO criterion_set (changed_at, payload, user_id) VALUES ($1,$2,$3)"
+            " RETURNING version",
             changed_at,
             json.dumps(payload),
+            user.id,
         )
     if row is None:  # pragma: no cover
         raise HTTPException(500, "insert returned no version")
@@ -161,6 +164,7 @@ class ProposeRequest(BaseModel):
 
 @router.post("/criteria/propose", response_model=CriterionProposal)
 async def propose_criterion(
+    user: CurrentUser,
     body: ProposeRequest,
     repo: RepoDep,
     client: AnthropicDep,
@@ -178,7 +182,7 @@ async def propose_criterion(
     if client is None:
         raise HTTPException(503, "ANTHROPIC_API_KEY is not configured on the API process")
 
-    current = await repo.current_criteria()
+    current = await repo.for_user(user.id).current_criteria()
     taken = sorted(c.key for c in current.criteria) if current else []
 
     return await client.parse(
@@ -215,13 +219,17 @@ class PreferenceVersionInfo(BaseModel):
 
 
 @router.put("/preferences", response_model=PreferenceVersionInfo)
-async def update_preference(body: PreferenceUpdate, pool: PoolDep) -> PreferenceVersionInfo:
+async def update_preference(
+    body: PreferenceUpdate, user: CurrentUser, pool: PoolDep
+) -> PreferenceVersionInfo:
     now = datetime.now(UTC)
     async with pool.acquire() as conn:
         version = await conn.fetchval(
-            "INSERT INTO user_preference (changed_at, payload) VALUES ($1,$2) RETURNING version",
+            "INSERT INTO user_preference (changed_at, payload, user_id) VALUES ($1,$2,$3)"
+            " RETURNING version",
             now,
             body.payload,
+            user.id,
         )
     return PreferenceVersionInfo(
         version=int(version),
@@ -233,7 +241,7 @@ async def update_preference(body: PreferenceUpdate, pool: PoolDep) -> Preference
 
 
 @router.post("/feedback", status_code=201)
-async def submit_feedback(body: Feedback, pool: PoolDep) -> dict[str, str]:
+async def submit_feedback(body: Feedback, user: CurrentUser, pool: PoolDep) -> dict[str, str]:
     """§5.5 自然语言反馈闭环。
 
     `reason` 同时是 §5.6 方案 C 的 embedding 输入 ——
@@ -241,10 +249,12 @@ async def submit_feedback(body: Feedback, pool: PoolDep) -> dict[str, str]:
     """
     async with pool.acquire() as conn:
         await conn.execute(
-            "INSERT INTO feedback (listing_id, verdict, reason, created_at) VALUES ($1,$2,$3,$4)",
+            "INSERT INTO feedback (listing_id, verdict, reason, created_at, user_id)"
+            " VALUES ($1,$2,$3,$4,$5)",
             body.listing_id,
             body.verdict,
             body.reason,
             body.created_at,
+            user.id,
         )
     return {"status": "recorded"}

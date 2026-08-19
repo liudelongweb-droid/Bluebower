@@ -13,6 +13,7 @@ Orchestrator 只执行其结果；重试与降级是固定策略。
 
 from __future__ import annotations
 
+import copy
 import logging
 import uuid
 from dataclasses import dataclass
@@ -40,7 +41,12 @@ from bluebower_memory import (
     find_stale,
     sort_for_dispatch,
 )
-from bluebower_telemetry import InstrumentedAnthropic, PostgresRedisSpanProcessor, candidate_span
+from bluebower_telemetry import (
+    InstrumentedAnthropic,
+    PostgresRedisSpanProcessor,
+    bind_user,
+    candidate_span,
+)
 from langgraph.checkpoint.base import BaseCheckpointSaver
 
 from .checkpointer import build_checkpointer
@@ -48,6 +54,15 @@ from .derive import derive_facts
 from .graph import build_graph, thread_id
 
 log = logging.getLogger(__name__)
+
+
+def _start_of_day() -> datetime:
+    """配额窗口的起点：UTC 当日零点。
+
+    **不用「过去 24 小时」滚动窗口**：那样用户永远说不清"我今天还能跑几套"，
+    额度会随着昨天的花费一点点释放回来。整日窗口的语义是可以在界面上讲清楚的。
+    """
+    return datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
 
 
 @dataclass(slots=True)
@@ -62,6 +77,11 @@ class RunReport:
     failed: int = 0
     deferred_budget: int = 0
     cost_usd: float = 0.0
+    """**这一轮**花了多少。"""
+    user_id: str = ""
+    """这一轮属于谁 —— 一轮 run 用一个人的偏好评他自己收藏的房源。"""
+    user_spend_today_usd: float = 0.0
+    """这个用户今天累计花了多少（含本轮）。日额度为 0（不限）时保持 0。"""
 
     def terminal_total(self) -> int:
         """§3.1.3 第 2 层终止：所有候选进入终态。这是**可断言的**，
@@ -86,6 +106,7 @@ class Orchestrator:
         tools: list[object],
         span_processor: PostgresRedisSpanProcessor,
         budget_cap_usd: float,
+        daily_cap_usd: float = 0.0,
         redis_url: str,
         checkpoint_ttl_hours: int = 48,
         backfill_limit: int = 200,
@@ -99,6 +120,8 @@ class Orchestrator:
         self._tools = tools
         self._spans = span_processor
         self._cap = budget_cap_usd
+        self._daily_cap_usd = daily_cap_usd
+        """这个用户每天的上限。**0 = 不限** —— 单用户开发时不该被它挡住。"""
         self._redis_url = redis_url
         self._ttl_hours = checkpoint_ttl_hours
         self._backfill_limit = backfill_limit
@@ -110,9 +133,29 @@ class Orchestrator:
         self._ablation = ablation or Ablation()
         """消融臂。默认 baseline —— 也就是说不传它时行为与此前逐字节相同。"""
 
+    def for_user(self, repo: Repo) -> Orchestrator:
+        """同一套装配（模型客户端、工具、span、学区索引），换一个绑定了用户的 Repo。
+
+        **一个实例只服务一个用户**，于是 runner 里每一处 `self._repo` 都自动带上
+        正确的归属，不需要把 user_id 层层传下去 —— 那种传法漏掉一处不会报错，
+        只会拿 A 的偏好评 B 的房子。
+
+        浅拷贝是安全的：被共享的都是无状态或本就该共享的（客户端、工具、span
+        处理器、学区索引）。
+        """
+        clone = copy.copy(self)
+        clone._repo = repo
+        return clone
+
     async def run_once(self, run_id: str | None = None) -> RunReport:
         run_id = run_id or f"run_{datetime.now(UTC):%Y%m%dT%H%M%S}_{uuid.uuid4().hex[:6]}"
-        report = RunReport(run_id=run_id)
+        with bind_user(self._repo.user_id):
+            return await self._run(run_id)
+
+    async def _run(self, run_id: str) -> RunReport:
+        """整轮的实体。包在 `bind_user` 里 —— span 的归属、日额度、进度流频道
+        全靠那个 contextvar，而它必须覆盖**整轮**：`llm.*` span 自己不知道用户是谁。"""
+        report = RunReport(run_id=run_id, user_id=self._repo.user_id)
 
         preference = await self._repo.current_preference()
         rubric = await self._repo.current_rubric()
@@ -156,7 +199,21 @@ class Orchestrator:
                 spent = await self._repo.run_cost(run_id)
                 report.cost_usd = spent
 
-                if spent >= self._cap:
+                # 两层护栏，问的是两个问题：
+                #
+                #   per-run    这一轮花了多少 —— 失控保险。没有它，一次死循环能在
+                #              一天内烧光日额度而中途没有任何刹车。
+                #   per-user   这个人今天花了多少 —— 产品护栏。收藏即跑之后每次收藏
+                #              都是新的一轮，per-run 的上限对总量不再有任何约束。
+                #
+                # ⚠️ 这个检查假设**单个 worker 进程**。多进程并发时是"读-判断-花钱"，
+                # 会小幅超支；真要严格就得把它变成一次带锁的原子扣减。
+                daily = 0.0
+                if self._daily_cap_usd > 0:
+                    daily = await self._repo.user_spend_since(_start_of_day())
+                    report.user_spend_today_usd = daily
+
+                if spent >= self._cap or (self._daily_cap_usd > 0 and daily >= self._daily_cap_usd):
                     # 预算耗尽不丢工作，而是顺延（§3.1.2）
                     await self._repo.mark_state(
                         candidate.listing_id,
@@ -164,7 +221,10 @@ class Orchestrator:
                         run_id=run_id,
                         preference_version=preference.version,
                         lane=candidate.lane,
-                        detail=f"budget {spent:.4f} >= cap {self._cap:.2f}",
+                        detail=(
+                            f"budget run {spent:.4f}/{self._cap:.2f}"
+                            f" day {daily:.4f}/{self._daily_cap_usd:.2f}"
+                        ),
                     )
                     report.deferred_budget += 1
                     continue
@@ -236,12 +296,16 @@ class Orchestrator:
         存量重评不入队省掉第二个队列组件，且让 KEDA 只按增量队列深度伸缩 ——
         存量重评在 worker 已经起来之后顺带做，不需要它触发扩容。
         """
+        user_id = self._repo.user_id
         async with self._repo.acquire() as conn:
-            stale = await find_stale(conn, StalenessConfig(backfill_limit=self._backfill_limit))
+            stale = await find_stale(
+                conn, user_id, StalenessConfig(backfill_limit=self._backfill_limit)
+            )
 
-        # 队列里的增量项优先级最高：它们是 diff 引擎刚发现的变化
+        # 队列里的增量项优先级最高：它们是 diff 引擎刚发现的变化。
+        # **只取这个用户的** —— 取到别人的不会报错，只会拿他的偏好评别人的房子。
         queued_ids: set[str] = set()
-        async for item in self._queue.consume(max_items=64):
+        async for item in self._queue.consume(max_items=64, user_id=user_id):
             queued_ids.add(item.listing_id)
             await self._queue.ack(item)
 

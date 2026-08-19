@@ -39,14 +39,18 @@ WITH inputs AS (
         WHERE suburb = l.suburb AND property_type = l.property_type
         ORDER BY published_at DESC LIMIT 1
   ) b ON TRUE
-  CROSS JOIN (SELECT changed_at FROM user_preference   ORDER BY version DESC   LIMIT 1) p
+  -- 偏好与准则集都取**这个用户的**最新一版。rubric 是共享的（估值方法由运维
+  -- 调、按版本做 eval 归因），所以它不带 user_id。
+  CROSS JOIN (SELECT changed_at FROM user_preference
+               WHERE user_id = $4 ORDER BY version DESC LIMIT 1) p
   CROSS JOIN (SELECT changed_at FROM valuation_rubric  ORDER BY changed_at DESC LIMIT 1) r
   -- ⚠️ **LEFT JOIN，不是 CROSS JOIN。** 准则集是可选的（`current_criteria()` 返回
   -- None 是合法状态，见 routers/preferences）。用 CROSS JOIN 的话，没配准则的部署
   -- 会让这个子查询为空，进而**整张失效表变空** —— 表现是「worker 每次都说没有候选」，
   -- 而不是任何一处报错。GREATEST 会跳过 NULL，所以 criteria_at 为空不影响其余维度。
   LEFT JOIN LATERAL (
-        SELECT changed_at FROM criterion_set ORDER BY version DESC LIMIT 1
+        SELECT changed_at FROM criterion_set
+         WHERE user_id = $4 ORDER BY version DESC LIMIT 1
   ) c ON TRUE
   -- ③ **候选 = 被收藏过的房源**，不是表里的全部。
   --
@@ -64,6 +68,7 @@ WITH inputs AS (
   -- ⚠️ 多用户下这里要按 user_id 收紧 —— 现在是「任何人收藏过」，将来必须是
   -- 「这一轮属于的那个人收藏过」，否则会拿 A 的偏好去评 B 收藏的房子。
   JOIN favorite fav ON fav.listing_id = l.id AND fav.status = 'active'
+                   AND fav.user_id = $4
   WHERE l.status = 'still_listed'                    -- ① 状态过滤（§5.1.3）
     AND p.changed_at < now() - $1::interval          -- ② debounce（§5.1.1）
 )
@@ -79,7 +84,9 @@ SELECT i.listing_id,
            now() - GREATEST(i.pref_at, i.baseline_at, i.rubric_at, i.criteria_at, i.listing_at)
        )) / 3600.0                                            AS stale_for_hours
 FROM inputs i
-LEFT JOIN listing_valuation v ON v.listing_id = i.listing_id
+-- ⚠️ 比的是**这个用户的**分数。不带 user_id 的话，A 已经评过的房源会让 B 看起来
+-- 「不 stale」—— B 从此拿不到自己的分数，而且没有任何报错。
+LEFT JOIN listing_valuation v ON v.listing_id = i.listing_id AND v.user_id = $4
 WHERE v.scored_at IS NULL
    OR v.scored_at < GREATEST(i.pref_at, i.baseline_at, i.rubric_at, i.criteria_at, i.listing_at)
    OR v.scored_at < now() - $2::interval
@@ -100,7 +107,9 @@ class StalenessConfig:
     """存量 lane 每轮取 top N，不追求一轮补完。"""
 
 
-async def find_stale(conn: SqlConn, cfg: StalenessConfig | None = None) -> list[StaleCandidate]:
+async def find_stale(
+    conn: SqlConn, user_id: str, cfg: StalenessConfig | None = None
+) -> list[StaleCandidate]:
     """这条查询用 raw SQL —— ORM 表达 LATERAL + GREATEST 得不偿失。
 
     ⚠️ 两个 interval 参数**直接传 `timedelta`**，不要转成 `'600 seconds'` 这类字符串。
@@ -114,6 +123,7 @@ async def find_stale(conn: SqlConn, cfg: StalenessConfig | None = None) -> list[
         cfg.debounce,
         cfg.score_ttl,
         cfg.backfill_limit,
+        user_id,
     )
 
     out: list[StaleCandidate] = []

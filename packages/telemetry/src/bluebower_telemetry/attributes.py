@@ -50,6 +50,7 @@ Sonnet 5 的 $2/$10 促销价在 2026-08-31 结束 —— 否则 Cost Agent 的�
 # ---------------------------------------------------------------- 业务维度
 RUN_ID: Final = "bluebower.run_id"
 LISTING_ID: Final = "bluebower.listing_id"
+USER_ID: Final = "bluebower.user_id"
 LANE: Final = "bluebower.lane"
 REUSE_REASON: Final = "bluebower.reuse.reason"
 """§3.1.4：打在 candidate span 上，让存量重评的 trace 一眼可辨

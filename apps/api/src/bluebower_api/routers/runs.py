@@ -19,6 +19,7 @@ from fastapi import APIRouter
 from pydantic import BaseModel
 from sse_starlette.sse import EventSourceResponse
 
+from ..auth import CurrentUser
 from ..deps import PoolDep, QueueDep, RedisDep, SettingsDep
 
 router = APIRouter(prefix="/runs", tags=["runs"])
@@ -35,7 +36,10 @@ class TriggerResponse(BaseModel):
 
 
 @router.post("/trigger", response_model=TriggerResponse)
-async def trigger(body: TriggerRequest, queue: QueueDep, pool: PoolDep) -> TriggerResponse:
+async def trigger(
+    body: TriggerRequest, user: CurrentUser, queue: QueueDep, pool: PoolDep
+) -> TriggerResponse:
+    """手动触发一轮。**只动这个人自己的房源。**"""
     from datetime import UTC, datetime
     from uuid import uuid4
 
@@ -44,24 +48,32 @@ async def trigger(body: TriggerRequest, queue: QueueDep, pool: PoolDep) -> Trigg
     listing_ids = body.listing_ids
     if listing_ids is None:
         # 只入队增量 lane。存量重评由 worker 的 SQL 查询驱动，不入队。
+        #
+        # 候选从**这个人当前收藏着的**房源里取，不是表里所有还在售的 —— 后者在
+        # 扩展采集下等于"他浏览过的一切"，会把一堆只扫过一眼的房子塞进队列。
         async with pool.acquire() as conn:
             rows = await conn.fetch(
                 """
                 SELECT l.id FROM listing l
-                LEFT JOIN listing_valuation v ON v.listing_id = l.id
+                JOIN favorite f ON f.listing_id = l.id
+                                AND f.user_id = $1 AND f.status = 'active'
+                LEFT JOIN listing_valuation v ON v.listing_id = l.id AND v.user_id = $1
                 WHERE l.status = 'still_listed' AND v.listing_id IS NULL
                 LIMIT 200
-                """
+                """,
+                user.id,
             )
         listing_ids = [r["id"] for r in rows]
 
     for listing_id in listing_ids:
-        await queue.enqueue(run_id, listing_id)
+        await queue.enqueue(run_id, listing_id, user_id=user.id)
     return TriggerResponse(run_id=run_id, enqueued=len(listing_ids))
 
 
 @router.get("/progress")
-async def progress(redis: RedisDep, settings: SettingsDep) -> EventSourceResponse:
+async def progress(
+    user: CurrentUser, redis: RedisDep, settings: SettingsDep
+) -> EventSourceResponse:
     """SSE。多副本天然可行 —— Redis pub/sub 广播给所有订阅者。
 
     ⚠️ ingress-nginx 必须关 `proxy_buffering`，否则事件会被缓冲住
@@ -78,7 +90,7 @@ async def progress(redis: RedisDep, settings: SettingsDep) -> EventSourceRespons
                 "data": '{"detail":"REDIS_URL unset — progress stream disabled"}',
             }
             return
-        async for payload in progress_subscriber(redis, settings.progress_channel):
+        async for payload in progress_subscriber(redis, f"{settings.progress_channel}:{user.id}"):
             yield {"event": "span", "data": payload}
 
     return EventSourceResponse(event_stream(), ping=15)
@@ -96,7 +108,12 @@ class RunSummary(BaseModel):
 
 
 @router.get("", response_model=list[RunSummary])
-async def list_runs(pool: PoolDep, limit: int = 20) -> list[RunSummary]:
+async def list_runs(user: CurrentUser, pool: PoolDep, limit: int = 20) -> list[RunSummary]:
+    """**只列这个人的轮次。**
+
+    span 的 `user_id` 可空（系统级任务不属于任何人），所以这里是 `= $2` 而不是
+    `IS NOT DISTINCT FROM` —— 系统轮次不该出现在用户的列表里。
+    """
     async with pool.acquire() as conn:
         rows = await conn.fetch(
             """
@@ -112,12 +129,13 @@ async def list_runs(pool: PoolDep, limit: int = 20) -> list[RunSummary]:
                      WHERE s.attributes->>'bluebower.terminal_state' = 'DEFERRED_BUDGET')
                      AS deferred
             FROM trace_span s
-            WHERE s.run_id IS NOT NULL
+            WHERE s.run_id IS NOT NULL AND s.user_id = $2
             GROUP BY s.run_id
             ORDER BY min(s.started_at) DESC
             LIMIT $1
             """,
             limit,
+            user.id,
         )
     return [
         RunSummary(
@@ -134,16 +152,17 @@ async def list_runs(pool: PoolDep, limit: int = 20) -> list[RunSummary]:
 
 
 @router.get("/{run_id}/spans")
-async def run_spans(run_id: str, pool: PoolDep) -> list[dict[str, object]]:
+async def run_spans(run_id: str, user: CurrentUser, pool: PoolDep) -> list[dict[str, object]]:
     """span 明细。给评估看板与调试用，不做完整树渲染（那是 Langfuse 的活）。"""
     async with pool.acquire() as conn:
         rows = await conn.fetch(
             """
             SELECT span_id, parent_span_id, name, listing_id, latency_ms, status,
                    attributes
-            FROM trace_span WHERE run_id = $1 ORDER BY started_at
+            FROM trace_span WHERE run_id = $1 AND user_id = $2 ORDER BY started_at
             """,
             run_id,
+            user.id,
         )
     return [
         {
@@ -177,7 +196,7 @@ class QueueDepth(BaseModel):
 
 
 @router.get("/queue", response_model=QueueDepth)
-async def queue_depth(pool: PoolDep) -> QueueDepth:
+async def queue_depth(user: CurrentUser, pool: PoolDep) -> QueueDepth:
     """本地 Postgres 队列的深度。
 
     ⚠️ 只对 Postgres 实现有意义。生产用 Service Bus 时这张表不存在，
@@ -188,8 +207,9 @@ async def queue_depth(pool: PoolDep) -> QueueDepth:
             row = await conn.fetchrow(
                 """
                 SELECT count(*) AS depth, min(enqueued_at) AS oldest
-                FROM work_queue WHERE locked_at IS NULL
-                """
+                FROM work_queue WHERE locked_at IS NULL AND user_id = $1
+                """,
+                user.id,
             )
     except UndefinedTableError:
         # 生产走 Service Bus，这张表根本不存在 —— 那不是错误，是另一种部署

@@ -338,5 +338,5 @@ async def record_favorite(
     # 入队放在事务外：队列可能是 Service Bus（跨系统），把它拉进数据库事务里只会
     # 得到一个两阶段提交的假象 —— 真出错时该重来的是入队，不是那一行收藏。
     run_id = f"run_{now:%Y%m%dT%H%M%S}_{uuid4().hex[:6]}"
-    await queue.enqueue(run_id, listing_id)
+    await queue.enqueue(run_id, listing_id, user_id=user.id)
     return FavoriteReceipt(listing_id=listing_id, state="saved", changed=True, run_id=run_id)

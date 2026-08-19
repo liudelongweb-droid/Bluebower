@@ -45,3 +45,26 @@ def bind_ids(run_id: str, listing_id: str) -> Generator[None]:
         yield
     finally:
         _AMBIENT.reset(token)
+
+
+_USER: ContextVar[str | None] = ContextVar("bluebower_ambient_user", default=None)
+
+
+def ambient_user() -> str | None:
+    """当前这一轮属于谁。与 `ambient_ids` 同样必须在 `on_end` 里读。
+
+    **单独一个 contextvar 而不是并进 `_AMBIENT`**：用户是「一轮 run」的属性，
+    在整轮里恒定；run_id / listing_id 则每个候选都在变。合并会让每次 `bind_ids`
+    都要重复带上一个不会变的值，而漏带一次就是把花费记到 None 上。
+    """
+    return _USER.get()
+
+
+@contextmanager
+def bind_user(user_id: str) -> Generator[None]:
+    """整轮 run 包在这里面。span 的归属、配额、进度流频道都靠它。"""
+    token = _USER.set(user_id)
+    try:
+        yield
+    finally:
+        _USER.reset(token)

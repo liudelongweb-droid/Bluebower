@@ -293,11 +293,21 @@ class ListingSnapshot(Base):
 
 # ═══════════════════════════════════════════════════════════ 评估输入（版本化）
 class UserPreferenceRow(Base):
-    """§5.1.1 的输入源。`changed_at` 参与失效比较；`version` 只做归因。"""
+    """§5.1.1 的输入源。`changed_at` 参与失效比较；`version` 只做归因。
+
+    **每个用户一套。** 在此之前这是个单例，于是两个预算不同的人共用一份偏好，
+    分数互相覆盖且不报错。
+    """
 
     __tablename__ = "user_preference"
 
     version: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    """**全局递增**，不是每人从 1 开始 —— 它的用途是「这个分数按哪一版偏好算的」，
+    全局唯一更好排查；每人独立编号要一张计数表，买不到任何东西。"""
+    user_id: Mapped[str] = mapped_column(
+        ForeignKey("app_user.id", ondelete="CASCADE"), primary_key=True
+    )
+    """这一行属于谁。删号由数据库连带删掉，不靠应用层自觉。"""
     changed_at: Mapped[datetime] = mapped_column(index=True)
     payload: Mapped[JsonDict] = mapped_column()
     """UserPreference 契约的 model_dump()。整块存 —— 偏好字段会频繁增删，
@@ -315,6 +325,10 @@ class CriterionSetRow(Base):
     __tablename__ = "criterion_set"
 
     version: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[str] = mapped_column(
+        ForeignKey("app_user.id", ondelete="CASCADE"), primary_key=True
+    )
+    """这一行属于谁。删号由数据库连带删掉，不靠应用层自觉。"""
     changed_at: Mapped[datetime] = mapped_column(index=True)
     payload: Mapped[JsonList] = mapped_column()
     """`CriterionSet.criteria` 的 model_dump()。整块存 —— 准则是**用户自定义**的，
@@ -334,6 +348,9 @@ class CriterionAssessmentRow(Base):
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
     listing_id: Mapped[str] = mapped_column(ForeignKey("listing.id"), index=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("app_user.id", ondelete="CASCADE"), index=True)
+    """这一行属于谁。删号由数据库连带删掉，不靠应用层自觉。"""
+    """判定依赖**这个人的**准则集，所以判定本身也属于他。"""
     run_id: Mapped[str] = mapped_column(String(64), index=True)
     criterion_set_version: Mapped[int] = mapped_column(Integer)
     criterion_key: Mapped[str] = mapped_column(String(64), index=True)
@@ -410,6 +427,13 @@ class ListingValuation(Base):
     __tablename__ = "listing_valuation"
 
     listing_id: Mapped[str] = mapped_column(ForeignKey("listing.id"), primary_key=True)
+    user_id: Mapped[str] = mapped_column(
+        ForeignKey("app_user.id", ondelete="CASCADE"), primary_key=True
+    )
+    """这一行属于谁。删号由数据库连带删掉，不靠应用层自觉。"""
+    """⚠️ 主键里有人，是因为**分数本身就是相对某个人的偏好算出来的**。
+    此前主键只有 listing_id，于是两个预算不同的用户跑同一套房，后跑的直接覆盖
+    先跑的 —— 没有冲突、没有报错，只是看板上的数字悄悄换了个人的口径。"""
     scored_at: Mapped[datetime] = mapped_column(index=True)
 
     preference_version: Mapped[int] = mapped_column(Integer)
@@ -437,6 +461,10 @@ class CandidateStateRow(Base):
     __tablename__ = "candidate_state"
 
     listing_id: Mapped[str] = mapped_column(ForeignKey("listing.id"), primary_key=True)
+    user_id: Mapped[str] = mapped_column(
+        ForeignKey("app_user.id", ondelete="CASCADE"), primary_key=True
+    )
+    """这一行属于谁。删号由数据库连带删掉，不靠应用层自觉。"""
     preference_version: Mapped[int] = mapped_column(Integer, primary_key=True)
     run_id: Mapped[str] = mapped_column(String(64), index=True)
     state: Mapped[str] = mapped_column(String(24), index=True)
@@ -487,6 +515,8 @@ class FeedbackRow(Base):
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
     listing_id: Mapped[str] = mapped_column(ForeignKey("listing.id"), index=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("app_user.id", ondelete="CASCADE"), index=True)
+    """这一行属于谁。删号由数据库连带删掉，不靠应用层自觉。"""
     verdict: Mapped[str] = mapped_column(String(8))
     reason: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column()
@@ -496,6 +526,10 @@ class WatchlistRow(Base):
     __tablename__ = "watchlist"
 
     listing_id: Mapped[str] = mapped_column(ForeignKey("listing.id"), primary_key=True)
+    user_id: Mapped[str] = mapped_column(
+        ForeignKey("app_user.id", ondelete="CASCADE"), primary_key=True
+    )
+    """这一行属于谁。删号由数据库连带删掉，不靠应用层自觉。"""
     watched_at: Mapped[datetime] = mapped_column()
     note: Mapped[str | None] = mapped_column(Text)
     outcome: Mapped[str | None] = mapped_column(String(16))
@@ -518,6 +552,10 @@ class ListingLabelRow(Base):
     __tablename__ = "listing_label"
 
     listing_id: Mapped[str] = mapped_column(ForeignKey("listing.id"), primary_key=True)
+    user_id: Mapped[str] = mapped_column(
+        ForeignKey("app_user.id", ondelete="CASCADE"), primary_key=True
+    )
+    """标签属于打标签的人 —— `fit` 评的就是"多符合**我的**偏好"。"""
     fit: Mapped[int | None] = mapped_column(Integer)
     sold_price: Mapped[int | None] = mapped_column(Integer)
     """⚠️ 无法自动回填 —— 政府数据只有 suburb 中位价，非逐笔。手工录入。"""
@@ -546,6 +584,10 @@ class NotificationStateRow(Base):
     __tablename__ = "notification_state"
 
     listing_id: Mapped[str] = mapped_column(ForeignKey("listing.id"), primary_key=True)
+    user_id: Mapped[str] = mapped_column(
+        ForeignKey("app_user.id", ondelete="CASCADE"), primary_key=True
+    )
+    """这一行属于谁。删号由数据库连带删掉，不靠应用层自觉。"""
     last_notified_at: Mapped[datetime | None] = mapped_column()
     last_notified_fit: Mapped[float | None] = mapped_column(Float)
     last_notified_value: Mapped[float | None] = mapped_column(Float)
@@ -567,6 +609,13 @@ class TraceSpan(Base):
     __tablename__ = "trace_span"
 
     span_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    user_id: Mapped[str | None] = mapped_column(
+        ForeignKey("app_user.id", ondelete="CASCADE"), index=True
+    )
+    """这笔花费算给谁。**可空** —— 系统级的 span（eval、维护任务）不属于任何人。
+
+    配额靠它：`run_cost(run_id)` 回答"这一轮花了多少"，而产品要问的是"这个用户
+    今天花了多少"。没有这一列就问不出来。"""
     parent_span_id: Mapped[str | None] = mapped_column(String(32), index=True)
     trace_id: Mapped[str] = mapped_column(String(64), index=True)
     run_id: Mapped[str | None] = mapped_column(String(64), index=True)

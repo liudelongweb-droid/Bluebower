@@ -12,6 +12,7 @@ import logging
 import sys
 from pathlib import Path
 
+import asyncpg
 from anthropic import AsyncAnthropic
 from bluebower_collector import ZoneIndex
 from bluebower_contracts import Ablation
@@ -89,20 +90,54 @@ async def run(variant: str | None = None) -> int:
         checkpoint_ttl_hours=settings.checkpoint_ttl_hours,
         zones=zones,
         routes_api_key=settings.google_routes_api_key,
+        daily_cap_usd=settings.user_daily_cap_usd,
         backfill_limit=settings.backfill_limit,
         ablation=ablation,
     )
 
     try:
-        report = await orchestrator.run_once()
+        users = await _users_with_work(pool)
+        if not users:
+            log.info("没有待处理的用户 —— 没有人收藏过任何房源，或收藏的都已评过分")
+        total = 0
+        for user_id in users:
+            # **一轮 run 属于一个人。** 偏好、准则、分数、配额全按他算 ——
+            # 一个 Orchestrator 实例只服务一个用户，这个不变式让 runner 里的
+            # 每一处 `self._repo` 都自动带上正确的归属。
+            report = await orchestrator.for_user(repo.for_user(user_id)).run_once()
+            total += report.terminal_total()
+            log.info(
+                "user %s: %s（当日累计 $%.4f）",
+                user_id[:8],
+                report,
+                report.user_spend_today_usd,
+            )
     finally:
         span_processor.shutdown()
         if redis is not None:
             await redis.aclose()
         await pool.close()
 
-    log.info("terminal states total=%d (assertable, §3.1.3)", report.terminal_total())
+    log.info("terminal states total=%d (assertable, §3.1.3)", total)
     return 0
+
+
+async def _users_with_work(pool: asyncpg.Pool) -> list[str]:
+    """有待处理工作的用户。
+
+    两个来源，对应两种触发：**队列**是"有人明确要这一条"，**收藏**是失效查询的
+    候选池。收藏了但没有任何东西过期的用户也会被列进来 —— 为他跑一次失效查询是
+    一条 SQL，比维护一张"谁需要跑"的状态表便宜得多，也不会漏。
+    """
+    async with pool.acquire() as conn:
+        rows = await conn.fetch(
+            """
+            SELECT DISTINCT user_id FROM work_queue
+            UNION
+            SELECT DISTINCT user_id FROM favorite WHERE status = 'active'
+            """
+        )
+    return [r["user_id"] for r in rows]
 
 
 def cli() -> None:

@@ -12,6 +12,7 @@ trace 在本系统里扮演**三个角色**，第三个是关键：
 """
 
 from . import attributes
+from .ambient import bind_user
 from .anthropic_client import (
     MAX_PARSE_ATTEMPTS,
     InstrumentedAnthropic,
@@ -46,6 +47,7 @@ __all__ = [
     "UnitPrice",
     "aggregate_spans",
     "attributes",
+    "bind_user",
     "build_valuation_system",
     "candidate_span",
     "compute_cost_usd",
