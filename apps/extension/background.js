@@ -80,6 +80,13 @@ chrome.runtime.onInstalled.addListener(() => {
 
 // ────────────────────────────────────────────────────────────── 抓取转发
 
+// 抓取消息的三种形态与它们的角标。收藏用 ★ 而不是同一个 OK —— 浏览快照每开一页
+// 都会发一条，收藏是用户的一次明确动作，两者在工具栏上必须一眼分得开。
+const KINDS = {
+  "bb:listing": { badge: "OK", color: "#16a34a" },
+  "bb:favorite": { badge: "★", color: "#ca8a04" },
+};
+
 chrome.runtime.onMessage.addListener((message, sender) => {
   const tabId = sender.tab?.id;
 
@@ -88,7 +95,8 @@ chrome.runtime.onMessage.addListener((message, sender) => {
     console.warn("[bluebower] no payload on", message.url);
     return;
   }
-  if (message.type !== "bb:listing") return;
+  const kind = KINDS[message.type];
+  if (!kind) return;
 
   badge(tabId, "...", "#64748b");
   (async () => {
@@ -109,8 +117,8 @@ chrome.runtime.onMessage.addListener((message, sender) => {
       console.warn("[bluebower] rejected:", body.error || response.status);
       return;
     }
-    badge(tabId, "OK", "#16a34a");
-    console.info("[bluebower] captured:", body.address);
+    badge(tabId, kind.badge, kind.color);
+    console.info("[bluebower] %s:", body.recorded ?? "captured", body.address ?? message.url);
   })().catch((error) => {
     // 接收器没起来就是这一条。不重试：下次刷新页面自然会再发一次。
     badge(tabId, "!", "#dc2626");
