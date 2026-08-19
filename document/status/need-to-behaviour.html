@@ -1,0 +1,507 @@
+<title>一句话需求的一生</title>
+
+<style>
+  :root {
+    --ink: #1d1d1f; --ink-soft: #6e6e73; --canvas: #fbfbfd; --surface: #ffffff;
+    --hairline: #d2d2d7; --accent: #0071e3;
+    --live: #0f7b62; --idle: #9a6410; --stop: #b3261e;
+    --shadow: 0 1px 2px rgba(0,0,0,.04), 0 10px 34px -18px rgba(0,0,0,.18);
+    --radius: 18px; --ease: cubic-bezier(0.32, 0.72, 0, 1);
+    --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", ui-sans-serif, system-ui, sans-serif;
+    --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, Menlo, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --ink: #f5f5f7; --ink-soft: #98989d; --canvas: #0b0b0d; --surface: #151517;
+      --hairline: #2c2c30; --accent: #2f97ff; --live: #35b39a; --idle: #d59a3c; --stop: #ef7a72;
+      --shadow: 0 1px 2px rgba(0,0,0,.5), 0 12px 40px -20px rgba(0,0,0,.8);
+    }
+  }
+  :root[data-theme="dark"] {
+    --ink: #f5f5f7; --ink-soft: #98989d; --canvas: #0b0b0d; --surface: #151517;
+    --hairline: #2c2c30; --accent: #2f97ff; --live: #35b39a; --idle: #d59a3c; --stop: #ef7a72;
+    --shadow: 0 1px 2px rgba(0,0,0,.5), 0 12px 40px -20px rgba(0,0,0,.8);
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--canvas); color: var(--ink);
+    font-family: var(--font-sans); font-size: 16px; line-height: 1.6;
+    -webkit-font-smoothing: antialiased; font-variant-numeric: tabular-nums;
+  }
+  .wrap { max-width: 1060px; margin: 0 auto; padding: 64px 28px 96px; display: flex; flex-direction: column; gap: 52px; }
+  header { display: flex; flex-direction: column; gap: 18px; }
+  .eyebrow { font-family: var(--font-mono); font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: var(--ink-soft); }
+  h1 { margin: 0; font-size: clamp(30px, 4.6vw, 46px); line-height: 1.06; letter-spacing: -.024em; font-weight: 600; text-wrap: balance; }
+  .lede { margin: 0; max-width: 66ch; font-size: 17px; color: var(--ink-soft); }
+  section { display: flex; flex-direction: column; gap: 20px; }
+  h2 { margin: 0; font-size: 12px; font-family: var(--font-mono); letter-spacing: .14em; text-transform: uppercase; color: var(--accent); font-weight: 500; }
+  h3 { margin: 0; font-size: 24px; letter-spacing: -.018em; font-weight: 600; text-wrap: balance; }
+  p { margin: 0; max-width: 68ch; }
+  .muted { color: var(--ink-soft); font-size: 14.5px; }
+  code { font-family: var(--font-mono); font-size: .875em; background: color-mix(in srgb, var(--ink) 6%, transparent); padding: .1em .36em; border-radius: 5px; }
+  figure { margin: 0; border: 1px solid var(--hairline); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow); overflow: hidden; }
+  .scroll { overflow-x: auto; padding: 22px; }
+  figure svg { display: block; width: 100%; min-width: 760px; height: auto; }
+  figcaption { border-top: 1px solid var(--hairline); padding: 13px 20px; font-size: 13px; color: var(--ink-soft); background: color-mix(in srgb, var(--ink) 3%, transparent); }
+  svg text { font-family: var(--font-sans); fill: var(--ink); }
+  svg .mono { font-family: var(--font-mono); }
+  svg .soft { fill: var(--ink-soft); }
+  svg .band { fill: color-mix(in srgb, var(--ink) 3.5%, transparent); stroke: none; }
+  svg .box { fill: var(--surface); stroke: var(--ink); stroke-width: 1.2; }
+  svg .box.ghost { stroke: var(--stop); stroke-dasharray: 5 4; stroke-width: 1.2; }
+  svg .code { fill: color-mix(in srgb, var(--live) 9%, var(--surface)); stroke: var(--live); stroke-width: 1.2; }
+  svg .model { fill: color-mix(in srgb, var(--accent) 9%, var(--surface)); stroke: var(--accent); stroke-width: 1.2; }
+  svg .store { fill: color-mix(in srgb, var(--accent) 6%, var(--surface)); stroke: var(--accent); stroke-width: 1.2; }
+  svg .flow { stroke: var(--ink); stroke-width: 1.3; fill: none; }
+  svg .flow.dead { stroke: var(--stop); stroke-dasharray: 5 4; stroke-width: 1.2; }
+  svg .flow.accent { stroke: var(--accent); stroke-width: 1.7; }
+  svg .tip { fill: var(--ink); } svg .tip.accent { fill: var(--accent); } svg .tip.stop { fill: var(--stop); }
+  .legend { display: flex; flex-wrap: wrap; gap: 8px 22px; padding: 14px 18px; border: 1px solid var(--hairline); border-radius: 14px; background: var(--surface); font-size: 12.5px; color: var(--ink-soft); }
+  .legend i { display: inline-flex; align-items: center; gap: 7px; font-style: normal; }
+  .sw { width: 13px; height: 11px; border-radius: 3px; flex: none; }
+  .sw.code { background: color-mix(in srgb, var(--live) 16%, transparent); border: 1px solid var(--live); }
+  .sw.model { background: color-mix(in srgb, var(--accent) 16%, transparent); border: 1px solid var(--accent); }
+  .sw.gap { border: 1px dashed var(--stop); }
+  .tablewrap { overflow-x: auto; border: 1px solid var(--hairline); border-radius: var(--radius); background: var(--surface); }
+  table { border-collapse: collapse; width: 100%; min-width: 640px; font-size: 14px; }
+  th, td { text-align: left; padding: 12px 18px; border-bottom: 1px solid var(--hairline); vertical-align: top; }
+  th { font-family: var(--font-mono); font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--ink-soft); font-weight: 500; }
+  tbody tr:last-child td { border-bottom: none; }
+  td .why { display: block; color: var(--ink-soft); font-size: 13px; margin-top: 3px; }
+  .gap { color: var(--stop); font-weight: 600; }
+  footer { border-top: 1px solid var(--hairline); padding-top: 22px; color: var(--ink-soft); font-size: 13px; }
+  @media (prefers-reduced-motion: no-preference) {
+    .wrap > * { animation: rise .7s var(--ease) both; }
+    .wrap > *:nth-child(2) { animation-delay: .06s; }
+  }
+  @keyframes rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+</style>
+
+<div class="wrap">
+  <header>
+    <span class="eyebrow">BlueBower · 2026-08-19 · 架构（按需求的流向组织）</span>
+    <h1>一句话需求的一生</h1>
+    <p class="lede">
+      不按模块画，按<strong>一句话需求怎么变成系统行为</strong>画：语义 mapping → 分析与路由 →
+      agent 编排 → 具体操作交给具体算法 → 每一层失败时的兜底 → 审计与优化。
+      蓝色是模型做判断的地方，绿色是确定性代码。两条业务重路由边都已实现，第二条已在真实运行里跑过（2026-08-19，$0.00239，挡在一次 $0.113 的 Opus 前面）；红色虚线只剩技术级重试那一条。
+    </p>
+  </header>
+
+  <div class="legend">
+    <i><span class="sw model"></span>模型做判断</i>
+    <i><span class="sw code"></span>确定性算法</i>
+    <i><span class="sw gap"></span>缺口 —— 设计里该有、现在没有</i>
+    <i>实线 = 今天真的会走</i>
+  </div>
+
+  <!-- ══════════ 图 1 ══════════ -->
+  <section>
+    <h2>主链路</h2>
+    <h3>需求 → 准则 → 路由 → 编排 → 算法</h3>
+
+    <figure>
+      <div class="scroll">
+        <svg viewBox="0 0 900 620" role="img"
+             aria-label="一句话需求经语义 mapping 变成结构化准则，再经分析与路由进入五节点 agent 图，最终每条准则由各自的确定性算法判定">
+          <defs>
+            <marker id="m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><polygon class="tip" points="0,1 9,5 0,9"/></marker>
+            <marker id="ma" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><polygon class="tip accent" points="0,1 9,5 0,9"/></marker>
+            <marker id="ms" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><polygon class="tip stop" points="0,1 9,5 0,9"/></marker>
+          </defs>
+
+          <!-- ── 层 1：需求 → 语义 mapping -->
+          <rect class="band" x="8" y="10" width="884" height="112" rx="14"/>
+          <text class="mono soft" x="24" y="30" font-size="10.5" letter-spacing="1.3">① 需求 · 语义 MAPPING</text>
+
+          <rect class="box" x="24" y="40" width="212" height="60" rx="10"/>
+          <text x="38" y="62" font-size="12.5">自由输入（中文也行）</text>
+          <text class="soft" x="38" y="80" font-size="10.5">「想离我爸妈家近一点」</text>
+          <text class="soft" x="38" y="94" font-size="10.5">「别在高压线 200m 内」</text>
+
+          <line class="flow" x1="236" y1="70" x2="274" y2="70" marker-end="url(#m)"/>
+
+          <rect class="model" x="276" y="40" width="186" height="60" rx="10"/>
+          <text x="290" y="62" font-size="12.5">解构成结构化准则</text>
+          <text class="mono soft" x="290" y="80" font-size="10">criterion_proposal</text>
+          <text class="soft" x="290" y="94" font-size="10.5">Sonnet · 结构化输出</text>
+
+          <path class="flow" d="M 462 58 L 500 58" marker-end="url(#m)"/>
+          <rect class="box" x="502" y="34" width="180" height="34" rx="9"/>
+          <text x="516" y="55" font-size="11.5">→ 一条准则</text>
+
+          <path class="flow dead" d="M 462 84 L 500 84" marker-end="url(#ms)"/>
+          <rect class="box" x="502" y="72" width="180" height="38" rx="9"/>
+          <text x="516" y="88" font-size="11.5">→ 诚实拒绝</text>
+          <text class="soft" x="516" y="102" font-size="10">rejection_reason，告诉你为什么判不了</text>
+
+          <text class="soft mono" x="694" y="58" font-size="10">契约层强制：两者</text>
+          <text class="soft mono" x="694" y="72" font-size="10">**恰好一个**非空</text>
+          <text class="soft mono" x="694" y="94" font-size="10">没有这条路，模型只会</text>
+          <text class="soft mono" x="694" y="108" font-size="10">编一条永远在幻觉的准则</text>
+
+          <line class="flow" x1="592" y1="110" x2="592" y2="140" marker-end="url(#m)"/>
+
+          <!-- ── 层 2：准则集 -->
+          <rect class="band" x="8" y="142" width="884" height="94" rx="14"/>
+          <text class="mono soft" x="24" y="162" font-size="10.5" letter-spacing="1.3">② 准则集 · 版本化</text>
+
+          <rect class="code" x="24" y="172" width="120" height="46" rx="9"/>
+          <text class="mono" x="36" y="192" font-size="10.5">threshold</text>
+          <text class="soft" x="36" y="208" font-size="9.5">土地 / 房数 / 价</text>
+
+          <rect class="code" x="152" y="172" width="120" height="46" rx="9"/>
+          <text class="mono" x="164" y="192" font-size="10.5">proximity</text>
+          <text class="soft" x="164" y="208" font-size="9.5">通勤时间</text>
+
+          <rect class="code" x="280" y="172" width="120" height="46" rx="9"/>
+          <text class="mono" x="292" y="192" font-size="10.5">within_zone</text>
+          <text class="soft" x="292" y="208" font-size="9.5">在不在学区</text>
+
+          <rect class="code" x="408" y="172" width="120" height="46" rx="9"/>
+          <text class="mono" x="420" y="192" font-size="10.5">zone_quality</text>
+          <text class="soft" x="420" y="208" font-size="9.5">学区有多好</text>
+
+          <rect class="model" x="536" y="172" width="120" height="46" rx="9"/>
+          <text class="mono" x="548" y="192" font-size="10.5">semantic</text>
+          <text class="soft" x="548" y="208" font-size="9.5">只有这条要模型</text>
+
+          <rect class="code" x="672" y="172" width="204" height="46" rx="9"/>
+          <text x="686" y="190" font-size="11.5">权重 = 拖拽排序 → ROC</text>
+          <text class="soft" x="686" y="207" font-size="9.5">排序比赋值稳定，数字由代码解</text>
+
+          <line class="flow" x1="450" y1="236" x2="450" y2="266" marker-end="url(#m)"/>
+
+          <!-- ── 层 3：分析与路由 -->
+          <rect class="band" x="8" y="268" width="884" height="92" rx="14"/>
+          <text class="mono soft" x="24" y="288" font-size="10.5" letter-spacing="1.3">③ 分析 · 路由</text>
+
+          <rect class="code" x="24" y="298" width="182" height="48" rx="9"/>
+          <text x="38" y="317" font-size="11.5">divergence · 纯算术</text>
+          <text class="soft" x="38" y="334" font-size="10">要价 vs 政府中位价 vs 趋势</text>
+
+          <line class="flow" x1="206" y1="322" x2="240" y2="322" marker-end="url(#m)"/>
+
+          <rect class="model" x="242" y="298" width="182" height="48" rx="9"/>
+          <text x="256" y="317" font-size="11.5">triage · 要不要调研</text>
+          <text class="soft" x="256" y="334" font-size="10">Haiku，只回一个判断 + 理由</text>
+
+          <line class="flow" x1="424" y1="322" x2="458" y2="322" marker-end="url(#m)"/>
+
+          <rect class="code" x="460" y="298" width="416" height="48" rx="9"/>
+          <text x="474" y="317" font-size="11.5">四个条件路由 + ReusePlan 映射表</text>
+          <text class="soft" x="474" y="334" font-size="10">失效在哪一维 → 跳过哪些阶段。**是状态不是事件**，重跑幂等</text>
+
+          <line class="flow" x1="450" y1="360" x2="450" y2="390" marker-end="url(#m)"/>
+
+          <!-- ── 层 4：agent 图 -->
+          <rect class="band" x="8" y="392" width="884" height="108" rx="14"/>
+          <text class="mono soft" x="24" y="412" font-size="10.5" letter-spacing="1.3">④ AGENT 编排 · LANGGRAPH · 可恢复</text>
+
+          <rect class="code" x="24" y="424" width="150" height="42" rx="9"/>
+          <text class="mono" x="36" y="442" font-size="10.5">divergence</text>
+          <text class="soft" x="36" y="458" font-size="9.5">零模型</text>
+
+          <rect class="model" x="186" y="424" width="150" height="42" rx="9"/>
+          <text class="mono" x="198" y="442" font-size="10.5">triage</text>
+          <text class="soft" x="198" y="458" font-size="9.5">结构化调用</text>
+
+          <rect class="model" x="348" y="424" width="164" height="42" rx="9"/>
+          <text class="mono" x="360" y="442" font-size="10.5">research ★</text>
+          <text class="soft" x="360" y="458" font-size="9.5">真 agent：终止归模型</text>
+
+          <rect class="model" x="524" y="424" width="164" height="42" rx="9"/>
+          <text class="mono" x="536" y="442" font-size="10.5">valuation</text>
+          <text class="soft" x="536" y="458" font-size="9.5">Opus · 强制 schema</text>
+
+          <rect class="code" x="700" y="424" width="176" height="42" rx="9"/>
+          <text class="mono" x="712" y="442" font-size="10.5">persist</text>
+          <text class="soft" x="712" y="458" font-size="9.5">唯一提交点</text>
+
+          <line class="flow" x1="174" y1="445" x2="184" y2="445" marker-end="url(#m)"/>
+          <line class="flow" x1="336" y1="445" x2="346" y2="445" marker-end="url(#m)"/>
+          <line class="flow" x1="512" y1="445" x2="522" y2="445" marker-end="url(#m)"/>
+          <line class="flow" x1="688" y1="445" x2="698" y2="445" marker-end="url(#m)"/>
+
+          <path class="flow accent" d="M 570 466 L 570 484 L 430 484 L 430 468" marker-end="url(#ma)"/>
+          <text class="mono" x="436" y="496" font-size="10">① 证据不足 → 回头要一次调研（已有，每候选上限 1 次）</text>
+          <text class="mono soft" x="150" y="416" font-size="9.5">复核 Haiku $0.0024 · 拦截省下 Opus $0.113</text>
+
+          <!-- 业务重路由：调研查出的事实改变路径 -->
+          <path class="flow accent" d="M 430 424 L 430 406 L 300 406 L 300 360" marker-end="url(#ma)"/>
+          <text class="mono" x="150" y="402" font-size="10">② 查出硬约束被违反 → 不再评分，直接进终态（新增）</text>
+
+          <line class="flow" x1="450" y1="500" x2="450" y2="530" marker-end="url(#m)"/>
+
+          <!-- ── 层 5：具体算法 -->
+          <rect class="band" x="8" y="532" width="884" height="80" rx="14"/>
+          <text class="mono soft" x="24" y="552" font-size="10.5" letter-spacing="1.3">⑤ 具体操作 · 具体算法</text>
+
+          <rect class="code" x="24" y="562" width="164" height="40" rx="9"/>
+          <text class="soft" x="36" y="580" font-size="10">threshold →</text>
+          <text x="36" y="595" font-size="11">区间插值算术</text>
+
+          <rect class="code" x="196" y="562" width="164" height="40" rx="9"/>
+          <text class="soft" x="208" y="580" font-size="10">proximity →</text>
+          <text x="208" y="595" font-size="11">Routes API 矩阵查询</text>
+
+          <rect class="code" x="368" y="562" width="164" height="40" rx="9"/>
+          <text class="soft" x="380" y="580" font-size="10">within_zone →</text>
+          <text x="380" y="595" font-size="11">点在多边形内</text>
+
+          <rect class="code" x="540" y="562" width="150" height="40" rx="9"/>
+          <text class="soft" x="552" y="580" font-size="10">zone_quality →</text>
+          <text x="552" y="595" font-size="11">评分表查表</text>
+
+          <rect class="model" x="698" y="562" width="178" height="40" rx="9"/>
+          <text class="soft" x="710" y="580" font-size="10">semantic →</text>
+          <text x="710" y="595" font-size="11">模型判，但必须给证据句</text>
+        </svg>
+      </div>
+      <figcaption>
+        蓝色只有四处：解构需求、triage、research、valuation（外加 semantic 准则的判定）。
+        其余全是算术、查表与几何 —— <strong>模型解释数字，从不计算数字</strong>。
+        图里两条回边都已实现：①Valuation 说证据不够就回头要调研；
+        ②调研查出硬约束被违反时<strong>直接跳过评分</strong> —— 发现问题终于能改变路径，
+        而不只是改变分数。
+      </figcaption>
+    </figure>
+  </section>
+
+  <!-- ══════════ 图 2 ══════════ -->
+  <section>
+    <h2>失败与审计</h2>
+    <h3>每一层出问题时会发生什么</h3>
+    <p>
+      要分两种「失败」，它们的处置完全不同：
+    </p>
+    <p class="muted">
+      <strong>业务级</strong> —— agent 查出了改变判断的事实（证据不够、发现硬约束被违反）。
+      正确处置是<strong>回到路由重新决定走哪条路</strong>。现在两条都有：Valuation → Research
+      的回环，以及新增的 Research → 复核 → 不评分。<br>
+      <strong>技术级</strong> —— 网络抖动、超时、异常。处置是重试或降级，与路由无关。
+    </p>
+
+    <figure>
+      <div class="scroll">
+        <svg viewBox="0 0 900 400" role="img"
+             aria-label="六种失败情形各自的处置与审计落点，其中节点异常缺少回到路由的重试边">
+          <defs>
+            <marker id="f" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><polygon class="tip" points="0,1 9,5 0,9"/></marker>
+            <marker id="fs" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><polygon class="tip stop" points="0,1 9,5 0,9"/></marker>
+            <marker id="fa" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><polygon class="tip accent" points="0,1 9,5 0,9"/></marker>
+          </defs>
+
+          <text class="mono soft" x="16" y="22" font-size="10.5" letter-spacing="1.2">失败情形</text>
+          <text class="mono soft" x="316" y="22" font-size="10.5" letter-spacing="1.2">处置</text>
+          <text class="mono soft" x="660" y="22" font-size="10.5" letter-spacing="1.2">审计落点</text>
+
+          <rect class="box" x="16" y="32" width="250" height="34" rx="8"/>
+          <text x="28" y="53" font-size="11">需求无法结构化</text>
+          <line class="flow" x1="266" y1="49" x2="308" y2="49" marker-end="url(#f)"/>
+          <rect class="box" x="310" y="32" width="316" height="34" rx="8"/>
+          <text x="322" y="53" font-size="11">告诉用户为什么判不了，不编准则</text>
+          <line class="flow" x1="626" y1="49" x2="654" y2="49" marker-end="url(#f)"/>
+          <text class="mono soft" x="658" y="53" font-size="10">rejection_reason</text>
+
+          <rect class="box" x="16" y="74" width="250" height="34" rx="8"/>
+          <text x="28" y="95" font-size="11">某条准则判不了（缺数据）</text>
+          <line class="flow" x1="266" y1="91" x2="308" y2="91" marker-end="url(#f)"/>
+          <rect class="box" x="310" y="74" width="316" height="34" rx="8"/>
+          <text x="322" y="95" font-size="11">记 UNKNOWN，**退出加权分母**（不是 0 分）</text>
+          <line class="flow" x1="626" y1="91" x2="654" y2="91" marker-end="url(#f)"/>
+          <text class="mono soft" x="658" y="95" font-size="10">covered_weight</text>
+
+          <rect class="box" x="16" y="116" width="250" height="34" rx="8"/>
+          <text x="28" y="137" font-size="11">调研超时 / 工具用尽</text>
+          <line class="flow" x1="266" y1="133" x2="308" y2="133" marker-end="url(#f)"/>
+          <rect class="box" x="310" y="116" width="316" height="34" rx="8"/>
+          <text x="322" y="137" font-size="11">带部分证据继续评分，标记降级</text>
+          <line class="flow" x1="626" y1="133" x2="654" y2="133" marker-end="url(#f)"/>
+          <text class="mono soft" x="658" y="137" font-size="10">SCORED_DEGRADED</text>
+
+          <rect class="box" x="16" y="158" width="250" height="34" rx="8"/>
+          <text x="28" y="179" font-size="11">输出过了 schema 但不合理</text>
+          <line class="flow" x1="266" y1="175" x2="308" y2="175" marker-end="url(#f)"/>
+          <rect class="box" x="310" y="158" width="316" height="34" rx="8"/>
+          <text x="322" y="179" font-size="11">带着 complaint 重问一次（上限 2）</text>
+          <line class="flow" x1="626" y1="175" x2="654" y2="175" marker-end="url(#f)"/>
+          <text class="mono soft" x="658" y="179" font-size="10">parse_attempts</text>
+
+          <rect class="box" x="16" y="200" width="250" height="34" rx="8"/>
+          <text x="28" y="221" font-size="11">预算耗尽</text>
+          <line class="flow" x1="266" y1="217" x2="308" y2="217" marker-end="url(#f)"/>
+          <rect class="box" x="310" y="200" width="316" height="34" rx="8"/>
+          <text x="322" y="221" font-size="11">顺延下一轮，工作不丢</text>
+          <line class="flow" x1="626" y1="217" x2="654" y2="217" marker-end="url(#f)"/>
+          <text class="mono soft" x="658" y="221" font-size="10">DEFERRED_BUDGET</text>
+
+          <rect class="box" x="16" y="242" width="250" height="34" rx="8"/>
+          <text x="28" y="263" font-size="11">调研查出硬约束被违反</text>
+          <path class="flow accent" d="M 266 259 L 308 259" marker-end="url(#fa)"/>
+          <rect class="box" x="310" y="242" width="316" height="34" rx="8"/>
+          <text x="322" y="263" font-size="11">不再评分，直接进终态（省下一次 Opus）</text>
+          <line class="flow accent" x1="626" y1="259" x2="654" y2="259" marker-end="url(#fa)"/>
+          <text class="mono soft" x="658" y="263" font-size="10">DISQUALIFIED_BY_RESEARCH</text>
+
+          <!-- 审计 → 优化 -->
+          <path class="flow accent" d="M 760 276 L 760 300" marker-end="url(#fa)"/>
+          <rect class="store" x="310" y="302" width="574" height="42" rx="10"/>
+          <text x="326" y="322" font-size="12">审计面：逐条证据 · span 成本 · 终态与原因 · 指标</text>
+          <text class="soft" x="326" y="338" font-size="10">全部落在同一个 Postgres 里，所以「为什么是这个分数」永远查得到</text>
+
+          <path class="flow accent" d="M 596 344 L 596 366" marker-end="url(#fa)"/>
+          <rect class="box" x="310" y="368" width="574" height="30" rx="9"/>
+          <text x="326" y="388" font-size="11">三个 meta agent 读它找问题 → 只产出提案 → 人读 → PR</text>
+
+          <path class="flow" d="M 141 276 L 141 320 L 300 320" marker-end="url(#f)"/>
+          <text class="soft mono" x="24" y="300" font-size="9.5">六种信号目前散在六处</text>
+          <text class="soft mono" x="24" y="314" font-size="9.5">缺一个统一的审计视图</text>
+        </svg>
+      </div>
+      <figcaption>
+        六种处置的共同点：<strong>失败降级成一个可读的状态，而不是一个异常</strong>。
+        最后一行是刚补上的那条 —— 在它之前，查出的事实只能改变分数。
+      </figcaption>
+    </figure>
+  </section>
+
+
+  <!-- audit -->
+  <section>
+    <h2>校验与审计</h2>
+    <h3>四层，越往下越不可绕过</h3>
+    <p>
+      「审计」在这里不是一个日志文件，而是四层<strong>同时成立</strong>的约束：
+      模型说的话过不了契约层就进不来；进来了也必须带着可核对的引文；
+      落库之后每个判断都能回答「凭什么」；而整体质量由一条会 exit 1 的门禁盯着。
+    </p>
+
+    <figure>
+      <div class="scroll">
+        <svg viewBox="0 0 900 330" role="img"
+             aria-label="四层校验与审计：契约层校验、引文守卫、逐条落库的证据、回归门禁与三个 meta agent">
+          <defs>
+            <marker id="v" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><polygon class="tip" points="0,1 9,5 0,9"/></marker>
+            <marker id="va" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><polygon class="tip accent" points="0,1 9,5 0,9"/></marker>
+          </defs>
+
+          <rect class="model" x="16" y="24" width="196" height="54" rx="10"/>
+          <text x="30" y="46" font-size="12.5">模型的输出</text>
+          <text class="soft" x="30" y="64" font-size="10.5">分数 · 理由 · 红旗 · 违反项</text>
+
+          <line class="flow" x1="212" y1="51" x2="248" y2="51" marker-end="url(#v)"/>
+
+          <rect class="code" x="250" y="14" width="290" height="74" rx="10"/>
+          <text x="266" y="34" font-size="12">① 契约层校验（Pydantic）</text>
+          <text class="soft" x="266" y="52" font-size="10.5">理由太短 / 证据为空 / 该二选一却给了两个</text>
+          <text class="soft" x="266" y="68" font-size="10.5">否决项带权重 / 准则 key 重复 → 打回重问</text>
+          <text class="mono soft" x="266" y="83" font-size="9.5">上限 2 次，重试计入成本</text>
+
+          <line class="flow" x1="540" y1="51" x2="576" y2="51" marker-end="url(#v)"/>
+
+          <rect class="code" x="578" y="14" width="306" height="74" rx="10"/>
+          <text x="594" y="34" font-size="12">② 引文守卫（纯函数）</text>
+          <text class="soft" x="594" y="52" font-size="10.5">补的字段：引文必须逐字在房源文案里</text>
+          <text class="soft" x="594" y="68" font-size="10.5">违反项：约束须是用户写的、证据须在调研里</text>
+          <text class="mono soft" x="594" y="83" font-size="9.5">分开「查出来的」与「猜的」</text>
+
+          <path class="flow" d="M 450 88 L 450 116" marker-end="url(#v)"/>
+
+          <rect class="store" x="16" y="118" width="868" height="76" rx="12"/>
+          <text x="32" y="140" font-size="12.5">③ 逐条落库 —— 每个判断都能回答「凭什么」</text>
+          <text class="soft" x="32" y="160" font-size="10.5">criterion_assessment：每条准则的判定 + 权重 + 证据原句（当前 72 行）</text>
+          <text class="soft" x="32" y="177" font-size="10.5">candidate_state：终态 + 原因 · trace_span：成本 / 延迟 / 重试 / 复用原因（318 条）· 三个版本号钉在每条记录上</text>
+
+          <path class="flow accent" d="M 300 194 L 300 222" marker-end="url(#va)"/>
+          <path class="flow accent" d="M 620 194 L 620 222" marker-end="url(#va)"/>
+
+          <rect class="code" x="16" y="224" width="420" height="88" rx="10"/>
+          <text x="32" y="246" font-size="12">④ 回归门禁（跑在 CI 上，免费）</text>
+          <text class="soft" x="32" y="264" font-size="10.5">两条标签源：你打的 1–10 分、房子的成交价</text>
+          <text class="soft" x="32" y="281" font-size="10.5">受管指标掉超阈值 → exit 1；指标消失也算回归</text>
+          <text class="mono soft" x="32" y="300" font-size="9.5">2026-08-17 真的红过一次</text>
+
+          <rect class="model" x="452" y="224" width="432" height="88" rx="10"/>
+          <text x="468" y="246" font-size="12">④ 三个 meta agent（读审计面找问题）</text>
+          <text class="soft" x="468" y="264" font-size="10.5">质量诊断：样本不足直接拒答，不给噪音编因果</text>
+          <text class="soft" x="468" y="281" font-size="10.5">成本审查：按节点拆花费 · schema 自愈：改解析器</text>
+          <text class="mono soft" x="468" y="300" font-size="9.5">出口都是提案 → 人读 → PR，改不了生产</text>
+        </svg>
+      </div>
+      <figcaption>
+        ①②发生在数据入库<strong>之前</strong>，③是入库本身，④读③。
+        所以「发现问题」不靠人去翻日志 —— 它是有查询可写的。
+      </figcaption>
+    </figure>
+
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>想问的问题</th><th>去哪查</th></tr></thead>
+        <tbody>
+          <tr><td>这个 84.7 分凭什么？</td><td><code>criterion_assessment</code> —— 逐条准则的判定、权重与证据原句；判不了的记 UNKNOWN 并退出加权分母</td></tr>
+          <tr><td>这套房子为什么没评分？</td><td><code>candidate_state.state</code> + <code>detail</code> —— 六种终态各自的原因，含新增的「查出来不合格」及其证据</td></tr>
+          <tr><td>这一轮为什么跳过了 divergence？</td><td>candidate span 的 <code>bluebower.reuse.reason</code> —— 界面上的节点条直接读它</td></tr>
+          <tr><td>钱花在哪、有没有白花？</td><td><code>trace_span</code> 的成本属性；<code>parse_attempts &gt; 1</code> 就是被打回重问过的全价调用</td></tr>
+          <tr><td>这个分数按哪一版偏好算的？</td><td>每条评分、标签、通知都钉着 <code>preference_version</code> / <code>rubric_version</code> / <code>criterion_set_version</code></td></tr>
+          <tr><td>改了 prompt 之后变差了吗？</td><td><code>eval_run</code> + <code>eval_metric</code>，<code>python -m eval.gate</code> 给出 exit code</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- ══════════ 对照表 ══════════ -->
+  <section>
+    <h2>词对到代码</h2>
+    <h3>你说的每一层在哪</h3>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>你的说法</th><th>代码里是什么</th><th>状态</th></tr></thead>
+        <tbody>
+          <tr><td>需求 → 语义 mapping</td><td><code>POST /criteria/propose</code> → <code>CriterionProposal</code>，偏好页有自由输入框</td><td>已接界面</td></tr>
+          <tr><td>AI 分析 → route</td><td>divergence（算术）+ triage（Haiku 判断）+ 四个条件路由 + ReusePlan 映射表</td><td>跑过真实数据</td></tr>
+          <tr><td>agent graph / 编排</td><td>LangGraph 五节点、四条件边、一个环、每候选一个 checkpoint thread</td><td>跑过真实数据</td></tr>
+          <tr><td>具体操作由具体算法</td><td>五种准则四种是算术/查表/几何；<code>MODEL_JUDGED_KINDS</code> 只含 semantic</td><td>跑过真实数据</td></tr>
+          <tr><td>失败 → 兜底 / 提示</td><td>拒绝路径、UNKNOWN 退出分母、降级评分、带 complaint 重问、预算顺延</td><td>五种已有</td></tr>
+          <tr><td>业务级重路由（已有的那条）</td><td>Valuation 判「证据不足」→ 回 Research，上限一轮（router D）</td><td>跑过真实数据（时间线上的 <code>valuation ×2</code>）</td></tr>
+          <tr><td>业务级重路由（新增的那条）</td><td>Research 查出的事实 → Haiku 复核是否违反 <code>negative_constraints</code> → 违反则跳过 Valuation，进 <code>DISQUALIFIED_BY_RESEARCH</code></td><td>已实现，11 条测试，2026-08-19 在真实运行里执行过</td></tr>
+          <tr><td class="gap">技术级重试</td><td><code>retry_count</code> 列存在但<b>零写入方</b>；节点异常直接 FAILED</td><td class="gap">缺</td></tr>
+          <tr><td>校验与审计</td><td>契约校验器 · <code>criterion_assessment</code> 逐条证据 · span · 回归门禁</td><td>跑过真实数据</td></tr>
+          <tr><td class="gap">统一的审计视图</td><td>六种失败信号散在六个表/字段里，没有一处汇总</td><td class="gap">缺</td></tr>
+          <tr><td>发现问题 → 优化系统</td><td>schema 自愈 · 质量诊断 · 成本审查，三者都只提案</td><td>自愈与成本审查跑过真实模型调用</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section>
+    <h2>缺的那条边</h2>
+    <h3>调研查出的事实，应该能改变路径而不只是分数</h3>
+    <p>
+      现在的行为：Research 返回 <code>red_flags: ["fronts a main road"]</code> →
+      这串文本被拼进 Valuation 的 prompt（<code>valuation.py:92</code>）→ Opus 打一个略低的分 →
+      房源出现在看板上。而 <code>fronts a main road</code> 正是偏好里写着的
+      <code>negative_constraints</code> 之一。
+    </p>
+    <p>
+      两处代价：一次 <strong>$0.078</strong> 的 Opus 调用花在一套已经该被淘汰的房子上；
+      以及看板上出现了一套本该被挡住的房源，只是分数低一点。
+    </p>
+    <p class="muted">
+      要补的是 <code>research</code> 之后的第五个路由：拿调研发现<strong>重新过一遍硬约束</strong>，
+      违反则直接进终态（新增一个 <code>DISQUALIFIED_BY_RESEARCH</code>），否则照常进 Valuation。
+      判定本身该是<strong>确定性代码</strong>能做的部分先做（否决准则、结构化 Finding），
+      自由文本对自由文本那部分交给一次 Haiku 判断 —— 它是判断，不是算术。
+      这条边补上之后，「发现问题 → 改变路径」才成立；现在只有「发现问题 → 改变分数」。
+    </p>
+  </section>
+
+  <footer>
+    图中「模型做判断」共五处：解构需求（Sonnet）、triage（Haiku）、research（Sonnet，真 agent）、
+    约束复核（Haiku）、valuation（Opus），外加 semantic 准则的逐条判定。
+    数字为 2026-08-19 从 <code>bluebower.postgres.database.azure.com</code> 查得：
+    6 套房源 · 4 条标注 · 72 条准则判定 · 11 份调研报告 · 343 条 span · 61 次模型调用 · 累计 $2.95 ·
+    288 个测试 · 8 轮运行。约束复核那条边当天首次在真实运行里执行（1 次调用，无违反，
+    候选照常进评分）。仍缺的是技术级重试（<code>retry_count</code> 零写入方）与统一审计视图。
+</footer>
+</div>

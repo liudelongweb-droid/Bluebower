@@ -7,6 +7,7 @@ valuation   C 阶段，强制 JSON schema，可回调 research
 persist     唯一提交点
 """
 
+from .constraints import accepted_breaches, breach_detail, check_constraints, report_text
 from .divergence import compute_divergence, divergence_node, passes_hard_filter
 from .evaluate import (
     MODEL_JUDGED_KINDS,
@@ -30,7 +31,10 @@ __all__ = [
     "MODEL_JUDGED_KINDS",
     "DerivedFacts",
     "ReviewInput",
+    "accepted_breaches",
+    "breach_detail",
     "build_research_tools",
+    "check_constraints",
     "compute_divergence",
     "divergence_node",
     "evaluate_criterion",
@@ -43,6 +47,7 @@ __all__ = [
     "metric_deltas",
     "passes_hard_filter",
     "persist_node",
+    "report_text",
     "research_node",
     "review_quality",
     "triage_node",

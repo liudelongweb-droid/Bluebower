@@ -19,7 +19,7 @@
 
 from typing import TypedDict, TypeVar
 
-from .agents import ResearchReport, TriageDecision, ValuationResult
+from .agents import ConstraintBreach, ResearchReport, TriageDecision, ValuationResult
 from .criteria import CriterionAssessment
 from .listing import MarketContext, NormalizedListing
 from .signals import DivergenceSignal, ReusePlan
@@ -61,6 +61,12 @@ class CandidateState(CandidateInput, total=False):
 
     进 state 而不是让 valuation 自己算：判定需要学区索引与路由结果，那些是**整批**
     准备的（路由按元素计费，必须批量），节点里拿不到也不该拿。"""
+
+    breaches: list[ConstraintBreach]
+    """调研之后复核出的硬约束违反项。**非空 ⇒ 不再进 Valuation**。
+
+    放进 state 而不是直接标终态：路由决策要读它，而路由是图的事；
+    同时它要进 candidate_state.detail，让「为什么没给它评分」可查。"""
 
     research_rounds: int
     """§3.4：Valuation → Research 回调每候选最多一次。router D 读它。"""

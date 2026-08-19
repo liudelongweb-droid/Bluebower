@@ -1,0 +1,460 @@
+<title>十六分钟演示脚本</title>
+
+<style>
+  /* 沿用 apps/web/src/index.css 的 token —— 演示的就是那个看板 */
+  :root {
+    --ink: #1d1d1f; --ink-soft: #6e6e73; --canvas: #fbfbfd; --surface: #ffffff;
+    --hairline: #d2d2d7; --accent: #0071e3;
+    --live: #0f7b62; --idle: #9a6410; --stop: #b3261e;
+    --shadow: 0 1px 2px rgba(0,0,0,.04), 0 10px 34px -18px rgba(0,0,0,.18);
+    --radius: 18px; --ease: cubic-bezier(0.32, 0.72, 0, 1);
+    --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", ui-sans-serif, system-ui, sans-serif;
+    --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, Menlo, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --ink: #f5f5f7; --ink-soft: #98989d; --canvas: #0b0b0d; --surface: #151517;
+      --hairline: #2c2c30; --accent: #2f97ff; --live: #35b39a; --idle: #d59a3c; --stop: #ef7a72;
+      --shadow: 0 1px 2px rgba(0,0,0,.5), 0 12px 40px -20px rgba(0,0,0,.8);
+    }
+  }
+  :root[data-theme="dark"] {
+    --ink: #f5f5f7; --ink-soft: #98989d; --canvas: #0b0b0d; --surface: #151517;
+    --hairline: #2c2c30; --accent: #2f97ff; --live: #35b39a; --idle: #d59a3c; --stop: #ef7a72;
+    --shadow: 0 1px 2px rgba(0,0,0,.5), 0 12px 40px -20px rgba(0,0,0,.8);
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--canvas); color: var(--ink);
+    font-family: var(--font-sans); font-size: 16px; line-height: 1.6;
+    -webkit-font-smoothing: antialiased; font-variant-numeric: tabular-nums;
+  }
+  .wrap { max-width: 1060px; margin: 0 auto; padding: 64px 28px 96px; display: flex; flex-direction: column; gap: 56px; }
+  header { display: flex; flex-direction: column; gap: 18px; }
+  .eyebrow { font-family: var(--font-mono); font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: var(--ink-soft); }
+  h1 { margin: 0; font-size: clamp(30px, 4.6vw, 46px); line-height: 1.06; letter-spacing: -.024em; font-weight: 600; text-wrap: balance; }
+  .lede { margin: 0; max-width: 66ch; font-size: 17px; color: var(--ink-soft); }
+  section { display: flex; flex-direction: column; gap: 20px; }
+  h2 { margin: 0; font-size: 12px; font-family: var(--font-mono); letter-spacing: .14em; text-transform: uppercase; color: var(--accent); font-weight: 500; }
+  h3 { margin: 0; font-size: 24px; letter-spacing: -.018em; font-weight: 600; text-wrap: balance; }
+  p { margin: 0; max-width: 68ch; }
+  .muted { color: var(--ink-soft); font-size: 14.5px; }
+  code { font-family: var(--font-mono); font-size: .875em; background: color-mix(in srgb, var(--ink) 6%, transparent); padding: .1em .36em; border-radius: 5px; }
+  pre { margin: 0; overflow-x: auto; border-radius: 12px; background: #101014; color: #e6e6ea; padding: 14px 16px; font-family: var(--font-mono); font-size: 12.5px; line-height: 1.65; }
+  pre .c { color: #7c7c8a; }
+  pre .g { color: #6fd3a8; }
+
+  figure { margin: 0; border: 1px solid var(--hairline); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow); overflow: hidden; }
+  .scroll { overflow-x: auto; padding: 22px; }
+  figure svg { display: block; width: 100%; min-width: 720px; height: auto; }
+  figcaption { border-top: 1px solid var(--hairline); padding: 13px 20px; font-size: 13px; color: var(--ink-soft); background: color-mix(in srgb, var(--ink) 3%, transparent); }
+  svg text { font-family: var(--font-sans); fill: var(--ink); }
+  svg .mono { font-family: var(--font-mono); }
+  svg .soft { fill: var(--ink-soft); }
+  svg .box { fill: var(--surface); stroke: var(--ink); stroke-width: 1.2; }
+  svg .box.ghost { stroke: var(--ink-soft); stroke-dasharray: 5 4; stroke-width: 1; }
+  svg .store { fill: color-mix(in srgb, var(--accent) 7%, var(--surface)); stroke: var(--accent); stroke-width: 1.2; }
+  svg .band { fill: color-mix(in srgb, var(--ink) 3.5%, transparent); stroke: none; }
+  svg .star { fill: color-mix(in srgb, var(--accent) 12%, transparent); stroke: var(--accent); stroke-width: 1.5; }
+  svg .flow { stroke: var(--ink); stroke-width: 1.3; fill: none; }
+  svg .flow.dead { stroke: var(--ink-soft); stroke-dasharray: 5 4; stroke-width: 1.1; }
+  svg .flow.accent { stroke: var(--accent); stroke-width: 1.7; }
+  svg .tip { fill: var(--ink); } svg .tip.soft { fill: var(--ink-soft); } svg .tip.accent { fill: var(--accent); }
+
+  /* 演示步骤：编号在这里是**真的顺序信息** */
+  ol.steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 14px; counter-reset: step; }
+  ol.steps > li {
+    counter-increment: step; position: relative; display: grid;
+    grid-template-columns: 46px 1fr auto; gap: 4px 16px; align-items: start;
+    border: 1px solid var(--hairline); border-radius: 14px; background: var(--surface); padding: 16px 18px;
+  }
+  ol.steps > li::before {
+    content: counter(step); grid-row: span 3;
+    font-family: var(--font-mono); font-size: 13px; color: var(--accent);
+    border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent); border-radius: 9px;
+    width: 30px; height: 30px; display: grid; place-items: center;
+  }
+  ol.steps h4 { margin: 0; font-size: 16px; font-weight: 600; letter-spacing: -.01em; }
+  ol.steps .mins { font-family: var(--font-mono); font-size: 11.5px; color: var(--ink-soft); white-space: nowrap; }
+  ol.steps p { grid-column: 2 / -1; font-size: 14px; }
+  ol.steps .say { grid-column: 2 / -1; border-left: 2px solid var(--accent); padding-left: 14px; font-size: 14px; color: var(--ink-soft); }
+  ol.steps pre { grid-column: 2 / -1; }
+
+  .tablewrap { overflow-x: auto; border: 1px solid var(--hairline); border-radius: var(--radius); background: var(--surface); }
+  table { border-collapse: collapse; width: 100%; min-width: 600px; font-size: 14px; }
+  th, td { text-align: left; padding: 12px 18px; border-bottom: 1px solid var(--hairline); vertical-align: top; }
+  th { font-family: var(--font-mono); font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--ink-soft); font-weight: 500; }
+  tbody tr:last-child td { border-bottom: none; }
+  td .why { display: block; color: var(--ink-soft); font-size: 13px; margin-top: 3px; }
+  .no { color: var(--stop); font-weight: 600; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+  .card { border: 1px solid var(--hairline); border-radius: 14px; background: var(--surface); padding: 16px 18px; display: flex; flex-direction: column; gap: 7px; }
+  .card h4 { margin: 0; font-size: 14.5px; font-weight: 600; }
+  .card p { font-size: 13.5px; color: var(--ink-soft); }
+  footer { border-top: 1px solid var(--hairline); padding-top: 22px; color: var(--ink-soft); font-size: 13px; }
+  @media (prefers-reduced-motion: no-preference) {
+    .wrap > * { animation: rise .7s var(--ease) both; }
+    .wrap > *:nth-child(2) { animation-delay: .06s; }
+    .wrap > *:nth-child(3) { animation-delay: .12s; }
+  }
+  @keyframes rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+</style>
+
+<div class="wrap">
+  <header>
+    <span class="eyebrow">BlueBower · 2026-08-19 · 演示脚本 + 当前架构</span>
+    <h1>十六分钟演示脚本</h1>
+    <p class="lede">
+      按这个顺序讲，最强的证据在第 3、4 步和第 6 步，而不是在指标上 ——
+      指标现在只有 4 条标注，谁看都知道不能读。真正能打的是
+      <strong>「同一条流水线，深度自己变」</strong>、<strong>「查出来的事实能改变路径」</strong>
+      和<strong>「解析器自己修好了自己」</strong>，三者都能在界面上当场看到。
+    </p>
+  </header>
+
+  <!-- ═══════════ 架构 ═══════════ -->
+  <section>
+    <h2>先看整体</h2>
+    <h3>当前架构</h3>
+
+    <figure>
+      <div class="scroll">
+        <svg viewBox="0 0 900 420" role="img"
+             aria-label="当前架构：三个数据源经 collector 落 Postgres，worker 按失效查询取候选跑五节点图，结果供看板、摘要与三个 meta agent 使用">
+          <defs>
+            <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><polygon class="tip" points="0,1 9,5 0,9"/></marker>
+            <marker id="as" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><polygon class="tip soft" points="0,1 9,5 0,9"/></marker>
+            <marker id="aa" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><polygon class="tip accent" points="0,1 9,5 0,9"/></marker>
+          </defs>
+
+          <!-- 源 -->
+          <text class="mono soft" x="16" y="24" font-size="10" letter-spacing="1.2">数据源</text>
+          <rect class="box" x="16" y="32" width="176" height="40" rx="9"/>
+          <text x="30" y="50" font-size="11.5">REA 页面（人工另存）</text>
+          <text class="soft" x="30" y="64" font-size="10">解析 + 归一化补空（Haiku）</text>
+
+          <rect class="box" x="16" y="80" width="176" height="40" rx="9"/>
+          <text x="30" y="98" font-size="11.5">维州政府季度中位价</text>
+          <text class="soft" x="30" y="112" font-size="10">772 suburb × 5 季度</text>
+
+          <rect class="box" x="16" y="128" width="176" height="40" rx="9"/>
+          <text x="30" y="146" font-size="11.5">Vicmap 地籍 · 学区</text>
+          <text class="soft" x="30" y="160" font-size="10">土地面积 / 学区判定</text>
+
+          <rect class="box ghost" x="16" y="176" width="176" height="34" rx="9"/>
+          <text class="soft" x="30" y="197" font-size="11">Domain AVM —— 未接入</text>
+
+          <line class="flow" x1="192" y1="52" x2="228" y2="96" marker-end="url(#a)"/>
+          <line class="flow" x1="192" y1="100" x2="228" y2="104" marker-end="url(#a)"/>
+          <line class="flow" x1="192" y1="148" x2="228" y2="112" marker-end="url(#a)"/>
+          <line class="flow dead" x1="192" y1="193" x2="228" y2="122" marker-end="url(#as)"/>
+
+          <!-- 库 -->
+          <rect class="store" x="230" y="80" width="150" height="60" rx="10"/>
+          <text class="mono" x="246" y="104" font-size="11.5">Postgres + pgvector</text>
+          <text class="soft" x="246" y="122" font-size="10">领域表 · 队列 · trace · 标签</text>
+
+          <!-- 失效查询 -->
+          <line class="flow" x1="380" y1="110" x2="416" y2="110" marker-end="url(#a)"/>
+          <rect class="box" x="418" y="86" width="140" height="48" rx="10"/>
+          <text class="mono" x="432" y="106" font-size="11">find_stale</text>
+          <text class="soft" x="432" y="122" font-size="10">失效是状态，不是事件</text>
+
+          <line class="flow" x1="558" y1="110" x2="594" y2="110" marker-end="url(#a)"/>
+
+          <!-- worker 带 -->
+          <rect class="band" x="596" y="60" width="288" height="128" rx="14"/>
+          <text class="mono soft" x="612" y="80" font-size="10" letter-spacing="1.2">WORKER · LANGGRAPH · 可恢复</text>
+          <rect class="box" x="612" y="90" width="118" height="34" rx="8"/>
+          <text class="mono" x="624" y="111" font-size="10">divergence</text>
+          <rect class="box" x="746" y="90" width="118" height="34" rx="8"/>
+          <text class="mono" x="758" y="111" font-size="10">triage</text>
+          <rect class="box" x="612" y="136" width="118" height="34" rx="8"/>
+          <text class="mono" x="624" y="157" font-size="10">research</text>
+          <rect class="star" x="746" y="136" width="118" height="34" rx="8"/>
+          <text class="mono" x="758" y="157" font-size="10">valuation</text>
+          <line class="flow" x1="730" y1="107" x2="744" y2="107" marker-end="url(#a)"/>
+          <path class="flow" d="M 805 124 L 805 132" marker-end="url(#a)"/>
+          <path class="flow accent" d="M 746 153 L 732 153" marker-end="url(#aa)"/>
+          <text class="soft mono" x="600" y="182" font-size="9.5">五个条件路由 · 预算熔断在代码里 · research 后加一道约束复核</text>
+
+          <!-- 回库 -->
+          <path class="flow" d="M 740 188 L 740 208 L 305 208 L 305 142" marker-end="url(#a)"/>
+          <text class="soft mono" x="430" y="204" font-size="9.5">分数 · 判定 · span 全部落回同一个库</text>
+
+          <!-- 消费者 -->
+          <text class="mono soft" x="16" y="250" font-size="10" letter-spacing="1.2">消费者</text>
+          <line class="flow" x1="270" y1="140" x2="150" y2="258" marker-end="url(#a)"/>
+          <rect class="box" x="16" y="262" width="200" height="54" rx="10"/>
+          <text x="30" y="282" font-size="12">看板（React）</text>
+          <text class="soft" x="30" y="298" font-size="10">分数 · 理由 · 三源价格 · 标注</text>
+          <text class="soft" x="30" y="311" font-size="10">进度弹窗 · Keep/Pass 反馈</text>
+
+          <line class="flow" x1="330" y1="140" x2="330" y2="258" marker-end="url(#a)"/>
+          <rect class="box" x="236" y="262" width="196" height="54" rx="10"/>
+          <text x="250" y="282" font-size="12">摘要组装（bower）</text>
+          <text class="soft" x="250" y="298" font-size="10">分区 · 紧迫度 · 7 天去重</text>
+          <text class="soft" x="250" y="311" font-size="10">HTML 已渲染，投递未做</text>
+
+          <line class="flow" x1="400" y1="140" x2="530" y2="258" marker-end="url(#a)"/>
+          <rect class="box" x="452" y="262" width="196" height="54" rx="10"/>
+          <text x="466" y="282" font-size="12">eval：指标 + 回归门禁</text>
+          <text class="soft" x="466" y="298" font-size="10">golden set 4 条（真相来自你）</text>
+          <text class="soft" x="466" y="311" font-size="10">掉超阈值 → exit 1</text>
+
+          <line class="flow" x1="700" y1="188" x2="760" y2="258" marker-end="url(#a)"/>
+          <rect class="box" x="668" y="262" width="216" height="54" rx="10"/>
+          <text x="682" y="282" font-size="12">三个 meta agent</text>
+          <text class="soft" x="682" y="298" font-size="10">schema 自愈 · 质量诊断 · 成本审查</text>
+          <text class="soft" x="682" y="311" font-size="10">只产出提案，不落地</text>
+
+          <!-- 出口 -->
+          <path class="flow dead" d="M 334 316 L 334 344" marker-end="url(#as)"/>
+          <rect class="box ghost" x="236" y="346" width="196" height="34" rx="9"/>
+          <text class="soft" x="250" y="367" font-size="11">ACS 邮件投递 —— 未做</text>
+
+          <path class="flow accent" d="M 776 316 L 776 344" marker-end="url(#aa)"/>
+          <rect class="box" x="668" y="346" width="216" height="34" rx="9"/>
+          <text x="682" y="367" font-size="11">提案文件 → 人读 → PR</text>
+
+          <text class="soft mono" x="16" y="372" font-size="9.5">实线 = 今天真的会走</text>
+          <text class="soft mono" x="16" y="388" font-size="9.5">虚线 = 设计里有、现在不走</text>
+        </svg>
+      </div>
+      <figcaption>
+        一句话概括：<strong>所有东西都落回同一个 Postgres</strong>，看板、摘要、评估、三个 meta agent 都是它的读者。
+        蓝色那条是 Valuation 回头找 Research 的回环 —— 演示第 3 步要讲的就是它。
+      </figcaption>
+    </figure>
+
+    <div class="cards">
+      <div class="card">
+        <h4>大部分是确定性代码</h4>
+        <p>硬过滤、价格对账、准则打分、预算熔断、指标计算，全部零模型调用。模型只在两处做判断：triage 与 valuation；只有两处是真 agent：research 与 schema 自愈。</p>
+      </div>
+      <div class="card">
+        <h4>失效是状态，不是事件</h4>
+        <p>一条 SQL 查「谁的分数过期了」，顺带推导出哪些阶段能复用。崩了、重跑、跑两次都无所谓 —— 事件驱动丢一条消息，那套房就永久停在旧分数上。</p>
+      </div>
+      <div class="card">
+        <h4>agent 不能改生产</h4>
+        <p>自愈写解析器、质量诊断提 prompt 改法、成本审查提路由变更 —— 三者的出口都是一份提案文件，落地必须走 PR。</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ═══════════ 演示前 ═══════════ -->
+  <section>
+    <h2>演示前十分钟</h2>
+    <h3>检查清单</h3>
+    <pre><span class="c"># 1. 数据库通不通（出口 IP 变了会被 Azure 防火墙挡住，这是最常见的翻车点）</span>
+Test-NetConnection bluebower.postgres.database.azure.com -Port 5432
+
+<span class="c"># 2. 三个进程，各一个终端</span>
+uv run uvicorn bluebower_api.main:app --port 8000
+cd apps/web ; npm run dev
+uv run bluebower-worker          <span class="c"># 演示中要它在跑，否则队列没人取</span>
+
+<span class="c"># 3. 预留一条没重评过的房源给第 4 步用；确认队列是空的</span>
+curl http://localhost:8000/api/runs/queue
+
+<span class="c"># 4. 把这两份东西提前打开在编辑器里</span>
+var/repair-proposals/*.py        <span class="c"># 自愈 agent 写的解析器</span>
+var/quality-reviews/*.md         <span class="c"># 质量 agent 的拒答记录</span></pre>
+    <p class="muted">
+      ⚠️ 一次重评约 <strong>$0.09</strong>、40 秒。演示里最多点两次，别现场跑全量。
+    </p>
+  </section>
+
+  <!-- ═══════════ 脚本 ═══════════ -->
+  <section>
+    <h2>正式流程</h2>
+    <h3>八步，十六分钟</h3>
+
+    <ol class="steps">
+      <li>
+        <h4>问题是什么</h4><span class="mins">60 秒</span>
+        <p>打开看板，展开任意一张卡片，滚到「三源价格对比」那条数轴。</p>
+        <p class="say">
+          「一个房源有三个价格信号：中介的要价、算法估值、政府公布的实际成交中位价。
+          它们经常互相矛盾 —— 而<strong>矛盾本身就是信号</strong>。这个系统自动去查矛盾从哪来。」
+        </p>
+      </li>
+
+      <li>
+        <h4>分数不是模型拍的</h4><span class="mins">2 分钟</span>
+        <p>展开同一张卡的「准则拆解」，指着每条准则的权重、判定和证据句。</p>
+        <p class="say">
+          「fit 分是<strong>代码</strong>按你的准则加权算出来的，模型只负责判断『这条准则满不满足』并给出证据。
+          判不了的准则退出加权分母，而不是记 0 分 —— 记 0 会让文案写得简略的房源被系统性低估。」
+        </p>
+      </li>
+
+      <li>
+        <h4>同一条流水线，深度自己变 ★</h4><span class="mins">3 分钟</span>
+        <p>展开两张不同的卡片，各点一次 <code>Show progress</code>，对比节点条。</p>
+        <pre>52 Kawarren St   <span class="c">(divergence) (triage)</span> research <span class="g">valuation ×2</span> persist
+                 criteria_change —— 准则变了、房源事实没变，复用 divergence 与 research
+
+27 Rob Roy Rd    divergence triage <span class="c">(research)</span> valuation persist
+                 forced —— 你显式要求重评，什么都不复用</pre>
+        <p class="say">
+          「虚线框是这一轮<strong>没跑</strong>的节点。左边这轮跳过了两个 —— 因为准则变了但房子没变，
+          divergence 是纯算术、research 是客观事实，都能复用。<strong>而那个 ×2 是 Valuation 自己说
+          『证据不够，给我补一次调研』，拿到之后重新评分</strong> —— 这是 agent 之间的协作，
+          有上限守着，每个候选最多一次。<br>
+          两轮成本差一倍：$0.16 对 $0.09。」
+        </p>
+      </li>
+
+      <li>
+        <h4>查出来的事实能改变路径 ★</h4><span class="mins">2 分钟</span>
+        <p>同一个弹窗里指着 <code>llm.constraint_check</code> 那一行讲。</p>
+        <p class="say">
+          「调研查出红旗之后，一次 <strong>$0.0024</strong> 的 Haiku 复核会问：这些事实
+          有没有踩到买家<strong>自己写下的</strong>红线？踩了就<strong>直接不评分</strong> ——
+          省下后面那次 $0.113 的 Opus，差 47 倍。<br>
+          而模型只能<strong>指认</strong>不能<strong>发明</strong>：约束必须逐字是用户写的那条，
+          证据必须逐字出现在调研报告里，两条都在代码里核对。误报的代价不对称 ——
+          错报一条会让房源根本不进评分，所以宁可漏报。」
+        </p>
+        <p class="muted">
+          实测（2026-08-19）：两套房源里一套触发了调研 → 复核 → 无违反 → 照常评分。
+          另一套 triage 判不需要调研，复核<strong>根本没被调用</strong> —— 没有新事实就没有可复核的。
+        </p>
+      </li>
+
+      <li>
+        <h4>现场跑一次</h4><span class="mins">3 分钟</span>
+        <p>在预留的那张卡上点 <code>Re-score</code>，弹窗留着，边等边讲。</p>
+        <p class="say">
+          「点下去只是<strong>入队</strong>。worker 是唯一执行入口 —— 定时触发、界面触发、增量触发全走同一条队列，
+          这样『谁在跑我的东西』只有一个答案。」<br>
+          等 span 逐条出现：divergence → triage → valuation → persist，成本实时累加。
+        </p>
+        <p class="muted">
+          ⚠️ 讲清楚这个弹窗是<strong>轮询数据库</strong>，不是 WebSocket：span 落在 Postgres 里，
+          因为预算熔断要在控制路径上读它。实时推送那条走 Redis，本地没开。
+        </p>
+      </li>
+
+      <li>
+        <h4>解析器自己修好了自己 ★</h4><span class="mins">3 分钟</span>
+        <pre>uv run python scripts/repair_vpsr.py --golden</pre>
+        <p>约 130 秒。跑的同时把提案文件调出来讲，或者直接讲预跑的那份。</p>
+        <p class="say">
+          「政府数据每季度发一次 Excel，列的布局会漂。解析器失败时，一个 agent 去读新文件的结构、
+          改解析逻辑、<strong>拿三个历史 fixture 验证自己没弄坏旧格式</strong>，然后开 PR。它不写生产代码。」<br>
+          然后指着模型自己写的那句话：<em>「我先试了子串匹配，结果被标题行里的 Locality 骗了，所以改成归一化后精确匹配」</em>
+          —— 「那个陷阱是我故意埋在样本标题里的，它自己撞上、自己绕开。」
+        </p>
+      </li>
+
+      <li>
+        <h4>钱花在哪，谁管着</h4><span class="mins">2 分钟</span>
+        <pre>uv run python scripts/cost_review.py --dry --days 90</pre>
+        <pre>llm.valuation        24 次   $1.90   65% 的花费   缓存命中 38%
+llm.research         13 次   $0.97                缓存命中 12%
+llm.triage           23 次   $0.07
+llm.constraint_check  1 次   $0.0024              <span class="c">← 挡在 Opus 前面的那一次</span>
+TOTAL                61 次   $2.95</pre>
+        <p class="say">
+          「每一次模型调用都带成本落库，按节点可拆。<strong>预算熔断是代码</strong> ——
+          一个要靠模型判断『该不该停』的止损开关，在模型出问题时正好也停不下来。<br>
+          而降本这件事交给 agent：它读这张表提路由变更，但<strong>它改不了路由表</strong>，只能开 PR。」
+        </p>
+      </li>
+
+      <li>
+        <h4>最反直觉的一步：它拒绝给你好看的数字 ★</h4><span class="mins">2 分钟</span>
+        <pre>uv run python -m eval.gate     <span class="c"># exit 1</span>
+spearman_value: 0.6325 -> -0.2582 (down 0.8907)</pre>
+        <p class="say">
+          「门禁真的会红。但这条『回归』查下去是：旧的 +0.63 本来就是假的 ——
+          一条占位分数恰好把最差的房源排在了最后。<br>
+          而且 golden set 只有 4 条，<strong>质量诊断 agent 在样本 &lt; 10 时根本不调模型</strong>，
+          直接返回『数据不够』。让模型解释 4 个点上的秩相关，它一定能编出一段听起来很有道理的因果 ——
+          那段话会进 PR 描述，然后引出一次对噪音的 prompt 修改。」
+        </p>
+      </li>
+    </ol>
+  </section>
+
+  <!-- ═══════════ 不要演示 ═══════════ -->
+  <section>
+    <h2>别碰这些</h2>
+    <h3>会当场露怯的地方</h3>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>别做</th><th>会发生什么</th><th>被问到就这么说</th></tr></thead>
+        <tbody>
+          <tr>
+            <td class="no">点 Run now</td>
+            <td>返回 <code>0 queued</code> —— 它只入队从没评过分的房源</td>
+            <td>「重评走卡片上那个按钮，这个是给新采集的房源用的」</td>
+          </tr>
+          <tr>
+            <td class="no">Runs 页的 Live progress</td>
+            <td>永远空 —— SSE 要 Redis，本地没开</td>
+            <td>「实时推送走 Redis，生产用；本地看卡片上那个轮询弹窗」</td>
+          </tr>
+          <tr>
+            <td class="no">消融表 / README 指标表</td>
+            <td>是空的</td>
+            <td>「开关已经是真的，跑一轮就有数 —— 但 4 条房源的对照没有意义，我在等数据」</td>
+          </tr>
+          <tr>
+            <td class="no">户型图</td>
+            <td>6 套全是 0（照片正常）</td>
+            <td>「键路径大概错了，缺一页存档页去定位」—— 老实说，比被追问强</td>
+          </tr>
+          <tr>
+            <td class="no">邮件</td>
+            <td>摘要能渲染，发不出去</td>
+            <td>「投递要开 ACS、配域名、处理投递率，是运维不是设计，先做能验证的那半」</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- ═══════════ 会被问到 ═══════════ -->
+  <section>
+    <h2>大概率会被问</h2>
+    <h3>准备好的答案</h3>
+    <div class="cards">
+      <div class="card">
+        <h4>「哪里是 agent，哪里只是 prompt？」</h4>
+        <p>两处是真 agent：Research（终止条件归模型 —— 干净的房源两次工具调用，异常的十几次）和 schema 自愈。其余是结构化调用或纯代码。这条界线是刻意画的：把 LLM 用在算术上是成本和可靠性负担。</p>
+      </div>
+      <div class="card">
+        <h4>「怎么知道它没变差？」</h4>
+        <p>golden set + 回归门禁，掉超阈值 exit 1，今天刚红过一次。两条标签源：我打的 1–10 分（fit），和房子最终成交价（value）—— 后者是市场给的，不是我给的。</p>
+      </div>
+      <div class="card">
+        <h4>「为什么不用 LangChain / 现成 agent 平台？」</h4>
+        <p>编排、评估、trace 这三件事本身就是要展示的工程。LangGraph 只用它的状态机与 checkpoint，模型调用直接打 API —— 这样成本和轨迹是可读的。</p>
+      </div>
+      <div class="card">
+        <h4>「数据从哪来，合规吗？」</h4>
+        <p>政府开放数据 + Domain 官方 API。REA 明确不爬：ToS 禁止、有 Kasada、且他们告过爬虫。人在浏览器里另存的页面从本地解析 —— 这是设计约束，不是事后补的。</p>
+      </div>
+      <div class="card">
+        <h4>「跑一次多少钱？」</h4>
+        <p>单套房源全量约 $0.09，复用后更低。历史总花费 $2.67 / 55 次调用，valuation 占 65%。预算上限是代码里的硬熔断，超了转 DEFERRED 而不是丢工作。</p>
+      </div>
+      <div class="card">
+        <h4>「测试和 CI 呢？」</h4>
+        <p>277 个测试、pyright strict 零错误、前端 typecheck + build，全在 <code>azure-pipelines.yml</code> 里。<strong>老实说</strong>：ADO 上的 pipeline 还没建，所以目前只在本地跑过。</p>
+      </div>
+    </div>
+  </section>
+
+  <footer>
+    数字为 2026-08-19 从 <code>bluebower.postgres.database.azure.com</code> 查得：6 套房源、4 条标注、
+    61 次模型调用、$2.95、343 条 span、288 个测试、23 个 PR、8 轮运行。
+    第 3 步那两条时间线来自库里真实的两轮运行（<code>criteria_change</code> 与 <code>forced</code>），
+    第 4 步的复核数字来自 2026-08-19 那一轮，都不是构造的示例。
+    演示前请重跑一遍检查清单 —— 尤其是数据库连通性。
+</footer>
+</div>

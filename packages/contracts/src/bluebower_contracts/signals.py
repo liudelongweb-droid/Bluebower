@@ -71,6 +71,18 @@ class TerminalState(StrEnum):
 
     SCORED = "SCORED"
     SKIPPED_HARD_FILTER = "SKIPPED_HARD_FILTER"
+    """A 阶段前置 pass 淘汰 —— **只看库里已有的字段**，零模型成本。"""
+    DISQUALIFIED_BY_RESEARCH = "DISQUALIFIED_BY_RESEARCH"
+    """调研**查出来**的事实违反了硬约束，于是不再评分。
+
+    与 `SKIPPED_HARD_FILTER` 是两回事，分开是刻意的：前者是「一开始就知道不合格」
+    （预算、房数、面积这些库里有的字段），后者是「查了才知道」（临主干道、
+    遗产叠加层、洪水区）。合并成一个状态会让「调研到底带来了什么」无法回答 ——
+    而那恰恰是这套系统里最贵的一步要证明的东西。
+
+    ⚠️ 到这一步 research 已经花过钱了，所以**调研结果照常入库**：它对下一版偏好
+    仍然可复用（§5.1.4），只是这一版不给它评分。省下的是后面那次 Valuation。
+    """
     SCORED_DEGRADED = "SCORED_DEGRADED"
     FAILED = "FAILED"
     DEFERRED_BUDGET = "DEFERRED_BUDGET"

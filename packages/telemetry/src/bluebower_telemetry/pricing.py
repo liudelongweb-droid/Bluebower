@@ -89,6 +89,10 @@ ROUTES: Final[dict[str, ModelRoute]] = {
     "acquisition_normalize": ModelRoute(MODEL_HAIKU, None, 8_000),
     "acquisition_repair": ModelRoute(MODEL_SONNET, "medium", 32_000),
     "triage": ModelRoute(MODEL_HAIKU, None, 2_000),
+    # 调研之后的硬约束复核。Haiku + 极小 max_tokens：它只回答「这段调研里有没有
+    # 踩到这几条红线」，而它挡在 Valuation（Opus，$0.078/次）前面 —— 一次拦截
+    # 省下的钱是这次调用的一百倍以上。
+    "constraint_check": ModelRoute(MODEL_HAIKU, None, 1_500),
     # 自由输入 → 结构化准则（§5.1.1 的 CriterionProposal）。**唯一一条由用户
     # 直接触发的模型调用**，不属于任何一次 run —— 用户在输入框前等着，所以
     # max_tokens 压到 8k：一个 proposal 而已，给多了只会让思考更久。

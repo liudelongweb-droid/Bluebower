@@ -92,6 +92,35 @@ class ListingGapFill(BaseModel):
     而一个编出来的 500 会安静地进到分数里。"""
 
 
+class ConstraintBreach(BaseModel):
+    """调研查出的事实违反了用户写下的某一条硬约束。§3.1.2 / §5.1.2。
+
+    **两个字段都会被代码核对，模型说了不算：**
+
+      `constraint`  必须逐字是用户 `negative_constraints` 里的某一条 —— 模型不能
+                    发明一条约束，再宣布它被违反了。
+      `evidence`    必须逐字出现在调研报告里 —— 这是「查出来的」与「推测的」之间
+                    唯一的区别，而两者的输出长得一模一样。
+    """
+
+    constraint: str
+    evidence: str
+    """调研报告里证明它被违反的那句话，逐字照抄。"""
+
+
+class ConstraintCheck(BaseModel):
+    """调研之后的复核：查出来的事实里，有没有踩到用户明说的红线。
+
+    **空列表是最常见也最正常的结果。** 这一步存在的意义不是「找茬」，而是让
+    「查出来不合格」有一条出路 —— 在此之前，一套被证实临主干道的房子照样会走完
+    最贵的 Valuation，然后带着一个略低的分数出现在看板上。
+    """
+
+    breaches: list[ConstraintBreach] = Field(default_factory=list)
+    note: str | None = None
+    """没有违反、但读的人应当知道的事。不影响路由。"""
+
+
 class MetricDelta(BaseModel):
     """两次 eval 之间某个指标的变化。**代码算，模型只解释**。"""
 

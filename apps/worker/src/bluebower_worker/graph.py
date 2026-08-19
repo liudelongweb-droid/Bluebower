@@ -1,11 +1,12 @@
 """内层 LangGraph。design.md §3.1.4。
 
-  节点   divergence · triage · research · valuation · persist
+  节点   divergence · triage · research · constraints · valuation · persist
 
   边     START      ─⟨A⟩→ divergence | valuation     A: 按 ReusePlan 选入口
          divergence ─⟨B⟩→ triage | valuation         B: reuse_research 决定是否跳过调研
          triage     ─⟨C⟩→ research | valuation       C: needs_research 决定
-         research   ────→ valuation
+         research   ────→ constraints                 复核调研查出的事实
+         constraints─⟨E⟩→ valuation | persist         E: 违反硬约束则不再评分
          valuation  ─⟨D⟩→ research | persist         D: 回调，每候选最多一次（§3.4）
          persist    ────→ END                        唯一提交点
 
@@ -27,6 +28,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from bluebower_contracts import (
     Ablation,
     CandidateState,
+    ConstraintCheck,
     CriterionSet,
     Lane,
     UserPreference,
@@ -35,6 +37,7 @@ from bluebower_contracts import (
     require_triage,
 )
 from bluebower_curator import (
+    check_constraints,
     divergence_node,
     persist_node,
     research_node,
@@ -95,6 +98,21 @@ def route_after_valuation(state: CandidateState) -> Literal["research", "persist
     return "persist"
 
 
+def route_after_constraints(state: CandidateState) -> Literal["valuation", "persist"]:
+    """router E —— **业务级重路由**：调研查出的事实能改变路径，不只是改变分数。
+
+    在此之前，一套被证实「临主干道」（而用户明写着不要）的房源，仍然会走完
+    Valuation（Opus，$0.078），带着一个略低的分数出现在看板上。红旗只是拼进
+    prompt 的一段文本，不是一个决策。
+
+    ⚠️ 这条边与 A 阶段硬过滤的区别是**信息来源**，不是判据：那一步看库里已有的
+    字段，这一步看刚刚查出来的事实。两者的终态因此分开
+    （`SKIPPED_HARD_FILTER` / `DISQUALIFIED_BY_RESEARCH`）——  合并之后
+    「调研到底带来了什么」就无法回答。
+    """
+    return "persist" if state.get("breaches") else "valuation"
+
+
 # ══════════════════════════════════════════════════════════ 装配
 def build_graph(
     *,
@@ -152,6 +170,18 @@ def build_graph(
             criteria=criteria,
         ),
     )
+
+    async def _constraints(state: CandidateState) -> CandidateState:
+        """调研之后的硬约束复核。没有约束或调研为空时不调模型（见 check_constraints）。"""
+        research = state.get("research")
+        check = (
+            await check_constraints(research, preference, client=client)
+            if research is not None
+            else ConstraintCheck()
+        )
+        return {"breaches": check.breaches}  # type: ignore[return-value]
+
+    g.add_node("constraints", _constraints)
     g.add_node("persist", _persist)
 
     g.add_conditional_edges(START, route_entry, ["divergence", "valuation"])
@@ -161,7 +191,8 @@ def build_graph(
         functools.partial(route_after_triage, ablation=ablation),
         ["research", "valuation"],
     )
-    g.add_edge("research", "valuation")
+    g.add_edge("research", "constraints")
+    g.add_conditional_edges("constraints", route_after_constraints, ["valuation", "persist"])
     g.add_conditional_edges("valuation", route_after_valuation, ["research", "persist"])
     g.add_edge("persist", END)
 

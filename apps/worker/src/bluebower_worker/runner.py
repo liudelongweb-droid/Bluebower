@@ -56,6 +56,9 @@ class RunReport:
     scored: int = 0
     degraded: int = 0
     skipped_hard_filter: int = 0
+    disqualified: int = 0
+    """调研查出事实后被判不合格。**不是失败** —— 系统正常工作的结果之一，
+    而且它省下了一次 Valuation。混进 failed 会让「有多少真出错了」不可读。"""
     failed: int = 0
     deferred_budget: int = 0
     cost_usd: float = 0.0
@@ -67,6 +70,7 @@ class RunReport:
             self.scored
             + self.degraded
             + self.skipped_hard_filter
+            + self.disqualified
             + self.failed
             + self.deferred_budget
         )
@@ -177,6 +181,8 @@ class Orchestrator:
                         report.scored += 1
                     case TerminalState.SCORED_DEGRADED:
                         report.degraded += 1
+                    case TerminalState.DISQUALIFIED_BY_RESEARCH:
+                        report.disqualified += 1
                     case _:
                         report.failed += 1
         finally:
@@ -185,11 +191,13 @@ class Orchestrator:
         await self._spans.flush()
         report.cost_usd = await self._repo.run_cost(run_id)
         log.info(
-            "run %s finished: scored=%d degraded=%d skipped=%d failed=%d deferred=%d cost=$%.4f",
+            "run %s finished: scored=%d degraded=%d skipped=%d disqualified=%d "
+            "failed=%d deferred=%d cost=$%.4f",
             run_id,
             report.scored,
             report.degraded,
             report.skipped_hard_filter,
+            report.disqualified,
             report.failed,
             report.deferred_budget,
             report.cost_usd,

@@ -12,6 +12,8 @@
 from ._schema import SERIALIZED_DEFAULTS_REQUIRED
 from .ablation import Ablation, Variant, VariantNotImplementedError
 from .agents import (
+    ConstraintBreach,
+    ConstraintCheck,
     CostFinding,
     CostReview,
     FieldFill,
@@ -109,6 +111,8 @@ __all__ = [
     "Ablation",
     "CandidateInput",
     "CandidateState",
+    "ConstraintBreach",
+    "ConstraintCheck",
     "CostFinding",
     "CostReview",
     "Criterion",

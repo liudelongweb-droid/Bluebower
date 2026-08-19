@@ -123,13 +123,16 @@ graph TD;
 	triage(triage)
 	research(research)
 	valuation(valuation)
+	constraints(constraints)
 	persist(persist)
 	__end__([<p>__end__</p>]):::last
 	__start__ -.-> divergence;
 	__start__ -.-> valuation;
+	constraints -.-> persist;
+	constraints -.-> valuation;
 	divergence -.-> triage;
 	divergence -.-> valuation;
-	research --> valuation;
+	research --> constraints;
 	triage -.-> research;
 	triage -.-> valuation;
 	valuation -.-> persist;
@@ -140,13 +143,14 @@ graph TD;
 	classDef last fill:#bfb6fc
 ```
 
-**10 条边、4 个条件 router。** 三条值得单独指出：
+**12 条边、5 个条件 router。** 四条值得单独指出：
 
 | 边 | 含义 |
 |---|---|
 | `__start__ -.-> valuation` | **偏好或 rubric 变更时的存量重评入口** —— divergence 是纯算术且与二者无关，research 产出的是客观事实，两者都可复用，于是直接进评分。这条边是「存量重评从昂贵变为可接受」的全部原因 |
 | `divergence -.-> valuation` | **季度政府数据落地时的路径** —— 市场基线变了要重算 divergence，但房源事实未变，跳过 triage/research。**光有 `__start__` 的 router 覆盖不了这条**，所以 `divergence` 的出边也必须是条件边 |
 | `valuation -.-> research` | **agent 间协作的回环** —— Valuation 证据不足时主动请求补充调研。`research_rounds` 守着上限，每候选最多一次，否则「拿到调研仍不确定 → 再要一次」会成环 |
+| `constraints -.-> persist` | **业务级重路由** —— 调研**查出来**的事实违反了用户写下的硬约束，于是不再评分，直接进终态 `DISQUALIFIED_BY_RESEARCH`。与 A 阶段硬过滤的区别是信息来源：那一步看库里已有的字段，这一步看刚查出来的事实，所以终态也分开。它挡在 Valuation（Opus）前面，一次拦截省下的钱是那次 Haiku 复核的一百倍以上 |
 
 四种失效原因对应的实际路径：
 

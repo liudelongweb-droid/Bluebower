@@ -21,6 +21,8 @@ from bluebower_contracts import (
 from bluebower_memory import Repo
 from bluebower_telemetry import attributes, node_span, tracer
 
+from .constraints import breach_detail
+
 
 @node_span("persist")
 async def persist_node(
@@ -34,12 +36,36 @@ async def persist_node(
     lane: Lane = Lane.INCREMENTAL,
     criterion_set_version: int | None = None,
 ) -> CandidateState:
-    result = require_result(state)
     research = state.get("research")
 
-    # 调研独立存表就是为了跨轮复用（§5.1.4）—— 偏好/rubric 变更时只重跑 Valuation
+    # 调研独立存表就是为了跨轮复用（§5.1.4）—— 偏好/rubric 变更时只重跑 Valuation。
+    # ⚠️ **被判不合格的候选也要存**：那份调研已经花过钱，而下一版偏好里它可能
+    # 不再违反任何约束（用户删掉了那条红线），届时可以直接复用。
     if research is not None and research.findings:
         await repo.save_research(research, listing_snapshot_id=listing_snapshot_id)
+
+    # 调研查出的事实违反了硬约束 ⇒ 不评分，只留下终态与原因（§3.1.2）。
+    # 这一步必须在 `require_result` **之前**：这条路径上根本没有 ValuationResult，
+    # 那正是它省下 Opus 那次调用的方式。
+    breaches = state.get("breaches") or []
+    if breaches:
+        await repo.mark_state(
+            state["listing_id"],
+            TerminalState.DISQUALIFIED_BY_RESEARCH,
+            run_id=run_id,
+            preference_version=preference_version,
+            lane=lane,
+            detail=breach_detail(breaches),
+        )
+        # 这条 span 与正常路径同名同属性 —— `/api/runs` 是按它的 terminal_state
+        # 属性统计的，少了它这次拦截在运行汇总里会凭空消失。
+        span = tracer().start_span("persist.committed")
+        span.set_attribute(attributes.TERMINAL_STATE, TerminalState.DISQUALIFIED_BY_RESEARCH.value)
+        span.set_attribute(attributes.RESEARCH_ROUNDS, state.get("research_rounds", 0))
+        span.end()
+        return {}  # type: ignore[return-value]
+
+    result = require_result(state)
 
     # 完整判定集（确定性 + 模型的 semantic）覆盖写入。外层 dispatch 已经先存过
     # 一次确定性部分 —— 那一次是为了让模型调用失败的候选也留下痕迹；这一次才是
