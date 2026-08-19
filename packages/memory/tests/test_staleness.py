@@ -121,3 +121,22 @@ def test_defaults_debounce_the_slider_and_cap_the_backfill() -> None:
     assert cfg.debounce.total_seconds() >= 60
     assert cfg.score_ttl.days >= 7
     assert cfg.backfill_limit > 0
+
+
+def test_only_favourited_listings_are_candidates() -> None:
+    """候选集由**意图**定义，不由「在表里」定义。
+
+    §3.1 原本设想的采集是 collector 按搜索条件去拉房源 —— 系统决定什么进库，
+    于是"在 listing 表里"与"是候选"是同一件事。浏览器扩展把这个前提反过来了：
+    进库的是用户浏览过的一切，而扫一眼不等于想让它花钱跑一遍主流程。
+
+    实测一天的正常使用攒下 13 条候选，其中只有 1 条是真的收藏了的 —— 另外 12 条
+    会被照常评估，而且不报任何错。
+    """
+    assert "JOIN favorite fav ON fav.listing_id = l.id" in STALENESS_SQL
+
+
+def test_removed_favourites_are_excluded() -> None:
+    """取消收藏 = 「我不要这条了」。软删除保留了那一行（它是负向信号），
+    所以这里必须显式判 `active`，否则取消掉的会照样被重评。"""
+    assert "fav.status = 'active'" in STALENESS_SQL

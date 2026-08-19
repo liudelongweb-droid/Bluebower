@@ -21,11 +21,36 @@ const CHANNEL = "bluebower:payload";
 // REA 的收藏按钮。**认 aria-label，不认 class** —— 页面上那几个 class
 // （`iqdgrg` / `kypfbP`）是 styled-components 的构建哈希，每次发版都会变。
 // aria-label 是给读屏软件的语义，改它等于改无障碍行为。
-const SAVE_BUTTON = 'button[aria-label="Save property"], button[aria-label="Unsave property"]';
+//
+// ⚠️ **详情页与结果页的措辞不一样**，这是实测出来的：
+//
+//   详情页   未收藏 `Save property`   已收藏 `Unsave property`  （动词，"点它会取消"）
+//   结果页   未收藏 `Save property`   已收藏 `Saved property`   （状态，"已经收了"）
+//
+// 漏掉 `Saved property` 的后果不是报错，是**整张卡片从选择器里消失** ——
+// 收藏之后按钮不再匹配，`querySelectorAll` 返回的集合里没有它，于是"状态翻转"
+// 无从观察，一切静默。实测就是这样：点了收藏，service worker 里什么都没有。
+const SAVED_LABELS = new Set(["unsave property", "saved property"]);
+const UNSAVED_LABELS = new Set(["save property"]);
+const SAVE_BUTTON = [...SAVED_LABELS, ...UNSAVED_LABELS]
+  .map((label) => `button[aria-label="${label}" i]`)
+  .join(", ");
 
-/** 从 URL 尾部取 listing id：`/property-house-vic-malvern+east-151772328`。 */
+/**
+ * 从**详情页**的 URL 取 listing id：`/property-house-vic-malvern+east-151772328`。
+ * 不是详情页就返回 null —— 这个返回值同时用来判断"现在在哪种页面上"。
+ *
+ * ⚠️ **路径必须以 `/property-` 开头，不能只看结尾的数字。** 搜索结果页的 URL 长这样：
+ *
+ *     /buy/property-house-with-3-bedrooms-…-in-glen+iris,+vic+3146/list-1
+ *                                                                  ^^^^^^
+ *
+ * 结尾那个 `list-1` 会被"取末尾数字"的正则认成 id `1`，于是结果页被当成详情页，
+ * 卡片那条路一次都不会被调用 —— 而且完全静默：点收藏什么都不发生，日志里也没有
+ * 任何错误。实测就是这么丢掉的。
+ */
 function listingIdFromUrl() {
-  const match = location.pathname.match(/-(\d+)\/?$/);
+  const match = location.pathname.match(/^\/property-[^/]*-(\d+)\/?$/);
   return match ? match[1] : null;
 }
 
@@ -124,9 +149,16 @@ for (const type of ["pointerdown", "keydown"]) {
   document.addEventListener(type, () => (lastGesture = Date.now()), true);
 }
 
-/** 按钮写着 "Unsave" ⇒ 这条**当前是收藏着的**。 */
+/**
+ * 这条**当前**是不是收藏着的。
+ *
+ * 精确匹配整个 label，不用 `startsWith` —— `Save property`（未收藏）与
+ * `Saved property`（已收藏）只差一个字母，前缀判断会把两者判成同一档。
+ * 认不出的 label 一律当作未收藏：宁可漏一次收藏，也不能凭一个没见过的措辞
+ * 断言"用户收藏了"。
+ */
 function isSaved(button) {
-  return (button.getAttribute("aria-label") || "").toLowerCase().startsWith("unsave");
+  return SAVED_LABELS.has((button.getAttribute("aria-label") || "").toLowerCase());
 }
 
 /**

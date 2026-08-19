@@ -48,6 +48,22 @@ WITH inputs AS (
   LEFT JOIN LATERAL (
         SELECT changed_at FROM criterion_set ORDER BY version DESC LIMIT 1
   ) c ON TRUE
+  -- ③ **候选 = 被收藏过的房源**，不是表里的全部。
+  --
+  -- 这一条是随浏览器扩展加上的，它推翻了原设计的一个前提。§3.1 设想的采集是
+  -- collector 按搜索条件去拉房源 —— **系统决定什么进库**，于是「在 listing 表里」
+  -- 与「是候选」是同一件事，这里只需判状态与硬过滤。
+  --
+  -- 扩展把前提反过来了：进库的是用户**浏览过的一切**。浏览是探索性的，扫一眼
+  -- 不等于想让它花钱跑 triage + research + valuation。实测一天的正常使用就攒下
+  -- 13 条候选，其中只有 1 条是真的收藏了的。
+  --
+  -- 收藏是明确意图，所以它是候选集的定义。取消收藏的（status='removed'）也排除：
+  -- 那正是"我不要这条了"。
+  --
+  -- ⚠️ 多用户下这里要按 user_id 收紧 —— 现在是「任何人收藏过」，将来必须是
+  -- 「这一轮属于的那个人收藏过」，否则会拿 A 的偏好去评 B 收藏的房子。
+  JOIN favorite fav ON fav.listing_id = l.id AND fav.status = 'active'
   WHERE l.status = 'still_listed'                    -- ① 状态过滤（§5.1.3）
     AND p.changed_at < now() - $1::interval          -- ② debounce（§5.1.1）
 )

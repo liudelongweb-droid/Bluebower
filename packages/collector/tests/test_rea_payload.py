@@ -235,3 +235,25 @@ def test_search_results_carry_no_coordinates() -> None:
     }
     page = parse_page(_search_page(node), listing_id="151605420")
     assert page.listing.latitude is None and page.listing.longitude is None
+
+
+def test_address_withheld_listing_says_so_rather_than_not_in_page() -> None:
+    """REA 会隐藏部分房源的街道地址（`shortAddress` / `fullAddress` 都是 null）。
+
+    它**就在这一页上**，只是建不成一条房源。报 `not-in-page` 会把人指向"文档陈旧了，
+    去刷新"，而刷新多少次都一样 —— 这条房源本身就没有地址。
+    """
+    from bluebower_collector import parse_page
+
+    node = _listing_node(
+        id="151990524",
+        address={
+            "suburb": "Burwood",
+            "state": "Vic",
+            "postcode": "3125",
+            "display": {"shortAddress": None, "fullAddress": None},
+        },
+    )
+    with pytest.raises(PayloadError) as exc:
+        parse_page(_search_page(node), listing_id="151990524")
+    assert exc.value.reason == "no-address"

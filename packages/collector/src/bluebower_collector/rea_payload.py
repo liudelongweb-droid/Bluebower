@@ -400,6 +400,21 @@ def parse_page(text: str, *, listing_id: str | None = None) -> ParsedPage:
         for page in parse_search_results(payload):
             if page.source_id == str(listing_id):
                 return page
+
+        # 没解析出来，但**它可能就在这一页上**，只是建不成一条房源。两者要分开：
+        # `not-in-page` 指向"文档陈旧了，去刷新"，而这一条指向"这条房源本身残缺"，
+        # 刷新多少次都一样。
+        #
+        # 实测的成因是 REA 的**隐藏地址房源**：`shortAddress` 与 `fullAddress` 都是
+        # null，只给 suburb / postcode。契约要求地址，而没有街道地址的房源既无法
+        # 地理编码、也无法与 VPSR 的成交记录对上 —— 收进来只是一条对不上任何东西的
+        # 记录，所以照样拒掉，只是把原因说清楚。
+        results = (payload.get("buySearch") or {}).get("results") or {}
+        for group in ("exact", "surrounding"):
+            for item in (results.get(group) or {}).get("items") or []:
+                node = item.get("listing") if isinstance(item, dict) else None
+                if isinstance(node, dict) and str(node.get("id")) == str(listing_id):
+                    raise PayloadError("no-address")
         raise PayloadError("not-in-page")
 
     raise PayloadError("no-details")
