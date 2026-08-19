@@ -93,7 +93,12 @@ class FavoriteReceipt(BaseModel):
 def _parse(body: Capture) -> ParsedPage:
     """消息里的数据 → 解析结果，并确认它属于这条 URL 的房源。"""
     try:
-        page = parse_payload(body.payload) if body.payload is not None else parse_page(body.script)
+        page = (
+            parse_payload(body.payload)
+            if body.payload is not None
+            # 列表页收藏时送来的是整篇结果页文档，靠 id 从里面挑出那一条。
+            else parse_page(body.script, listing_id=body.listing_id)
+        )
     except PayloadError as exc:
         # 三种 reason 指向完全不同的原因（不是房源页 / 页面结构变了 / 数据不完整），
         # 原样带出去 —— 合成一句「解析失败」会让排查从看日志变成自己下载页面剥。
@@ -104,8 +109,16 @@ def _parse(body: Capture) -> ParsedPage:
     return page
 
 
-# 与上一份快照比对的字段。**刻意不含坐标、房型、地块面积** —— 那些是房源的固有
-# 属性，存在 `listing` 表上；快照记的是会变的东西。
+# 与上一份快照比对的字段 —— **一次挂牌活动**里会变的东西。
+#
+# 刻意不含坐标、房型、地块面积：那些属于**房子**，不属于这次广告。这条分界不是
+# 洁癖，是 `listing` 表将来要拆成 `property` / `listing` 两张的那条线（见
+# `bluebower_memory.models.Listing` 的 ⚠️ 段）。在拆之前，写入侧先按它分组：
+#
+#   房产类   就地更新（`_upsert` 里的 COALESCE）—— 同一套房子的事实不该有两份
+#   挂牌类   变了就追加快照 —— 价格历史不可篡改，降价检测靠比较它
+#
+# 这样那次拆表是搬移，不是考古。
 _SNAPSHOT_FIELDS = (
     "asking_price",
     "price_guide_text",

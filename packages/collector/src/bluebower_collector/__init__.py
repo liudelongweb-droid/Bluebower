@@ -4,6 +4,7 @@
 Agentic 部分只有一处：**维州政府季度数据的 schema 自愈**（repair.py）。
 """
 
+from .geocode import geocode_addresses, geocode_one
 from .golden import DRIFT_SAMPLE_NAME, GOLDEN_NAMES, GoldenGrid, golden_set, load_golden
 from .normalize import (
     PLAUSIBLE,
@@ -21,6 +22,7 @@ from .rea_payload import (
     listing_from_node,
     parse_page,
     parse_payload,
+    parse_search_results,
     unwrap,
 )
 from .repair import (
@@ -79,6 +81,8 @@ __all__ = [
     "fetch_travel_matrix",
     "fill_gaps",
     "find_parcels",
+    "geocode_addresses",
+    "geocode_one",
     "golden_set",
     "listing_from_node",
     "load_golden",
@@ -87,6 +91,7 @@ __all__ = [
     "parse_grid",
     "parse_page",
     "parse_payload",
+    "parse_search_results",
     "parse_vpsr",
     "read_grid",
     "repair_vpsr",

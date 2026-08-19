@@ -160,6 +160,42 @@ class Repo:
             )
         return {r["id"]: (float(r["latitude"]), float(r["longitude"])) for r in rows}
 
+    async def addresses_without_coordinates(self, listing_ids: list[str]) -> dict[str, str]:
+        """缺坐标的那些房源的**完整地址**，供地理编码补齐。
+
+        `address` 而不是 `suburb + shortAddress` 拼出来的：库里存的就是 REA 的
+        `fullAddress`，含州与邮编，正是地理编码器最好用的形式。
+        """
+        if not listing_ids:
+            return {}
+        async with self._pool.acquire() as conn:
+            rows = await conn.fetch(
+                "SELECT id, address FROM listing "
+                "WHERE id = ANY($1::text[]) AND (latitude IS NULL OR longitude IS NULL)",
+                listing_ids,
+            )
+        return {r["id"]: r["address"] for r in rows}
+
+    async def save_coordinates(self, points: dict[str, tuple[float, float]]) -> None:
+        """把补到的坐标写回 `listing`。
+
+        ⚠️ **只填空，不覆盖**（`WHERE latitude IS NULL`）。REA 自己的 geocode 来自
+        房源登记，比按地址匹配出来的更可信；一次并发或重跑不该让它被地理编码的
+        结果替换掉。
+
+        坐标落在 `listing` 而不是 `listing_snapshot`：它是房子的固有属性，不是
+        会变的挂牌内容。副作用是补坐标**不会**触发失效重评 —— 所以补齐必须发生在
+        评分**之前**（见 `derive_facts`），否则那条房源会永远停在缺一半权重的分数上。
+        """
+        if not points:
+            return
+        async with self._pool.acquire() as conn:
+            await conn.executemany(
+                "UPDATE listing SET latitude = $2, longitude = $3 "
+                "WHERE id = $1 AND (latitude IS NULL OR longitude IS NULL)",
+                [(lid, lat, lon) for lid, (lat, lon) in points.items()],
+            )
+
     async def current_criteria(self) -> CriterionSet | None:
         """当前准则集。**没有配置时返回 None 而不是抛错。**
 

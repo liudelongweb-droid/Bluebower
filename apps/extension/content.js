@@ -158,9 +158,6 @@ let known = null;
 let queued = false;
 
 function checkSaveState() {
-  queued = false;
-  // 每次进来先自检 —— 这是重载扩展后旧脚本唯一还会被调用的地方。
-  if (!extensionAlive()) return stop("the extension was reloaded; refresh the page");
   if (!haveDataForCurrentListing()) return; // 还不知道现在是哪条房源
 
   const button = document.querySelector(SAVE_BUTTON);
@@ -193,12 +190,96 @@ function checkSaveState() {
   }
 }
 
+// ────────────────────────────────────────────────────────── 搜索结果页的收藏
+
+/** 每张卡片上一次读到的收藏状态。`listingId → 是否收藏着`。 */
+const cardState = new Map();
+
+/**
+ * 从收藏按钮往上找出它属于哪条房源。
+ *
+ * 卡片上没有任何写着 id 的属性，但**一定有一个指向详情页的链接** —— 那是卡片的
+ * 全部意义。所以顺着 DOM 往上找最近的 `a[href*="/property-"]`，从 URL 尾部取 id。
+ *
+ * 用链接而不是 class：卡片的 class 是 styled-components 的构建哈希，每次发版都变；
+ * 而"卡片里有一个通往这条房源的链接"是这个页面存在的前提。
+ */
+function listingIdForCard(button) {
+  for (let node = button; node && node !== document.body; node = node.parentElement) {
+    const link = node.querySelector?.('a[href*="/property-"]');
+    const match = link?.getAttribute("href")?.match(/-(\d+)(?:\?|#|\/?$)/);
+    if (match) return match[1];
+  }
+  return null;
+}
+
+/**
+ * 结果页上每张卡片的收藏状态。
+ *
+ * ⚠️ **列表页的盲区曾经是真金白银的代价。** 在这里取消收藏，库里那条会一直是
+ * `active`，队列里那条照跑照花钱，看板显示的清单是错的。实测一次：用户取消了 5 条，
+ * 我们只收到 1 条 —— 另外 4 条都是在列表页点的。
+ *
+ * 收藏与取消的处理**不对称**，因为代价不对称：
+ *
+ *   取消  只要 id，不需要任何房源数据 —— 无条件上报
+ *   收藏  需要房源数据。结果页的 payload 够用（实测文案 24/24、地块 24/24、
+ *         价格 23/24），**唯独没有坐标**（0/24），由 worker 的补全步骤地理编码补上
+ *
+ * 发送时把整篇结果页的内联脚本一起送出去，由服务端按 id 挑出那一条 —— **不在 JS
+ * 里解析**，且只有被点的那一条会入库。整页收下来就是在建 REA 的房源库副本。
+ */
+function checkResultCards() {
+  const script = findPayloadScript();
+
+  for (const button of document.querySelectorAll(SAVE_BUTTON)) {
+    const listingId = listingIdForCard(button);
+    if (!listingId) continue;
+
+    const saved = isSaved(button);
+    // 不叫 known —— 模块级已经有一个同名变量给详情页那条路用，遮蔽它只会误导。
+    const previous = cardState.get(listingId);
+    if (saved === previous) continue;
+    const first = previous === undefined;
+    cardState.set(listingId, saved);
+
+    const base = {
+      url: location.href,
+      listingId,
+      capturedAt: new Date().toISOString(),
+    };
+
+    if (!saved) {
+      // 首次读到就是未收藏 = 本来就没收藏，不是一次取消。
+      if (first) continue;
+      console.info("[bluebower] unsaved on REA (results page)", listingId);
+      chrome.runtime.sendMessage({ type: "bb:favorite", state: "unsaved", ...base });
+      continue;
+    }
+
+    if (!script) continue; // 没有 payload 就没法建这条房源，等它进详情页时再说
+    const byUser = !first && Date.now() - lastGesture < GESTURE_WINDOW_MS;
+    const trigger = byUser ? "user-action" : "on-load";
+    console.info(`[bluebower] saved on REA (results page, ${trigger})`, listingId);
+    chrome.runtime.sendMessage({ type: "bb:favorite", state: "saved", trigger, ...base, script });
+  }
+}
+
 /** 合并成一帧一次。REA 的页面在加载期每秒产生成百上千次 mutation，
  *  逐条跑 querySelector 是白烧 CPU；状态翻转晚一帧没有任何影响。 */
+function onFrame() {
+  queued = false;
+  if (!extensionAlive()) return stop("the extension was reloaded; refresh the page");
+  // 按 **URL** 分流，不按脚本注入时的状态：站内在结果页与详情页之间来回跳时，
+  // 同一份 content script 要能跟着切换模式。
+  if (listingIdFromUrl()) checkSaveState();
+  else checkResultCards();
+}
+
 function scheduleCheck() {
   if (queued) return;
   queued = true;
-  requestAnimationFrame(checkSaveState);
+  requestAnimationFrame(onFrame);
 }
 
 // ────────────────────────────────────────────────────────────── 站内跳转
@@ -248,7 +329,7 @@ function start() {
     }
   }
 
-  checkSaveState();
+  onFrame();
   observer = new MutationObserver(scheduleCheck);
   observer.observe(document.body, {
     subtree: true,

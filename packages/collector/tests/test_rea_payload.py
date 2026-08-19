@@ -156,3 +156,82 @@ def test_intercepted_payload_without_description_is_not_an_error() -> None:
     page = parse_payload({"details": {"listing": _listing_node()}})
     assert page.listing.description is None
     assert page.listing.address == "24 Kawarren Street, Balwyn North, Vic 3104"
+
+
+# ── 搜索结果页 ──────────────────────────────────────────────
+
+
+def _search_page(*nodes: dict[str, object]) -> str:
+    """把若干条结果按结果页的形状包起来。"""
+    payload: dict[str, object] = {
+        "buySearch": {
+            "results": {
+                "exact": {"items": [{"listing": nodes[0]}]},
+                "surrounding": {"items": [{"listing": n} for n in nodes[1:]]},
+            }
+        }
+    }
+    return _wrap(payload)
+
+
+def test_search_results_pick_the_one_that_was_saved() -> None:
+    """列表页收藏：整页送过来，服务端只挑出被点的那一条。
+
+    **其余的一律丢掉。** 整页收下来就是在建一份 REA 的房源库副本，那是另一回事。
+    """
+    from bluebower_collector import parse_page
+
+    other = _listing_node(
+        id="999", address={"suburb": "Kew", "display": {"shortAddress": "1 Other St"}}
+    )
+    page = parse_page(_search_page(_listing_node(), other), listing_id="999")
+    assert page.source_id == "999"
+    assert page.listing.suburb == "Kew"
+
+
+def test_search_results_description_hangs_off_the_listing() -> None:
+    """结果页的文案在 `listing.description`，不在详情页那条 component 路径下。
+
+    实测一页 24 条全都有，1162–3460 字符 —— 是完整正文，不是截断的 blurb。
+    """
+    from bluebower_collector import parse_page
+
+    node = _listing_node()
+    node["description"] = "Deceased estate, first time offered in 60 years."
+    page = parse_page(_search_page(node), listing_id="151605420")
+    assert page.listing.description == "Deceased estate, first time offered in 60 years."
+
+
+def test_search_results_without_an_id_cannot_choose() -> None:
+    """结果页有几十条，不给 id 就无从选择 —— 这是调用方的错，不是数据的错。"""
+    from bluebower_collector import parse_page
+
+    with pytest.raises(PayloadError) as exc:
+        parse_page(_search_page(_listing_node()))
+    assert exc.value.reason == "not-in-page"
+
+
+def test_search_results_missing_id_is_distinguishable() -> None:
+    """翻页后旧文档里没有这个 id —— 与「解析不了」是两回事，reason 要分得开。"""
+    from bluebower_collector import parse_page
+
+    with pytest.raises(PayloadError) as exc:
+        parse_page(_search_page(_listing_node()), listing_id="404")
+    assert exc.value.reason == "not-in-page"
+
+
+def test_search_results_carry_no_coordinates() -> None:
+    """⚠️ 实测 24/24 全无坐标，payload 里任何形态的经纬度都没有。
+
+    钉住它是因为下游依赖这个事实：`derive_facts` 在评分**之前**地理编码补齐，
+    补晚了那条房源会永远停在缺一半权重（proximity + within_zone）的分数上。
+    """
+    from bluebower_collector import parse_page
+
+    node = _listing_node()
+    node["address"] = {
+        "suburb": "Balwyn North",
+        "display": {"shortAddress": "24 Kawarren Street", "fullAddress": "24 Kawarren Street"},
+    }
+    page = parse_page(_search_page(node), listing_id="151605420")
+    assert page.listing.latitude is None and page.listing.longitude is None

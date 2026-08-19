@@ -143,6 +143,8 @@ class Orchestrator:
                 [c.listing_id for c in candidates],
                 zones=self._zones,
                 routes_api_key=self._routes_api_key or None,
+                # 同一个 Google key：Routes 与 Geocoding 在同一个平台上。
+                geocode_api_key=self._routes_api_key or None,
             )
 
         # ❹ ─────────────────────────────── 逐个 dispatch

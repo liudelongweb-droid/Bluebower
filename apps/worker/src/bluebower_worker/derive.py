@@ -17,7 +17,7 @@ from __future__ import annotations
 import logging
 
 import httpx
-from bluebower_collector import ZoneIndex, fetch_travel_matrix
+from bluebower_collector import ZoneIndex, fetch_travel_matrix, geocode_addresses
 from bluebower_contracts import (
     NEEDS_COORDINATES,
     NEEDS_ZONE_LOOKUP,
@@ -37,6 +37,7 @@ async def derive_facts(
     *,
     zones: ZoneIndex | None = None,
     routes_api_key: str | None = None,
+    geocode_api_key: str | None = None,
 ) -> dict[str, DerivedFacts]:
     """整批候选 → 每个 listing_id 的 `DerivedFacts`。
 
@@ -54,6 +55,23 @@ async def derive_facts(
         return facts
 
     points = await repo.coordinates_for(listing_ids)
+
+    # ── 缺坐标的先补一次（§3.2）
+    #
+    # 从搜索结果页进来的房源**没有坐标** —— 实测那一页 24 条全无，而详情页有。
+    # 补齐必须发生在**这里**，也就是评分之前：坐标存在 `listing` 上而不在快照字段
+    # 里，事后补上不会触发失效重评，那条房源会永远停在缺一半权重（proximity +
+    # within_zone）的分数上。
+    #
+    # 整批一次，与路由矩阵同一个理由：地理编码按请求计费。
+    if geocode_api_key:
+        gaps = await repo.addresses_without_coordinates(listing_ids)
+        if gaps:
+            found = await geocode_addresses(gaps, api_key=geocode_api_key)
+            if found:
+                await repo.save_coordinates(found)
+                points = {**points, **found}
+
     missing = len(listing_ids) - len(points)
     if missing:
         log.warning(

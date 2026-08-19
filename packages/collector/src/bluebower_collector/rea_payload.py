@@ -85,7 +85,8 @@ def unwrap(blob: dict[str, Any]) -> dict[str, Any] | None:
         for entry in json.loads(cache_raw).values():
             data = entry.get("data")
             payload = json.loads(data) if isinstance(data, str) else data
-            if isinstance(payload, dict) and "details" in payload:
+            # 详情页给 `details`，结果页给 `buySearch` —— 两种文档都要认出来。
+            if isinstance(payload, dict) and ("details" in payload or "buySearch" in payload):
                 return payload
     return None
 
@@ -311,14 +312,74 @@ def parse_payload(payload: dict[str, Any]) -> ParsedPage:
     )
 
 
-def parse_page(text: str) -> ParsedPage:
-    """一段含 `window.ArgonautExchange=` 的文本 → 主房源 + 原始 payload。
+def parse_search_results(payload: dict[str, Any]) -> list[ParsedPage]:
+    """搜索结果页的 payload → 每条结果一个 `ParsedPage`。
 
-    三种失败各有各的 `reason`，因为它们指向完全不同的原因：
+    结果页的 payload 与详情页是**两种形状**：结果在
+    `buySearch.results.{exact,surrounding}.items[].listing`，而文案直接挂在
+    `listing.description` 上，不在详情页那条
+    `components.details.components.PropertyDescriptionComponent` 路径下。
 
-        no-anchor    这段文本里根本没有那个内联脚本 —— 多半不是房源详情页
-        no-details   有脚本但没有 details 节点 —— 页面结构变了
-        no-address   有房源节点但缺地址 —— 数据本身不完整
+    ## 结果页比想象的完整
+
+    实测一页 24 条：**文案 24/24（1162–3460 字符，完整正文）**、地块面积 24/24、
+    图片与户型图 24/24、中介 24/24；价格用 `information` 兜底后 23/24 能解析出金额。
+
+    ⚠️ **唯一缺的是坐标：0/24，且 payload 里任何形态的经纬度都没有。** 缺它
+    `proximity` 与 `within_zone` 判 UNKNOWN，按当前权重是 0.5 的分母 ——
+    补齐走 `geocode.py`，不是让模型猜。
+
+    `surrounding`（周边 suburb 的结果）与 `exact` 一起返回：它们在 payload 里形状
+    相同，而"是否落在目标 suburb"是硬过滤那一层的判断，不该在解析层预先剪掉。
+    """
+    search = payload.get("buySearch") or {}
+    results = search.get("results") or {}
+
+    pages: list[ParsedPage] = []
+    for group in ("exact", "surrounding"):
+        for item in (results.get(group) or {}).get("items") or []:
+            node = item.get("listing") if isinstance(item, dict) else None
+            if not isinstance(node, dict):
+                continue
+            listing = listing_from_node(node)
+            if listing is None:
+                continue  # 地址不全的条目跳过，不是整页失败
+            summary = node.get("description")
+            source_id = node.get("id")
+            pages.append(
+                ParsedPage(
+                    listing=listing.model_copy(
+                        update={
+                            "description": summary
+                            if isinstance(summary, str) and summary.strip()
+                            else None
+                        }
+                    ),
+                    payload={"details": {"listing": node}},
+                    source_id=str(source_id) if source_id is not None else None,
+                )
+            )
+    return pages
+
+
+def parse_page(text: str, *, listing_id: str | None = None) -> ParsedPage:
+    """一段含 `window.ArgonautExchange=` 的文本 → 一条房源。
+
+    **两种文档形状都认**，因为用户从两种页面进入同一件事：
+
+        详情页    `details.listing`      —— 就是那一条
+        结果页    `buySearch.results…`   —— 一页多条，靠 `listing_id` 挑出目标
+
+    结果页那条路是给「在列表页上收藏」用的：用户在卡片上点了星，我们要的就是那
+    一条，不是整页。**只挑出被点的那条**，其余丢掉 —— 整页收下来就是在建一份
+    REA 的房源库副本，那是另一回事。
+
+    四种失败各有各的 `reason`，因为它们指向完全不同的原因：
+
+        no-anchor     这段文本里根本没有那个内联脚本 —— 多半不是 REA 的页面
+        no-details    有脚本但两种形状都不是 —— 页面结构变了
+        no-address    有房源节点但缺地址 —— 数据本身不完整
+        not-in-page   结果页里没有这个 id —— 多半是翻页后旧文档没更新
 
     合成一个「解析失败」会让排查从"看一眼日志"变成"下载页面自己剥"。
     """
@@ -328,4 +389,17 @@ def parse_page(text: str) -> ParsedPage:
     payload = unwrap(blob)
     if payload is None:
         raise PayloadError("no-details")
-    return parse_payload(payload)
+
+    if "details" in payload:
+        return parse_payload(payload)
+
+    if "buySearch" in payload:
+        if not listing_id:
+            # 结果页有几十条，没有 id 就无从选择。这是调用方的错，不是数据的错。
+            raise PayloadError("not-in-page")
+        for page in parse_search_results(payload):
+            if page.source_id == str(listing_id):
+                return page
+        raise PayloadError("not-in-page")
+
+    raise PayloadError("no-details")
