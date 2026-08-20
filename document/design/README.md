@@ -97,6 +97,7 @@
 | §3.1.4 常驻消费与两种节奏 | `apps/worker/src/bluebower_worker/main.py:_serve()` |
 | §3.6 per-user 日额度 | `runner.py:_start_of_day()` · `repo.py:user_spend_since()` |
 | §5.1.4 候选 = 收藏 | `staleness.py:STALENESS_SQL` 里的 `JOIN favorite` |
+| §3.3 调研工具查表 | `curator/tools.py` · `collector/vicmap.py:fetch_planning()` |
 | §8.4 行级安全 | 迁移 `0015_row_level_security` · `db.py:scope_to_user()` |
 | §8.4 两个数据库账号 | 迁移 `0016_app_login_role` · `scripts/provision_db_roles.py` |
 | §9.4 Google OIDC + 会话 JWT | `apps/api/src/bluebower_api/auth.py` · `apps/extension/background.js` |
@@ -135,5 +136,9 @@ checkpointer 退化为进程内，进度流禁用）。
 `/api/auth/me` 与 `/api/listings` 200、无 token 401、SSE 带 token 收到帧、深链
 `/auth/callback` 返回 SPA）。
 
-**未实现**：Domain API client（等 ABN + portal 字段确认，见 §14.1）、`curator/tools.py`
-里三个数据源工具桩（学区/规划/交通）。
+**未实现**：Domain API client（等 ABN + portal 字段确认，见 §14.1）。
+
+调研工具的三个桩已接上真数据源（§2.1）：学区走已有的 `ZoneIndex`（数据本来就在，
+断的只是工具这一路），规划与道路等级走 Vicmap 的 `plan_zone` / `plan_overlay` /
+`tr_road`，最近火车站走 `vmlite_tr_rail_station`。**电车与公交仍然没有**——它们在
+PTV 的 GTFS 里，工具的返回值里写明了这个边界。

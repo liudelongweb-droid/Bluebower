@@ -47,7 +47,15 @@ from .vic_sales import (
     parse_vpsr,
     read_grid,
 )
-from .vicmap import Parcel, fetch_parcel, find_parcels
+from .vicmap import (
+    NearbyStation,
+    Parcel,
+    PlanningRecord,
+    fetch_nearby_stations,
+    fetch_parcel,
+    fetch_planning,
+    find_parcels,
+)
 
 __all__ = [
     "DATASET_URL_2026",
@@ -62,11 +70,13 @@ __all__ = [
     "FillOutcome",
     "GoldenGrid",
     "Grid",
+    "NearbyStation",
     "Parcel",
     "ParseResult",
     "ParseStrategy",
     "ParsedPage",
     "PayloadError",
+    "PlanningRecord",
     "StrategyOutcome",
     "TravelQuote",
     "Zone",
@@ -77,7 +87,9 @@ __all__ = [
     "download_dataset",
     "drift_sample",
     "extract_blob",
+    "fetch_nearby_stations",
     "fetch_parcel",
+    "fetch_planning",
     "fetch_travel_matrix",
     "fill_gaps",
     "find_parcels",

@@ -97,7 +97,11 @@ async def run(variant: str | None = None, *, once: bool = False) -> int:
         repo=repo,
         queue=queue,
         client=client,
-        tools=build_research_tools(repo),
+        # 学区索引与 geocode key 一路显式传进工具面 —— 缺哪个降级哪个工具，
+        # 而不是让采集层自己去读 os.environ（见 settings 里 routes key 那段）。
+        tools=build_research_tools(
+            repo, zones=zones, geocode_api_key=settings.google_routes_api_key or None
+        ),
         span_processor=span_processor,
         budget_cap_usd=settings.run_budget_cap_usd,
         redis_url=settings.redis_url,

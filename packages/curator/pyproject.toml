@@ -7,6 +7,10 @@ dependencies = [
     "bluebower-contracts",
     "bluebower-telemetry",
     "bluebower-memory",
+    # 调研工具查的是政府开放数据（学区多边形、Vicmap 规划/道路/车站）——
+    # 那些查询属于采集层，工具面只是把它们摆给模型。方向是 agent 层依赖数据层，
+    # collector 不反向依赖 curator，没有环。
+    "bluebower-collector",
     "anthropic>=0.40",
 ]
 

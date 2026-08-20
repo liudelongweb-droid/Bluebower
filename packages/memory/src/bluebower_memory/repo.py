@@ -233,6 +233,24 @@ class Repo:
             )
         return {r["id"]: (float(r["latitude"]), float(r["longitude"])) for r in rows}
 
+    async def coordinates_for_address(self, address: str) -> tuple[float, float] | None:
+        """按**地址**取坐标 —— 调研工具用。
+
+        工具的参数是地址而不是 listing_id：那是模型在 prompt 里看得见的东西，
+        而 listing_id 不是。地址来自同一张表，所以先精确匹配；再退一步做去空白的
+        不区分大小写匹配，因为模型偶尔会把地址重排成 `35 Douglas St, Ashwood`。
+        两次都没中就返回 None，由调用方决定要不要去 geocode。
+        """
+        async with self._acquire() as conn:
+            row = await conn.fetchrow(
+                "SELECT latitude, longitude FROM listing"
+                " WHERE (address = $1 OR lower(btrim(address)) = lower(btrim($1)))"
+                "   AND latitude IS NOT NULL AND longitude IS NOT NULL"
+                " LIMIT 1",
+                address,
+            )
+        return (float(row["latitude"]), float(row["longitude"])) if row else None
+
     async def addresses_without_coordinates(self, listing_ids: list[str]) -> dict[str, str]:
         """缺坐标的那些房源的**完整地址**，供地理编码补齐。
 

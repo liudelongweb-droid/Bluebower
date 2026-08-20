@@ -150,7 +150,7 @@ A separate offline agent reads the traces and *proposes* routing changes; it can
 | Source | Access | State |
 |---|---|---|
 | Victorian Property Sales Report | Government open data | Live |
-| City of Melbourne / Vicmap / school zones | Government open data | Live |
+| City of Melbourne / Vicmap / school zones | Government open data | Live — parcels, planning zones and overlays, road class, rail stations, Year 7 school zones |
 | Domain | Official developer API | Listings live; Price Estimation (AVM) not connected |
 
 REA Group properties (`realestate.com.au`, `property.com.au`) are deliberately **not** fetched. Their terms prohibit automated access, the sites are behind active bot protection, and REA has litigated against scrapers. Building on sanctioned sources was a design constraint, not an afterthought. Pages a human saves in a browser are parsed from disk, and never committed.
