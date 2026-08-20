@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 from typing import TYPE_CHECKING, Any, Protocol
+from urllib.parse import quote, urlsplit, urlunsplit
 
 import asyncpg
 from redis.asyncio import Redis
@@ -78,6 +79,20 @@ async def _register_json_codec(conn: Any) -> None:
             decoder=json.loads,
             schema="pg_catalog",
         )
+
+
+def app_role_dsn(admin_dsn: str, password: str) -> str:
+    """把 owner 的连接串改写成受限角色的：只换用户名与口令，其余原样。
+
+    **query 参数必须保留** —— Azure 的连接串带 `sslmode=require`，丢了它连不上，
+    而报错（`server does not support SSL`）完全不指向"我把连接串重拼了一遍"。
+    口令要 URL 转义：`token_urlsafe` 不会产生 `@` 或 `:`，但轮换时有人手填的口令会。
+    """
+    parts = urlsplit(normalize_dsn_for_asyncpg(admin_dsn))
+    host = parts.hostname or "localhost"
+    port = f":{parts.port}" if parts.port else ""
+    netloc = f"{APP_ROLE}:{quote(password, safe='')}@{host}{port}"
+    return urlunsplit((parts.scheme, netloc, parts.path, parts.query, parts.fragment))
 
 
 async def reset_scope(conn: Any) -> None:

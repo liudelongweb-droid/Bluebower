@@ -109,7 +109,7 @@ async def ablations(pool: PoolDep) -> list[AblationRow]:
                 SELECT attributes->>'bluebower.reuse.reason' AS ignored,
                        avg((attributes->>'bluebower.cost.usd')::float8) AS avg_cost,
                        avg(CASE WHEN name = 'research' THEN 1 ELSE 0 END) AS research_rate
-                FROM trace_span
+                FROM trace_span_cross_user
                 WHERE name LIKE 'candidate(%'
                 GROUP BY 1
             )
@@ -156,7 +156,7 @@ async def cost_per_run(pool: PoolDep, limit: int = 30) -> list[CostSummary]:
                    sum((attributes->>'bluebower.usage.cache_read_input_tokens')::bigint)
                                                                                 AS cache_tok,
                    count(DISTINCT listing_id)                                    AS candidates
-            FROM trace_span
+            FROM trace_span_cross_user
             WHERE run_id IS NOT NULL AND attributes ? 'bluebower.cost.usd'
             GROUP BY run_id
             ORDER BY min(started_at) DESC

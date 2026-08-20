@@ -12,12 +12,15 @@ LangGraph 从中断处续跑 —— 幂等性不需要额外设计。
 from __future__ import annotations
 
 import json
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import timedelta
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
+
+from .db import reset_scope, scope_to_user
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator
+    from collections.abc import AsyncGenerator, AsyncIterator
 
     import asyncpg
 
@@ -86,12 +89,30 @@ class PostgresQueue:
     def __init__(self, pool: asyncpg.Pool) -> None:
         self._pool = pool
 
+    @asynccontextmanager
+    async def _for_user(self, user_id: str) -> AsyncGenerator[Any]:
+        """按人操作队列的连接：绑归属，用完还原。
+
+        `work_queue` 上有 RLS 策略（迁移 0015），而 API 以受限角色连库 ——
+        不绑归属的话入队会被 `WITH CHECK` 拒掉，取工作则一行都看不见。
+        """
+        async with self._pool.acquire() as conn:
+            await scope_to_user(conn, user_id)
+            try:
+                yield conn
+            finally:
+                await reset_scope(conn)
+
     async def setup(self) -> None:
+        """建表。**owner 才做得了** —— 受限角色在 public 上没有 CREATE 权限。
+
+        由 worker 与 `scripts/bootstrap_local.py` 调用；API 不建表（它降权了）。
+        """
         async with self._pool.acquire() as conn:
             await conn.execute(_DDL)
 
     async def enqueue(self, run_id: str, listing_id: str, *, user_id: str) -> None:
-        async with self._pool.acquire() as conn:
+        async with self._for_user(user_id) as conn:
             await conn.execute(
                 "INSERT INTO work_queue (run_id, listing_id, user_id) VALUES ($1,$2,$3) "
                 "ON CONFLICT (run_id, listing_id) DO NOTHING",
@@ -101,7 +122,7 @@ class PostgresQueue:
             )
 
     async def consume(self, *, max_items: int, user_id: str) -> AsyncIterator[WorkItem]:
-        async with self._pool.acquire() as conn:
+        async with self._for_user(user_id) as conn:
             rows = await conn.fetch(
                 """
                 UPDATE work_queue SET locked_at = now()
@@ -125,7 +146,8 @@ class PostgresQueue:
             )
 
     async def ack(self, item: WorkItem) -> None:
-        async with self._pool.acquire() as conn:
+        # `user_id` 为空只出现在测试的替身里 —— 真实路径上 consume 一定填了它。
+        async with self._for_user(item.user_id) as conn:
             await conn.execute("DELETE FROM work_queue WHERE id = $1", item.receipt)
 
     async def pending_users(self, *, limit: int = 32) -> list[str]:
@@ -145,10 +167,12 @@ class PostgresQueue:
         return [r["user_id"] for r in rows]
 
     async def depth(self, *, user_id: str | None = None) -> int:
-        async with self._pool.acquire() as conn:
-            if user_id is None:
-                # 不带用户 = 全局深度，KEDA 按它伸缩。
+        if user_id is None:
+            # 不带用户 = 全局深度，KEDA 按它伸缩。**系统路径**：跨用户是它的定义，
+            # 所以这一支不绑归属，只能由 owner 身份的进程调。
+            async with self._pool.acquire() as conn:
                 return int(await conn.fetchval("SELECT count(*) FROM work_queue") or 0)
+        async with self._for_user(user_id) as conn:
             return int(
                 await conn.fetchval("SELECT count(*) FROM work_queue WHERE user_id = $1", user_id)
                 or 0

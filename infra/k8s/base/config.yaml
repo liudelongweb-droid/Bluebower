@@ -43,6 +43,8 @@ spec:
       data:
         - { objectName: anthropic-api-key, key: anthropic-api-key }
         - { objectName: database-url, key: database-url }
+        # API 专用的受限连接串（角色 bluebower_app）。worker/迁移用上面那条 owner。
+        - { objectName: app-database-url, key: app-database-url }
         - { objectName: redis-url, key: redis-url }
         - { objectName: servicebus-connection, key: servicebus-connection }
         - { objectName: domain-api-key, key: domain-api-key }
@@ -63,6 +65,9 @@ spec:
           objectType: secret
         - |
           objectName: database-url
+          objectType: secret
+        - |
+          objectName: app-database-url
           objectType: secret
         - |
           objectName: redis-url

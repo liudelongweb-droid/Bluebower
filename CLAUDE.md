@@ -80,13 +80,20 @@ uv sync --all-packages
 
 uv run alembic -c packages/memory/alembic.ini upgrade head   # schema
 uv run python scripts/bootstrap_local.py                     # queue table + seed
+uv run python scripts/provision_db_roles.py --generate       # password for the API's role
 uv run bluebower-worker                                      # resident: consume the queue
 uv run bluebower-worker --once                               # one orchestrator pass, then exit
 uv run uvicorn bluebower_api.main:app --port 8000            # API
 cd apps/web && npm run dev                                   # UI on :5173, proxies /api
 ```
 
-Config comes from `.env` (gitignored). `REDIS_URL` may be empty — the checkpointer
+Config comes from `.env` (gitignored). Two database accounts, and they are not
+interchangeable: `DATABASE_URL` is the owner — migrations, scripts, eval, and the
+worker, all of which are cross-user by design. `APP_DATABASE_URL` is the API's, a
+restricted role that RLS confines to one person's rows. Leave it empty and the API
+falls back to the owner with a warning; point the *worker* at it and the worker
+refuses to start, because it would otherwise sit there seeing an empty queue
+forever. `REDIS_URL` may be empty — the checkpointer
 falls back to in-process and the SSE progress stream is disabled, but spans still
 reach Postgres so cost accounting and the budget breaker keep working.
 

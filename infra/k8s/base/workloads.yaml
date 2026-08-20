@@ -49,8 +49,10 @@ spec:
           env:
             - name: ANTHROPIC_API_KEY
               valueFrom: { secretKeyRef: { name: bluebower-secrets, key: anthropic-api-key } }
-            - name: DATABASE_URL
-              valueFrom: { secretKeyRef: { name: bluebower-secrets, key: database-url } }
+            # 对外那一面的进程只拿受限账号：改不了 schema、切不回 owner、
+            # 读不到别人的行（RLS，迁移 0015/0016）。**不要给它 database-url。**
+            - name: APP_DATABASE_URL
+              valueFrom: { secretKeyRef: { name: bluebower-secrets, key: app-database-url } }
             - name: REDIS_URL
               valueFrom: { secretKeyRef: { name: bluebower-secrets, key: redis-url } }
           resources:

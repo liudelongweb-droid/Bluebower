@@ -29,6 +29,7 @@ from bluebower_collector import ZoneIndex
 from bluebower_contracts import Ablation, FavoriteStatus
 from bluebower_curator import build_research_tools
 from bluebower_memory import (
+    APP_ROLE,
     DB_PUBSUB,
     PostgresQueue,
     Queue,
@@ -58,6 +59,7 @@ async def run(variant: str | None = None, *, once: bool = False) -> int:
         log.warning("消融臂 %s —— 这一轮的行为与生产不同", ablation.variant.value)
 
     pool = await create_pool(settings.database_url)
+    await _refuse_restricted_role(pool)
     # REDIS_URL 为空 = 开发期无 Redis：checkpointer 退化为进程内（见 checkpointer.py），
     # span processor 跳过进度流 publish。span 仍然写 Postgres，所以成本核算与
     # §3.6 预算熔断不受影响 —— 丢的只有 §9 的那一行实时状态流。
@@ -120,6 +122,26 @@ async def run(variant: str | None = None, *, once: bool = False) -> int:
 
     log.info("terminal states total=%d (assertable, §3.1.3)", total)
     return 0
+
+
+async def _refuse_restricted_role(pool: asyncpg.Pool) -> None:
+    """worker 必须以 owner 身份连库。连成受限角色的话，**它会安静地什么都不做**。
+
+    worker 的第一步是问「谁有待办」—— 那是一条跨用户的查询，而受限角色
+    `bluebower_app`（迁移 0015/0016）在 RLS 下只看得见绑定用户的行，没绑归属就
+    一行也没有。于是它每 2 秒查一次、每次都得到空集、日志一片祥和，而队列里的
+    活没人干。把 `APP_DATABASE_URL` 误填进 `DATABASE_URL` 就是这个后果。
+
+    宁可起不来：起不来是一条日志，安静地不干活是几个小时之后才发现的。
+    """
+    async with pool.acquire() as conn:
+        role = await conn.fetchval("SELECT current_user")
+    if role == APP_ROLE:
+        raise RuntimeError(
+            f"worker 连到了受限角色 {APP_ROLE} —— 它看不见跨用户的队列与收藏，"
+            " 会安静地空转。DATABASE_URL 要给 owner 账号；"
+            f" {APP_ROLE} 那条连接串是给 API 的（APP_DATABASE_URL）。"
+        )
 
 
 async def _run_for_user(orchestrator: Orchestrator, repo: Repo, user_id: str) -> int:

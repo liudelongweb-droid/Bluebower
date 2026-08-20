@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -11,7 +12,6 @@ import asyncpg
 from anthropic import AsyncAnthropic
 from bluebower_memory import (
     DB_PUBSUB,
-    PostgresQueue,
     Queue,
     Repo,
     build_queue,
@@ -25,11 +25,25 @@ from fastapi import Depends, FastAPI, Request
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from redis.asyncio import Redis
 
+log = logging.getLogger("bluebower.api")
+
 
 class ApiSettings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     database_url: str = "postgresql+asyncpg://bluebower:dev@localhost:5432/bluebower"
+    """回退用的连接串 —— 与 worker、迁移、脚本共用的那个 owner 账号。"""
+
+    app_database_url: str = ""
+    """**API 应该用的连接串**：受限角色 `bluebower_app`（迁移 0016）。
+
+    留空则回退到 `database_url` 并在启动时告警。回退是为了本地开发不被卡住
+    （新克隆的仓库还没跑过 `scripts/provision_db_roles.py`），但它意味着 API 正
+    以 owner 身份连库 —— RLS 策略对 owner 不生效，`Repo.for_user()` 里的 SET ROLE
+    仍在，可这时它防的只是代码写错，不再是"进程拿不到别人的数据"。
+
+    ⚠️ 面向真实用户时必须设。它是 §8.4「无长期密钥」之外的另一半：
+    对外那一面的进程不该持有能改 schema、能读所有人数据的凭据。"""
     redis_url: str = "redis://localhost:6379"
     school_zones_zip: str = "data/school-zones/school_zones.zip"
     """学区多边形。与 worker 的同名设置一致 —— 缺席时 /zones 返回 503，
@@ -92,7 +106,15 @@ class AppState:
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     settings = ApiSettings()
-    pool = await create_pool(settings.database_url)
+    if settings.app_database_url:
+        dsn = settings.app_database_url
+    else:
+        dsn = settings.database_url
+        log.warning(
+            "APP_DATABASE_URL 未设 —— API 正以 owner 身份连库，RLS 策略对它不生效。"
+            " 跑一次 `uv run python scripts/provision_db_roles.py --generate`。"
+        )
+    pool = await create_pool(dsn)
     # REDIS_URL 为空 = 开发期无 Redis。只影响 §9 的 SSE 进度流（它是 pub/sub 的
     # 唯一消费者）；看板、偏好、评估三条读路径全走 Postgres，不受影响。
     redis = create_redis(settings.redis_url, db=DB_PUBSUB) if settings.redis_url else None
@@ -101,8 +123,10 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
         settings.service_bus_connection_string or None,
         settings.service_bus_queue_name,
     )
-    if isinstance(queue, PostgresQueue):
-        await queue.setup()
+    # ⚠️ **这里不建表。** `work_queue` 的 DDL 要 owner 权限，而 API 降权之后没有 ——
+    # 建表是 worker 与 `scripts/bootstrap_local.py` 的事。新库上先跑 bootstrap，
+    # 否则第一次收藏会撞 UndefinedTableError（`/runs/queue` 已经把它当成
+    # 「另一种部署」优雅处理了）。
 
     anthropic = (
         InstrumentedAnthropic(AsyncAnthropic(api_key=settings.anthropic_api_key))

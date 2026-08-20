@@ -117,21 +117,16 @@ async def _upsert_user(pool: Any, identity: GoogleIdentity) -> str:
 
     冲突键是 `google_sub` 而不是 email —— 见迁移 `0011_app_user` 的说明。
     展示字段每次登录都刷新（人会改头像和名字），`created_at` 不动。
+
+    ⚠️ **这条 upsert 在数据库里，不在这里**（迁移 0016 的 `auth_upsert_user`）。
+    API 以受限角色 `bluebower_app` 连库，而 `app_user` 上有 RLS 策略 —— 登录这一刻
+    还不知道自己是谁，`app.user_id` 无从设起，直接写这张表会读到 0 行、插不进去。
+    SECURITY DEFINER 函数是那扇门：它只能做"按 google_sub upsert 并返回 id"这一件事。
     """
     now = datetime.now(UTC)
     async with pool.acquire() as conn:
-        row = await conn.fetchrow(
-            """
-            INSERT INTO app_user (id, google_sub, email, display_name, picture_url,
-                                  created_at, last_seen_at)
-            VALUES ($1, $2, $3, $4, $5, $6, $6)
-            ON CONFLICT (google_sub) DO UPDATE
-               SET email        = EXCLUDED.email,
-                   display_name = EXCLUDED.display_name,
-                   picture_url  = EXCLUDED.picture_url,
-                   last_seen_at = EXCLUDED.last_seen_at
-            RETURNING id
-            """,
+        user_id = await conn.fetchval(
+            "SELECT auth_upsert_user($1, $2, $3, $4, $5, $6)",
             str(uuid.uuid4()),
             identity.sub,
             identity.email,
@@ -139,7 +134,7 @@ async def _upsert_user(pool: Any, identity: GoogleIdentity) -> str:
             identity.picture_url,
             now,
         )
-    return str(row["id"])
+    return str(user_id)
 
 
 @router.get("/google/callback")

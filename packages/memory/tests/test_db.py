@@ -8,7 +8,7 @@
 
 from __future__ import annotations
 
-from bluebower_memory.db import normalize_dsn_for_asyncpg
+from bluebower_memory.db import app_role_dsn, normalize_dsn_for_asyncpg
 from bluebower_memory.queue import PostgresQueue, ServiceBusQueue, build_queue
 
 # ══════════════════════════════════════════ DSN
@@ -77,3 +77,33 @@ def test_a_connection_string_selects_service_bus() -> None:
     用一张本地表当队列 —— KEDA 按 Service Bus 深度伸缩，于是 worker 永远不扩。"""
     conn = "Endpoint=sb://example.servicebus.windows.net/;SharedAccessKeyName=k;SharedAccessKey=v"
     assert isinstance(build_queue(None, conn, "q"), ServiceBusQueue)  # type: ignore[arg-type]
+
+
+# ══════════════════════════════════════════ 受限角色的连接串
+
+
+def test_app_role_dsn_keeps_sslmode() -> None:
+    """**丢掉 query 参数是这里唯一致命的错。** Azure 的连接串带 `sslmode=require`，
+    没有它连不上，而 asyncpg 报的是「服务端不支持 SSL」—— 完全不指向"连接串被重拼过"。
+    """
+    dsn = app_role_dsn(
+        "postgresql+asyncpg://owner:pw@bluebower.postgres.database.azure.com:5432/bb"
+        "?sslmode=require",
+        "s3cret",
+    )
+    assert dsn == (
+        "postgresql://bluebower_app:s3cret@bluebower.postgres.database.azure.com:5432/bb"
+        "?sslmode=require"
+    )
+
+
+def test_app_role_dsn_escapes_the_password() -> None:
+    """手填的口令里出现 `@` 或 `:` 时，不转义会把主机名解析到别处去。"""
+    dsn = app_role_dsn("postgresql://owner:pw@localhost:5432/bb", "p@ss:w/rd")
+    assert "@localhost:5432" in dsn
+    assert "p%40ss%3Aw%2Frd" in dsn
+
+
+def test_app_role_dsn_survives_a_missing_port() -> None:
+    dsn = app_role_dsn("postgresql://owner:pw@localhost/bb", "x")
+    assert dsn == "postgresql://bluebower_app:x@localhost/bb"

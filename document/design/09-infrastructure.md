@@ -49,6 +49,12 @@ CronJob:    digest-trigger     每天固定时间，触发 digest 邮件组装�
 - Postgres 关闭公网，走 Private Endpoint
 - agent-worker 出站白名单：`api.domain.com.au`、`data.vic.gov.au`、`api.anthropic.com`、Azure OpenAI 端点（embedding，§5.6）、Langfuse Cloud 端点（trace 第二 sink，§6.4）
 - **已评估的数据外流**：trace payload 含个人偏好与反馈文本（预算是收入代理，「我讨厌开放式厨房」是个人偏好）发往 Langfuse Cloud。这是本人关于本人的数据，风险可接受——但明确记录而非默认发出。领域数据、房源图片、成交价均不外流。
+- **数据库两个账号，对外那一面拿小的那个**（迁移 0015/0016）：owner 建表、跑迁移、给
+  worker 与脚本用（它们跨用户是本职）；`bluebower_app` 只有 DML，且 RLS 把每条语句
+  限制在一个人的行上。API 只拿后者的连接串，于是拿到 API 进程 ≠ 拿到所有人的数据。
+  两处必须跨用户的读各开一扇写明白的门：登录用 SECURITY DEFINER 函数（那一刻还不
+  知道你是谁），运维看板用 `trace_span_cross_user` 视图（名字刺眼是故意的）。
+  口令不进版本库，由 `scripts/provision_db_roles.py` 注入并自检。
 - 修复 agent 改代码只能开 PR
 
 ---

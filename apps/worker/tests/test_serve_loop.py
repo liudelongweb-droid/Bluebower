@@ -16,7 +16,11 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
-from bluebower_worker.main import _serve  # pyright: ignore[reportPrivateUsage]
+import pytest
+from bluebower_worker.main import (
+    _refuse_restricted_role,  # pyright: ignore[reportPrivateUsage]
+    _serve,  # pyright: ignore[reportPrivateUsage]
+)
 from bluebower_worker.runner import RunReport
 from bluebower_worker.settings import WorkerSettings
 
@@ -161,3 +165,46 @@ async def test_returns_terminal_total_across_cycles() -> None:
     total = await _serve_with(queue, _FakePool(), orchestrator, _settings())
 
     assert total == len(orchestrator.runs) > 0
+
+
+# ════════════════════════════════════════════ 连错账号
+
+
+class _RoleConn:
+    def __init__(self, role: str) -> None:
+        self._role = role
+
+    async def fetchval(self, _sql: str, *_args: object) -> str:
+        return self._role
+
+
+class _RolePool:
+    def __init__(self, role: str) -> None:
+        self._role = role
+
+    def acquire(self) -> Any:
+        conn = _RoleConn(self._role)
+
+        class _Ctx:
+            async def __aenter__(self) -> _RoleConn:
+                return conn
+
+            async def __aexit__(self, *_: object) -> None:
+                return None
+
+        return _Ctx()
+
+
+async def test_worker_refuses_the_restricted_role() -> None:
+    """连成 `bluebower_app` 时必须起不来。
+
+    **否则它会安静地空转**：worker 的第一步是跨用户地问「谁有待办」，而受限角色
+    在 RLS 下没绑归属就一行都看不见 —— 每 2 秒查一次、每次空集、日志一片祥和，
+    队列里的活没人干。把 APP_DATABASE_URL 误填进 DATABASE_URL 就是这个后果。
+    """
+    with pytest.raises(RuntimeError, match="bluebower_app"):
+        await _refuse_restricted_role(_RolePool("bluebower_app"))  # type: ignore[arg-type]
+
+
+async def test_worker_accepts_the_owner_role() -> None:
+    await _refuse_restricted_role(_RolePool("bluebower_pgSQL_admin"))  # type: ignore[arg-type]
