@@ -74,7 +74,7 @@
 5. **[08-evaluation.md](08-evaluation.md)** —— 没有 eval 就加 agent 等于盲飞
 6. 其余按需
 
-给面试官/雇主：**[12-decisions.md](12-decisions.md)** 是七条架构取舍，每条都附了理由；**[08-evaluation.md](08-evaluation.md)** 是可量化的部分。
+给面试官/雇主：**[12-decisions.md](12-decisions.md)** 是十条架构取舍，每条都附了理由；**[08-evaluation.md](08-evaluation.md)** 是可量化的部分。
 
 ---
 
@@ -93,12 +93,44 @@
 | §6.4 双 sink | `packages/telemetry/src/bluebower_telemetry/{setup,processor}.py` |
 | §6.5 span 不入领域事务 | `packages/curator/src/bluebower_curator/persist.py` |
 | §13 prompt caching 前缀 | `packages/telemetry/src/bluebower_telemetry/caching.py` |
+| §3.1.4 一轮属于一个人 | `runner.py:Orchestrator.for_user()` · `repo.py:Repo.for_user()` |
+| §3.1.4 常驻消费与两种节奏 | `apps/worker/src/bluebower_worker/main.py:_serve()` |
+| §3.6 per-user 日额度 | `runner.py:_start_of_day()` · `repo.py:user_spend_since()` |
+| §5.1.4 候选 = 收藏 | `staleness.py:STALENESS_SQL` 里的 `JOIN favorite` |
+| §8.4 行级安全 | 迁移 `0015_row_level_security` · `db.py:scope_to_user()` |
+| §8.4 两个数据库账号 | 迁移 `0016_app_login_role` · `scripts/provision_db_roles.py` |
+| §9.4 Google OIDC + 会话 JWT | `apps/api/src/bluebower_api/auth.py` · `apps/extension/background.js` |
 
 ---
 
 ## 当前状态
 
-**已实现并通过校验**（`ruff` 全绿 · `pyright` strict 0 error · 前端 `tsc` + `vite build` 通过）：
-契约层、telemetry、领域存储与失效查询、五个节点、LangGraph 图与外层循环、FastAPI 后端、React 前端、Dockerfile ×3、K8s manifests、Bicep、CI/CD。
+校验：`ruff` 全绿 · `pyright` strict 0 error · `pytest` 340 通过 · 前端 `tsc` + `vite build` 通过。
+**但「通过校验」和「真跑过」是两件事**，所以下面按后者分。
 
-**未实现**：Alembic 迁移脚本、Domain API client（等 ABN + portal 字段确认，见 §14.1）、digest 组装与 ACS 投递、`eval/` 目录、`curator/tools.py` 里三个数据源工具桩（学区/规划/交通）。
+**真跑过，库里有数据为证**（2026-08-20 查）：
+
+| | 证据 |
+|---|---|
+| 扩展采集 → 入库 | 17 条房源、18 条浏览、1 条有效收藏 |
+| 收藏 → 评分 → 看板 | 8 条估值、13 份调研、375 条 span |
+| 人工标注 → eval | 4 条标签、4 次 `eval_run`（`kind=golden`）、24 条指标 |
+| 行级安全与账号分工 | API 以受限账号跑通全部读写路径；跨用户写被策略拒绝 |
+
+**写了但从没跑过**：digest 组装与 ACS 投递（`notification_state` 0 行）；消融实验
+（`eval_run` 里没有一条 `kind=ablation`——README 根目录那张空表就是这个意思）；
+Service Bus（本地一直用 Postgres 队列实现）；SSE 进度流（本地 `REDIS_URL` 为空，
+checkpointer 退化为进程内，进度流禁用）。
+
+**挡在「端到端跑通」前面的**，按优先级：
+
+1. **看板没有登录界面**（§9.4）。每条按人的路由都要 `CurrentUser`，而 `apps/web`
+   从不发 `Authorization` 头——看板对 API 的调用现在一律 401。扩展那套 OIDC 流已经
+   能用，把它搬进前端即可。
+2. **最近一次真实评分是 2026-08-19 11:21**，早于常驻 worker、RLS 与受限账号那三次
+   改动。组件都各自验过，但「收藏 → 常驻 worker 自动评分 → 看板出分」这条完整链路
+   在新代码上还没端到端跑过一次。
+3. **从未部署**。`infra/` 的 manifests 一次都没 apply 过，首次部署要跑积压的迁移。
+
+**未实现**：Domain API client（等 ABN + portal 字段确认，见 §14.1）、`curator/tools.py`
+里三个数据源工具桩（学区/规划/交通）。

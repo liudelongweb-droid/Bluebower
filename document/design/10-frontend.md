@@ -66,8 +66,20 @@ ingress:
 - *JD 关键词匹配* → 中间路线是用 Next.js + `output: 'export'`，仍产出静态文件交 nginx，无需 Node pod（代价：基本只把 Next.js 当构建工具）
 - *将来要加需要 SEO 的公开落地页* → **不要迁 dashboard**，单独起一个静态站放落地页即可
 
-### 9.4 认证（待补）
+### 9.4 认证
 
-公网可访问的 dashboard 需要认证。单用户场景下建议 **Azure Entra ID + MSAL**——Azure 原生、与已有的 Workload Identity 体系一致、且展示了企业级认证模式。后端用 FastAPI 的 JWT 依赖校验 token。此项当前设计中尚未细化。
+原设计写的是「单用户场景下用 ingress 的 oauth2-proxy + Entra ID 挡在前面，应用只读它注入的头」。**浏览器扩展推翻了这个前提**：扩展直接从 `chrome-extension://` 发请求，前面没有 ingress 可以挡，它得自己拿一个能带在请求上的凭证，而且必须和看板是同一套身份——否则「扩展采集的收藏」与「看板显示的分数」会挂在两个不同的人名下。
+
+于是认证落回本服务：**Google OIDC + 自签会话 JWT**。选 Google 而不是 Entra 有个具体原因——这个组织背后是个人 Microsoft 账号，Entra 身份根本不会被物化（`AadUserStateException`），扩展的 app registration 也拒绝个人账号。
+
+```
+扩展 → chrome.identity.launchWebAuthFlow → /api/auth/google/start
+                                          → Google 同意页 → /api/auth/google/callback
+     ← 会话 JWT（30 天）——之后每个请求带 Authorization: Bearer
+```
+
+用户 id 是我们自己的 uuid4，不是 `google_sub`——接第二个身份提供方时，主键不该带着「这是个 Google 用户」的语义（迁移 `0011_app_user`）。
+
+⚠️ **看板还没有登录界面。** 每条按人的路由自 PR 30 起都要 `CurrentUser`，而 `apps/web` 从不发 `Authorization` 头——于是看板对 API 的调用现在一律 401，只有 `/evals/*` 这类不按人分的还能匿名读。这是当前**唯一**挡在「端到端跑通」前面的功能缺口，修法是把扩展那套 OIDC 流搬进前端（同一组端点，回跳 URI 加一条 allowlist）。`ApiSettings.auth_required` 这个开关就是为那一刻留的，目前没有任何端点读它。
 
 ---

@@ -84,19 +84,43 @@ listing_valuation(listing_id, scored_at,
 
 ##### 5.1.4 失效查询
 
+**候选 = 这个人当前收藏着的房源**，不是 `listing` 表里的全部。这一条是随浏览器扩展
+加上的，它推翻了原设计的一个前提：§3.1 设想的采集是 collector 按搜索条件去拉房源，
+**系统决定什么进库**，于是「在 listing 表里」与「是候选」是同一件事。扩展把前提反了
+过来——进库的是用户**浏览过的一切**，而浏览是探索性的，扫一眼不等于愿意为它花一次
+triage + research + valuation。实测一天的正常使用攒下 13 条候选，其中只有 1 条是真收
+藏的。收藏是明确意图，所以它就是候选集的定义；取消收藏的（`status = 'removed'`）也
+排除——那正是「我不要这条了」。
+
+**并且是「这一轮属于的那个人」收藏的。** 下面 SQL 里 `$4` 出现四次（`favorite`、
+`user_preference`、`criterion_set`，以及结尾 join 的 `listing_valuation`），**每一处漏掉都
+不报错，只是悄悄地错**：漏在 `favorite` 上是拿 A 的偏好去评 B 收藏的房子；漏在偏好或准则
+上是用别人的尺子；漏在估值上最隐蔽——A 评过的房源会让 B 看起来「不 stale」，于是 B 永远
+拿不到自己的分数，而全程没有任何一处异常。数据库层的兜底见 §8.4 的行级安全。
+
 ```sql
 WITH inputs AS (
   SELECT l.id AS listing_id,
          p.changed_at   AS pref_at,
          b.published_at AS baseline_at,
          r.changed_at   AS rubric_at,
+         c.changed_at   AS criteria_at,
          s.snapshot_at  AS listing_at
   FROM listing l
   JOIN latest_snapshot s ON s.listing_id = l.id
   LEFT JOIN market_baseline b
          ON b.suburb = l.suburb AND b.property_type = l.property_type
-  CROSS JOIN current_preference p
-  CROSS JOIN current_rubric r
+  -- 偏好与准则取**这个用户的**最新一版；rubric 共享（估值方法由运维调、按版本做
+  -- eval 归因）。准则是 LEFT JOIN 而非 CROSS JOIN —— 没配准则是合法状态，用
+  -- CROSS JOIN 会让整张失效表变空，表现是「worker 每次都说没有候选」而不报错。
+  CROSS JOIN LATERAL (SELECT changed_at FROM user_preference
+                       WHERE user_id = $4 ORDER BY version DESC LIMIT 1) p
+  CROSS JOIN LATERAL (SELECT changed_at FROM valuation_rubric
+                       ORDER BY changed_at DESC LIMIT 1) r
+  LEFT  JOIN LATERAL (SELECT changed_at FROM criterion_set
+                       WHERE user_id = $4 ORDER BY version DESC LIMIT 1) c ON TRUE
+  JOIN favorite fav ON fav.listing_id = l.id                -- ③ 候选 = 收藏
+                   AND fav.status = 'active' AND fav.user_id = $4
   WHERE l.status = 'still_listed'                     -- ① 状态过滤（§5.1.3）
     AND p.changed_at < now() - interval '10 minutes'  -- ② debounce（§5.1.1）
 )

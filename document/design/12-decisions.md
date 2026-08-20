@@ -10,6 +10,9 @@
    - **检索层用 LangChain**（`langchain-postgres` 的 PGVector + embeddings 封装，见 §5.6），这是常规用法且完全隔离于 agent 热路径。
 6. **trace 双 sink：Postgres 主存储 + Langfuse 看界面**（§6.4）。主存储不可让——因为 trace 同时承担 usage metering 且预算熔断在控制路径上读它，而 eval 的多项查询要 join 领域表。但 trace explorer 的 UI 没有自建价值：「证明它是 agent」最强的证据是消融实验的数字，不是可视化。**省下的前端工时投入 §7 的消融实验。**
 7. **checkpoint 放 Redis 带 48h TTL，不放 Postgres**（§3.1.4）。它的价值窗口只有分钟级、`persist` 提交后即为垃圾，想要的语义恰好是 TTL 自动过期——于是不必写清理策略、不必多一套迁移、领域库不堆积序列化执行状态。跨轮持久化由领域表承担。
+8. **收藏定义候选集，浏览不算**（§5.1.4）。浏览器扩展把「谁决定什么进库」反了过来——进库的是用户浏览过的一切，而扫一眼不等于愿意为它花一次 triage + research + valuation。实测一天正常使用攒下 13 条候选、只有 1 条真收藏。代价是收藏之前不会有任何分数，**这是有意的**：花钱的动作要由一次明确的意图触发。
+9. **按人存分数，共享调研**（迁移 0014）。`user_preference` / `criterion_set` / `listing_valuation` / `candidate_state` 这些「按谁的尺子量出来的」跟人走；`listing` / `listing_snapshot` / `market_baseline` / `research_report` 这些「关于房子和市场的事实」共享。共享 `research_report` 是成本上的关键——它占单套成本的 43%，两个人收藏同一套只调研一次，等于把第二个用户的账单砍掉近一半。`valuation_rubric` 同样共享：它是"我们怎么估值"这件事本身，由运维调、按版本做 eval 归因，不是某个用户的设定。
+10. **隔离靠数据库，不只靠代码**（迁移 0015/0016，§8.4）。应用层的 `Repo.for_user()` 失效方式是安静的：有人加一条查询忘了带 `WHERE user_id`，不报错，只是返回别人的行。RLS 把这个失效方式换掉——漏写的那条查询返回 0 行。**少数据是看得见的 bug，串数据是看不见的事故。** 代价是多一个数据库角色、两处必须跨用户的读要各开一扇写明白的门（登录用 SECURITY DEFINER 函数，运维看板用命名刺眼的视图）。
 
 ---
 

@@ -65,8 +65,8 @@ WITH inputs AS (
   -- 收藏是明确意图，所以它是候选集的定义。取消收藏的（status='removed'）也排除：
   -- 那正是"我不要这条了"。
   --
-  -- ⚠️ 多用户下这里要按 user_id 收紧 —— 现在是「任何人收藏过」，将来必须是
-  -- 「这一轮属于的那个人收藏过」，否则会拿 A 的偏好去评 B 收藏的房子。
+  -- ⚠️ `fav.user_id = $4` 不是可省的：不带它就是「任何人收藏过」，于是会拿 A 的
+  -- 偏好去评 B 收藏的房子 —— 而这不会报错，只会安静地记在 A 名下、花 A 的额度。
   JOIN favorite fav ON fav.listing_id = l.id AND fav.status = 'active'
                    AND fav.user_id = $4
   WHERE l.status = 'still_listed'                    -- ① 状态过滤（§5.1.3）

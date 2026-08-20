@@ -4,7 +4,7 @@
 
 > The satin bowerbird collects only blue objects, and is famously, obsessively selective about what it keeps. This system works the same way: it gathers Melbourne listings from several sources, discards almost all of them, and presents a small curated set with an argument for why each one is worth your attention.
 
-**Design docs:** [`document/design/`](document/design/) (written in Chinese) · **Status:** runs locally; the Azure manifests under [`infra/`](infra/) have never been applied, so there is no hosted demo yet.
+**Design docs:** [`document/design/`](document/design/) (written in Chinese) · **Status:** runs locally; the Azure manifests under [`infra/`](infra/) have never been applied, so there is no hosted demo yet. The dashboard is mid-way through the multi-user change — every per-person route now requires a session token and the web UI has no sign-in screen yet, so the board cannot reach the API until that lands (the browser extension already carries one).
 
 Where something is designed but not built, this page says so rather than omitting it — the gap between a design and its implementation is more useful stated than hidden.
 
@@ -127,7 +127,7 @@ Both are currently manual entries. The Victorian Government publishes suburb med
 | | |
 |---|---|
 | Cost accounting | Per model call, attributed to a span: input/output tokens, cache hits, USD. Every call goes through `InstrumentedAnthropic`; the raw SDK is never called directly |
-| Budget breaker | Deterministic middleware. A run that exceeds `RUN_BUDGET_CAP_USD` is stopped by code, not by asking a model to be frugal |
+| Budget breaker | Deterministic middleware, two layers. `RUN_BUDGET_CAP_USD` bounds one run — a runaway-loop fuse. `USER_DAILY_CAP_USD` bounds one person per day, which is the product guardrail: saving a listing starts a run, so a per-run cap stopped constraining the total the moment saving became the trigger. Both are code, not a model asked to be frugal |
 | Model routing | Haiku 4.5 for extraction and triage, Sonnet 5 for research, Opus 5 for valuation |
 | Idle compute cost | Zero by design — the worker scales to zero between runs (KEDA, not yet deployed) |
 | Headline cost/latency | Recorded per run in the span table; not yet aggregated here, for the same reason as the metrics above |
@@ -167,6 +167,8 @@ A few worth surfacing:
 - **A React SPA rather than Next.js** — no SEO surface, the backend already exists, and static hosting is cheaper and simpler on Kubernetes
 - **pgvector rather than a dedicated vector database** — the data volume does not justify another component
 - **No agent framework beyond LangGraph's state machine** — deterministic paths are plain code; agentic paths call the API directly, which keeps traces and costs legible
+- **Isolation is enforced by the database, not only by the code** — every per-person query carries its user, but that guard fails silently when someone forgets it. Row-level security turns a forgotten `WHERE` into zero rows instead of someone else's rows, and the API connects as a role that can neither read across users nor change the schema
+- **Saving a listing is what makes it a candidate** — the extension records everything you browse, and browsing is exploratory; paying for research and valuation should follow an explicit act of interest
 - **Numeric work stays in code** — models explain numbers, they never compute them
 
 ---
@@ -182,12 +184,15 @@ uv sync --all-packages
 
 uv run alembic -c packages/memory/alembic.ini upgrade head   # schema
 uv run python scripts/bootstrap_local.py                     # queue table + seed data
+uv run python scripts/provision_db_roles.py --generate       # optional: the API's restricted account
 ```
+
+The last one prints an `APP_DATABASE_URL` for `.env`. Skip it and the API falls back to the owner account with a warning at startup — fine for a single developer, but then row-level security is not enforcing anything, since policies do not apply to a table's owner.
 
 Then, in separate shells:
 
 ```bash
-uv run bluebower-worker                            # one orchestrator run
+uv run bluebower-worker                            # resident: consumes the queue (--once for a single pass)
 uv run uvicorn bluebower_api.main:app --port 8000  # API on :8000
 cd apps/web && npm install && npm run dev          # UI on :5173, proxies /api
 ```
