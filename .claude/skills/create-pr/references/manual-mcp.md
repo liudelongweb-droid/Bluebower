@@ -11,22 +11,42 @@ The server is a Node stdio process speaking JSON-RPC, not an HTTP endpoint. It n
 an `initialize` handshake and an `initialized` notification before it will accept a
 `tools/call`.
 
-## Two mechanics that bite
+## Do not go through `npx`
 
-**`.cmd` cannot be spawned without a shell.** Node ≥18.20 / 20.12 / 22 refuses to
-`spawn()` a `.cmd` file directly (the CVE-2024-27980 fix) and raises `EINVAL`.
-Upgrading Node does not help — the restriction is in every current release. Pass
-`shell: true`.
+The obvious invocation — `spawn('C:\\nvm4w\\nodejs\\npx.cmd', [...], { shell: true })` —
+**exits 0 immediately on this machine with no output at all**: no startup log, no
+response to `initialize`, nothing on stderr. It is indistinguishable from a missing
+PAT, and no amount of re-encoding the token fixes it. (The same `npx` command run
+straight from the shell works fine, which makes it worse to diagnose.)
 
-**Absolute path to `npx`.** If the environment's `PATH` predates the Node install
-(common right after `nvm install`, because the installer only writes the registry),
-a bare `npx` is not found. Use `C:\nvm4w\nodejs\npx.cmd`.
+Spawn the server's entry point with `node` instead. `npx` has already cached the
+package, so nothing needs downloading:
 
-**A cold `npx` can exceed a 120 s timeout.** The first run after the package cache
-is evicted spends most of its time resolving and unpacking, and the script prints
-`TIMEOUT` having never sent `tools/call`. Give it 180 s, and treat a timeout as
-*probably nothing happened* rather than *certainly nothing happened* — verify
-before retrying, or you risk a duplicate PR:
+```js
+const ENTRY = 'C:/Users/liude/AppData/Local/npm-cache/_npx/'
+            + '38bc830389a22c8c/node_modules/@azure-devops/mcp/dist/index.js';
+spawn(process.execPath, [ENTRY, 'DemoProjects2026', '-a', 'pat',
+                         '-d', 'repositories'],
+      { stdio: ['pipe', 'pipe', 'pipe'], env: process.env });
+```
+
+Find the hash directory once — it is stable — with:
+
+```bash
+find "$LOCALAPPDATA/npm-cache/_npx" -maxdepth 6 -name index.js -path "*azure-devops/mcp*"
+```
+
+If it is missing (cache evicted), run the `npx` command once from the shell to
+repopulate it, then go back to spawning `node`.
+
+`process.execPath` is the node binary already running the script, so no `PATH`
+lookup and no `.cmd`. That also sidesteps the reason the old advice needed
+`shell: true` at all: Node ≥18.20 / 20.12 / 22 refuses to `spawn()` a `.cmd` file
+directly (the CVE-2024-27980 fix) and raises `EINVAL`.
+
+**Timeouts still deserve a check before a retry.** Treat a `TIMEOUT` as *probably
+nothing happened* rather than *certainly nothing happened* — verify, or risk a
+duplicate PR:
 
 ```js
 send({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: {
@@ -36,37 +56,44 @@ send({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: {
 }});
 ```
 
-Azure DevOps does reject a second active PR for the same source/target pair, so a
-retry that *succeeds* proves the first attempt did not create anything. It is the
-retry that *fails* with a duplicate error that tells you to go look.
+Azure DevOps rejects a second active PR for the same source/target pair, so a retry
+that *succeeds* proves the first attempt created nothing. It is the retry that
+*fails* with a duplicate error that tells you to go look. (Observed once: a call
+timed out at 170 s and the listing came back empty — nothing had been created.)
 
 ## Script
 
 Save to a scratch directory — **never commit it**, and never put the PAT inside it.
+The PR description comes from a **file**, not from a string literal in the script:
+markdown full of backticks and apostrophes fights with JS quoting, and every edit to
+the script would otherwise mean retyping the description.
 
 ```js
 const { spawn } = require('node:child_process');
+const fs = require('node:fs');
 
-const DESCRIPTION = [
-  'English markdown, one array element per line.',
-  '',
-  'Max 4000 characters after joining.',
-].join('\n');
+const DESCRIPTION = fs.readFileSync(process.argv[2], 'utf8');
+const BRANCH = process.argv[3];
+const TITLE = process.argv[4];
+
+const ENTRY = 'C:/Users/liude/AppData/Local/npm-cache/_npx/'
+            + '38bc830389a22c8c/node_modules/@azure-devops/mcp/dist/index.js';
 
 const child = spawn(
-  'C:\\nvm4w\\nodejs\\npx.cmd',
-  ['-y', '@azure-devops/mcp', 'DemoProjects2026', '-a', 'pat',
-   '-d', 'repositories', 'pipelines', 'work'],
-  { stdio: ['pipe', 'pipe', 'pipe'], shell: true, env: process.env }
+  process.execPath,
+  [ENTRY, 'DemoProjects2026', '-a', 'pat', '-d', 'repositories'],
+  { stdio: ['pipe', 'pipe', 'pipe'], env: process.env }
 );
 
-const send = (o) => child.stdin.write(JSON.stringify(o) + '\n');
+const send = (o) => child.stdin.write(JSON.stringify(o) + '
+');
 let buf = '';
 
 child.stdout.on('data', (d) => {
   buf += d.toString();
   let i;
-  while ((i = buf.indexOf('\n')) !== -1) {
+  while ((i = buf.indexOf('
+')) !== -1) {
     const line = buf.slice(0, i).trim();
     buf = buf.slice(i + 1);
     if (!line) continue;
@@ -81,15 +108,15 @@ child.stdout.on('data', (d) => {
           action: 'create',
           project: 'BlueBower',
           repositoryId: 'BlueBower',
-          sourceRefName: 'refs/heads/<branch>',
+          sourceRefName: `refs/heads/${BRANCH}`,
           targetRefName: 'refs/heads/main',
-          title: '<english title>',
+          title: TITLE,
           description: DESCRIPTION.slice(0, 3990),
           isDraft: false,
         },
       }});
     } else if (msg.id === 2) {
-      console.log(JSON.stringify(msg.result ?? msg.error, null, 1).slice(0, 1200));
+      console.log(JSON.stringify(msg.result ?? msg.error).slice(0, 600));
       child.kill();
       process.exit(0);
     }
@@ -103,34 +130,48 @@ send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {
   protocolVersion: '2024-11-05', capabilities: {},
   clientInfo: { name: 'manual', version: '1.0' } } });
 
-setTimeout(() => { console.log('TIMEOUT'); child.kill(); process.exit(1); }, 120000);
+setTimeout(() => { console.log('TIMEOUT'); child.kill(); process.exit(1); }, 170000);
 ```
+
+The server logs its startup line to **stderr**, so `[stderr] {"message":"Starting
+Azure DevOps MCP Server",...}` appearing before the result is normal, not a warning.
 
 ## Running it
 
-Pass the PAT through the environment, never as a literal in the script:
-
-```powershell
-$env:Path = "C:\nvm4w\nodejs;$env:Path"
-$pat = '<the PAT>'
-$env:PERSONAL_ACCESS_TOKEN = [Convert]::ToBase64String(
-    [Text.Encoding]::UTF8.GetBytes(":" + $pat))   # leading colon is required
-node create-pr.js
-```
-
-From Git Bash, reading the raw PAT out of `.env` (see the skill's Authentication
-section for why it lives there):
+Pass the PAT through the environment, never as a literal in the script. From Git
+Bash, reading the raw PAT out of `.env` (see the skill's Authentication section for
+why it lives there):
 
 ```bash
-PAT=$(grep '^AZURE_DEVOPS_PAT=' .env | cut -d= -f2- | tr -d '\r\n')
+PAT=$(grep '^AZURE_DEVOPS_PAT=' .env | cut -d= -f2- | tr -d '
+
+')
 export PERSONAL_ACCESS_TOKEN=$(printf ':%s' "$PAT" | base64 -w0)
 unset PAT
-cd "$SCRATCHPAD" && PATH="/c/nvm4w/nodejs:$PATH" node create_pr.js
+cd "$SCRATCHPAD" && node create_pr.js "$SCRATCHPAD/pr_body.md"     feat/my-branch "My English title"
 ```
 
-Keep the script in the scratchpad, not the repo. Do not pipe the run through
-`grep -v` to tidy the output — buffering can swallow the result line and leave you
-unable to tell success from timeout.
+`tr -d '
+
+'` is not optional on Windows — a trailing CR corrupts the base64 and
+auth fails with the same unhelpful 401 as a missing colon. A correctly encoded token
+is roughly `4/3` the length of the raw PAT (84 → 116), which is enough to
+sanity-check without printing it.
+
+From PowerShell, if that is the shell you are in:
+
+```powershell
+$pat = (Select-String '^AZURE_DEVOPS_PAT=' .env).Line -replace '^AZURE_DEVOPS_PAT=',''
+$env:PERSONAL_ACCESS_TOKEN = [Convert]::ToBase64String(
+    [Text.Encoding]::UTF8.GetBytes(":" + $pat.Trim()))
+node create_pr.js pr_body.md feat/my-branch "My English title"
+```
+
+Use the `-replace`, not `.Substring(17)` — an off-by-one silently eats the first
+character of the PAT and you get a 401 that looks like a permissions problem.
+
+Do not pipe the run through `grep -v` to tidy the output — buffering can swallow the
+result line and leave you unable to tell success from timeout.
 
 A successful call returns `pullRequestId`; the PR is then at
 `https://dev.azure.com/DemoProjects2026/BlueBower/_git/BlueBower/pullrequest/<id>`.
@@ -141,8 +182,9 @@ Swap the `tools/call` for `{"jsonrpc":"2.0","id":2,"method":"tools/list","params
 Useful for checking which tools a domain set exposes — `tools/list` works before the
 PAT is validated, so it also distinguishes "server did not start" from "auth failed".
 
-With `repositories pipelines work` the server exposes 18 tools. The ones that matter
-here:
+The script above enables only `repositories`, which is all a PR needs; add
+`pipelines work` to the `-d` list for the other domains. With all three the server
+exposes 18 tools. The ones that matter here:
 
 | Tool | Use |
 |---|---|
