@@ -80,6 +80,10 @@ ingress:
 
 用户 id 是我们自己的 uuid4，不是 `google_sub`——接第二个身份提供方时，主键不该带着「这是个 Google 用户」的语义（迁移 `0011_app_user`）。
 
-⚠️ **看板还没有登录界面。** 每条按人的路由自 PR 30 起都要 `CurrentUser`，而 `apps/web` 从不发 `Authorization` 头——于是看板对 API 的调用现在一律 401，只有 `/evals/*` 这类不按人分的还能匿名读。这是当前**唯一**挡在「端到端跑通」前面的功能缺口，修法是把扩展那套 OIDC 流搬进前端（同一组端点，回跳 URI 加一条 allowlist）。`ApiSettings.auth_required` 这个开关就是为那一刻留的，目前没有任何端点读它。
+看板走同一组端点，只多一条白名单（`http://localhost:5173/auth/callback`，生产是 `https://<域名>/auth/callback`）。前端只做三件事：把 fragment 里的 token 收下、放进 localStorage、之后每个请求带上。会话放 localStorage 而不是 cookie——**cookie 对扩展没用**（它从 `chrome-extension://` 发请求），选 cookie 就得让服务端同时支持两种凭证形式，而两条认证路径意味着两处会漏。
+
+⚠️ **进度流不能用 `EventSource`。** 那个 API 设不了请求头，而 `/runs/progress` 要 `Authorization`。把 token 塞进 query 是另一条路，但那会把一个 30 天的会话写进 nginx 访问日志与浏览器历史。所以前端用 `fetch` + `ReadableStream` 自己解一层 SSE（帧以空行分隔）——顺带修掉了 EventSource 那个「流结束一律当断线」的无限重连。代价是不再自动重连：进度流是尽力而为的展示，断了就断了，页面上的数字仍由 TanStack Query 拉。
+
+`ApiSettings.auth_required` 目前仍然没有任何端点读它——按人的路由本来就要 token，它留给「把 `/evals/*` 这类现在匿名可读的也关起来」那一步。
 
 ---

@@ -4,6 +4,73 @@
  */
 
 export interface paths {
+    "/auth/google/callback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Callback
+         * @description Google 回调。校验 state → 换码 → 落库 → 带着会话 token 跳回客户端。
+         *
+         *     **token 放在 fragment（`#`）而不是 query（`?`）**：fragment 不会被浏览器发到
+         *     任何服务端，也不进 Referer 和服务器访问日志。`launchWebAuthFlow` 拿到的是
+         *     整个 URL，两种都读得到，所以这里没有代价。
+         */
+        get: operations["callback_auth_google_callback_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/google/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Start
+         * @description 发起登录。`redirect_uri` 必须在白名单里 —— 见 `auth.check_redirect`。
+         */
+        get: operations["start_auth_google_start_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/me": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Me
+         * @description 当前会话对应的人。**这是目前唯一需要认证的端点**。
+         *
+         *     它同时是扩展验证登录成功的探针：token 能换回一个 email，说明整条链路
+         *     （state 签名 → Google → 落库 → 会话签发 → 会话校验）都通了。
+         */
+        get: operations["me_auth_me_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/criteria": {
         parameters: {
             query?: never;
@@ -174,6 +241,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/ingest/favorite": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Record Favorite
+         * @description REA 那颗收藏星的状态变更。新收藏会入队跑主流程。
+         */
+        post: operations["record_favorite_ingest_favorite_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ingest/view": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Record View
+         * @description 看了一眼。每次都记一行浏览，内容变了才追加快照。
+         */
+        post: operations["record_view_ingest_view_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/listings": {
         parameters: {
             query?: never;
@@ -317,7 +424,13 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List Runs */
+        /**
+         * List Runs
+         * @description **只列这个人的轮次。**
+         *
+         *     span 的 `user_id` 可空（系统级任务不属于任何人），所以这里是 `= $2` 而不是
+         *     `IS NOT DISTINCT FROM` —— 系统轮次不该出现在用户的列表里。
+         */
         get: operations["list_runs_runs_get"];
         put?: never;
         post?: never;
@@ -382,7 +495,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Trigger */
+        /**
+         * Trigger
+         * @description 手动触发一轮。**只动这个人自己的房源。**
+         */
         post: operations["trigger_runs_trigger_post"];
         delete?: never;
         options?: never;
@@ -486,6 +602,30 @@ export interface components {
             /** Weight */
             weight: number;
         };
+        /**
+         * Capture
+         * @description 扩展发来的一条抓取消息。
+         *
+         *     字段名带 camelCase **别名**：消息由 content.js 组装，那边的惯例是 camelCase，
+         *     而 Python 这侧不该因此变成 camelCase。别名让两边各自保持自己的写法。
+         */
+        Capture: {
+            /** Capturedat */
+            capturedAt?: string | null;
+            /** Listingid */
+            listingId?: string | null;
+            /** Payload */
+            payload?: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Script
+             * @default
+             */
+            script: string;
+            /** Url */
+            url: string;
+        };
         /** CostSummary */
         CostSummary: {
             /** Cache Hit Ratio */
@@ -553,6 +693,58 @@ export interface components {
             /** Version */
             version: number;
         };
+        /** FavoriteCapture */
+        FavoriteCapture: {
+            /** Capturedat */
+            capturedAt?: string | null;
+            /** Listingid */
+            listingId?: string | null;
+            /** Payload */
+            payload?: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Script
+             * @default
+             */
+            script: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "saved" | "unsaved";
+            /** @default on-load */
+            trigger: components["schemas"]["FavoriteTrigger"];
+            /** Url */
+            url: string;
+        };
+        /** FavoriteReceipt */
+        FavoriteReceipt: {
+            /** Changed */
+            changed: boolean;
+            /** Listing Id */
+            listing_id: string;
+            /** Run Id */
+            run_id?: string | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "saved" | "unsaved";
+        };
+        /**
+         * FavoriteTrigger
+         * @description 这条收藏是怎么被察觉到的。
+         *
+         *     ⚠️ 两者必须分开，否则"今天收藏了几套"这个数字会失真：装扩展之前就收藏过的
+         *     房源全是 `ON_LOAD`，它们不是今天的动作。
+         *
+         *     判定依据在扩展的 content.js —— REA 的按钮在首屏渲染成"未收藏"，一秒后客户端
+         *     拉到用户的收藏列表才翻过来，这在 DOM 上与用户真的点了收藏完全一样。区分靠的是
+         *     **翻转前面有没有真实手势**。
+         * @enum {string}
+         */
+        FavoriteTrigger: "user-action" | "on-load";
         /**
          * Feedback
          * @description §5.5 自然语言反馈闭环。也是 §5.6 方案 C 的 embedding 输入。
@@ -744,6 +936,17 @@ export interface components {
             state_at: string | null;
             /** State Detail */
             state_detail: string | null;
+        };
+        /** Me */
+        Me: {
+            /** Display Name */
+            display_name?: string | null;
+            /** Email */
+            email: string;
+            /** Id */
+            id: string;
+            /** Picture Url */
+            picture_url?: string | null;
         };
         /** MetricPoint */
         MetricPoint: {
@@ -1114,6 +1317,17 @@ export interface components {
          * @enum {string}
          */
         Verdict: "satisfied" | "unsatisfied" | "unknown";
+        /** ViewReceipt */
+        ViewReceipt: {
+            /** Has Description */
+            has_description: boolean;
+            /** Listing Id */
+            listing_id: string;
+            /** Snapshot Written */
+            snapshot_written: boolean;
+            /** Views */
+            views: number;
+        };
         /**
          * WeightSource
          * @description 权重的来源 —— 每个数字都要能回答「你凭什么是这个值」。
@@ -1236,6 +1450,90 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    callback_auth_google_callback_get: {
+        parameters: {
+            query: {
+                code: string;
+                state: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_auth_google_start_get: {
+        parameters: {
+            query: {
+                /** @description Where to send the browser once signed in. */
+                redirect_uri: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    me_auth_me_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Me"];
+                };
+            };
+        };
+    };
     current_criteria_criteria_get: {
         parameters: {
             query?: never;
@@ -1457,6 +1755,72 @@ export interface operations {
                     "application/json": {
                         [key: string]: string;
                     };
+                };
+            };
+        };
+    };
+    record_favorite_ingest_favorite_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FavoriteCapture"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FavoriteReceipt"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    record_view_ingest_view_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Capture"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ViewReceipt"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

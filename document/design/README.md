@@ -124,13 +124,16 @@ checkpointer 退化为进程内，进度流禁用）。
 
 **挡在「端到端跑通」前面的**，按优先级：
 
-1. **看板没有登录界面**（§9.4）。每条按人的路由都要 `CurrentUser`，而 `apps/web`
-   从不发 `Authorization` 头——看板对 API 的调用现在一律 401。扩展那套 OIDC 流已经
-   能用，把它搬进前端即可。
-2. **最近一次真实评分是 2026-08-19 11:21**，早于常驻 worker、RLS 与受限账号那三次
+1. **最近一次真实评分是 2026-08-19 11:21**，早于常驻 worker、RLS 与受限账号那三次
    改动。组件都各自验过，但「收藏 → 常驻 worker 自动评分 → 看板出分」这条完整链路
    在新代码上还没端到端跑过一次。
-3. **从未部署**。`infra/` 的 manifests 一次都没 apply 过，首次部署要跑积压的迁移。
+2. **从未部署**。`infra/` 的 manifests 一次都没 apply 过，首次部署要跑积压的迁移。
+
+看板的登录已经补上（§9.4）：token 存 localStorage、每个请求带 `Authorization`、
+`/auth/callback` 收 fragment。**浏览器里的点击流程尚未实测**——这台机器上没有无头
+浏览器，验到的是它依赖的每一条服务端路径（白名单内 302 / 白名单外 400、带 token 的
+`/api/auth/me` 与 `/api/listings` 200、无 token 401、SSE 带 token 收到帧、深链
+`/auth/callback` 返回 SPA）。
 
 **未实现**：Domain API client（等 ABN + portal 字段确认，见 §14.1）、`curator/tools.py`
 里三个数据源工具桩（学区/规划/交通）。

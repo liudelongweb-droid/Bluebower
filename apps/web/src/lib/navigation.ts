@@ -11,7 +11,7 @@
 import { createElement, type AnchorHTMLAttributes, type ReactElement } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 
-export type AppRoute = "/" | "/evals" | "/runs" | "/preferences";
+export type AppRoute = "/" | "/evals" | "/runs" | "/preferences" | "/auth/callback";
 
 export function useAppNavigate(): (to: AppRoute) => void {
   const navigate = useNavigate();

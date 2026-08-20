@@ -4,7 +4,7 @@
 
 > The satin bowerbird collects only blue objects, and is famously, obsessively selective about what it keeps. This system works the same way: it gathers Melbourne listings from several sources, discards almost all of them, and presents a small curated set with an argument for why each one is worth your attention.
 
-**Design docs:** [`document/design/`](document/design/) (written in Chinese) · **Status:** runs locally; the Azure manifests under [`infra/`](infra/) have never been applied, so there is no hosted demo yet. The dashboard is mid-way through the multi-user change — every per-person route now requires a session token and the web UI has no sign-in screen yet, so the board cannot reach the API until that lands (the browser extension already carries one).
+**Design docs:** [`document/design/`](document/design/) (written in Chinese) · **Status:** runs locally; the Azure manifests under [`infra/`](infra/) have never been applied, so there is no hosted demo yet. The dashboard signs in with Google and carries a session token, the same way the browser extension does; the click-through has not been exercised in a browser here, only the server paths behind it.
 
 Where something is designed but not built, this page says so rather than omitting it — the gap between a design and its implementation is more useful stated than hidden.
 

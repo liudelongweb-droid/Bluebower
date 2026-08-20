@@ -120,6 +120,60 @@
         "title": "AssessmentRow",
         "type": "object"
       },
+      "Capture": {
+        "description": "扩展发来的一条抓取消息。\n\n字段名带 camelCase **别名**：消息由 content.js 组装，那边的惯例是 camelCase，\n而 Python 这侧不该因此变成 camelCase。别名让两边各自保持自己的写法。",
+        "properties": {
+          "capturedAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Capturedat"
+          },
+          "listingId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Listingid"
+          },
+          "payload": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Payload"
+          },
+          "script": {
+            "default": "",
+            "title": "Script",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "title": "Capture",
+        "type": "object"
+      },
       "CostSummary": {
         "properties": {
           "cache_hit_ratio": {
@@ -298,6 +352,119 @@
         ],
         "title": "CriterionSet",
         "type": "object"
+      },
+      "FavoriteCapture": {
+        "properties": {
+          "capturedAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Capturedat"
+          },
+          "listingId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Listingid"
+          },
+          "payload": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Payload"
+          },
+          "script": {
+            "default": "",
+            "title": "Script",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "saved",
+              "unsaved"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "trigger": {
+            "$ref": "#/components/schemas/FavoriteTrigger",
+            "default": "on-load"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url",
+          "state"
+        ],
+        "title": "FavoriteCapture",
+        "type": "object"
+      },
+      "FavoriteReceipt": {
+        "properties": {
+          "changed": {
+            "title": "Changed",
+            "type": "boolean"
+          },
+          "listing_id": {
+            "title": "Listing Id",
+            "type": "string"
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id"
+          },
+          "state": {
+            "enum": [
+              "saved",
+              "unsaved"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "listing_id",
+          "state",
+          "changed"
+        ],
+        "title": "FavoriteReceipt",
+        "type": "object"
+      },
+      "FavoriteTrigger": {
+        "description": "这条收藏是怎么被察觉到的。\n\n⚠️ 两者必须分开，否则\"今天收藏了几套\"这个数字会失真：装扩展之前就收藏过的\n房源全是 `ON_LOAD`，它们不是今天的动作。\n\n判定依据在扩展的 content.js —— REA 的按钮在首屏渲染成\"未收藏\"，一秒后客户端\n拉到用户的收藏列表才翻过来，这在 DOM 上与用户真的点了收藏完全一样。区分靠的是\n**翻转前面有没有真实手势**。",
+        "enum": [
+          "user-action",
+          "on-load"
+        ],
+        "title": "FavoriteTrigger",
+        "type": "string"
       },
       "Feedback": {
         "description": "§5.5 自然语言反馈闭环。也是 §5.6 方案 C 的 embedding 输入。",
@@ -901,6 +1068,46 @@
           "spans"
         ],
         "title": "ListingProgress",
+        "type": "object"
+      },
+      "Me": {
+        "properties": {
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "picture_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Picture Url"
+          }
+        },
+        "required": [
+          "id",
+          "email"
+        ],
+        "title": "Me",
         "type": "object"
       },
       "MetricPoint": {
@@ -1657,6 +1864,34 @@
         "title": "Verdict",
         "type": "string"
       },
+      "ViewReceipt": {
+        "properties": {
+          "has_description": {
+            "title": "Has Description",
+            "type": "boolean"
+          },
+          "listing_id": {
+            "title": "Listing Id",
+            "type": "string"
+          },
+          "snapshot_written": {
+            "title": "Snapshot Written",
+            "type": "boolean"
+          },
+          "views": {
+            "title": "Views",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "listing_id",
+          "views",
+          "snapshot_written",
+          "has_description"
+        ],
+        "title": "ViewReceipt",
+        "type": "object"
+      },
       "WeightSource": {
         "description": "权重的来源 —— 每个数字都要能回答「你凭什么是这个值」。",
         "enum": [
@@ -1870,6 +2105,121 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/auth/google/callback": {
+      "get": {
+        "description": "Google 回调。校验 state → 换码 → 落库 → 带着会话 token 跳回客户端。\n\n**token 放在 fragment（`#`）而不是 query（`?`）**：fragment 不会被浏览器发到\n任何服务端，也不进 Referer 和服务器访问日志。`launchWebAuthFlow` 拿到的是\n整个 URL，两种都读得到，所以这里没有代价。",
+        "operationId": "callback_auth_google_callback_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "title": "Code",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "state",
+            "required": true,
+            "schema": {
+              "title": "State",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Callback",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/auth/google/start": {
+      "get": {
+        "description": "发起登录。`redirect_uri` 必须在白名单里 —— 见 `auth.check_redirect`。",
+        "operationId": "start_auth_google_start_get",
+        "parameters": [
+          {
+            "description": "Where to send the browser once signed in.",
+            "in": "query",
+            "name": "redirect_uri",
+            "required": true,
+            "schema": {
+              "description": "Where to send the browser once signed in.",
+              "title": "Redirect Uri",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Start",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/auth/me": {
+      "get": {
+        "description": "当前会话对应的人。**这是目前唯一需要认证的端点**。\n\n它同时是扩展验证登录成功的探针：token 能换回一个 email，说明整条链路\n（state 签名 → Google → 落库 → 会话签发 → 会话校验）都通了。",
+        "operationId": "me_auth_me_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Me"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Me",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
     "/criteria": {
       "get": {
         "description": "当前准则集。**没配置时返回 null 而不是 404** —— 与 `Repo.current_criteria`\n的语义一致：偏好是运行前提，准则是叠在上面的打分机制，缺席不是错误。",
@@ -2178,6 +2528,90 @@
         "summary": "Health",
         "tags": [
           "ops"
+        ]
+      }
+    },
+    "/ingest/favorite": {
+      "post": {
+        "description": "REA 那颗收藏星的状态变更。新收藏会入队跑主流程。",
+        "operationId": "record_favorite_ingest_favorite_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FavoriteCapture"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FavoriteReceipt"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Record Favorite",
+        "tags": [
+          "ingest"
+        ]
+      }
+    },
+    "/ingest/view": {
+      "post": {
+        "description": "看了一眼。每次都记一行浏览，内容变了才追加快照。",
+        "operationId": "record_view_ingest_view_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Capture"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ViewReceipt"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Record View",
+        "tags": [
+          "ingest"
         ]
       }
     },
@@ -2511,6 +2945,7 @@
     },
     "/runs": {
       "get": {
+        "description": "**只列这个人的轮次。**\n\nspan 的 `user_id` 可空（系统级任务不属于任何人），所以这里是 `= $2` 而不是\n`IS NOT DISTINCT FROM` —— 系统轮次不该出现在用户的列表里。",
         "operationId": "list_runs_runs_get",
         "parameters": [
           {
@@ -2600,6 +3035,7 @@
     },
     "/runs/trigger": {
       "post": {
+        "description": "手动触发一轮。**只动这个人自己的房源。**",
         "operationId": "trigger_runs_trigger_post",
         "requestBody": {
           "content": {

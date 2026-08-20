@@ -17,6 +17,7 @@
 
 import createClient from "openapi-fetch";
 import { config } from "../config";
+import { clearSession, sessionToken } from "./session";
 import type { components, paths } from "./api-schema";
 
 export const client = createClient<paths>({ baseUrl: config.apiBaseUrl });
@@ -55,6 +56,7 @@ export type ContractsInSync = [
   AssertTrue<Equals<AssessmentRow, Schema<"AssessmentRow">>>,
   AssertTrue<Equals<ListingLabel, Schema<"ListingLabel">>>,
   AssertTrue<Equals<CriterionSet, Schema<"CriterionSet">>>,
+  AssertTrue<Equals<Me, Schema<"Me">>>,
   AssertTrue<Equals<CriterionProposal, Schema<"CriterionProposal">>>,
   AssertTrue<Equals<ThresholdCriterion, Schema<"ThresholdCriterion">>>,
   AssertTrue<Equals<ProximityCriterion, Schema<"ProximityCriterion">>>,
@@ -363,10 +365,27 @@ export interface RunSummary {
 }
 
 // ─────────────────────────────────────────────── 纯 fetch 函数
+
+/**
+ * 带会话 token 的 fetch。**每一条打 API 的路都要走这里** —— 按人的路由（除
+ * `/evals/*` 与 `/zones` 外几乎全部）没有 token 就是 401。
+ *
+ * 401 时清掉会话：过期或被撤销的 token 留在 localStorage 里只会让每个请求都失败，
+ * 而清掉它会让外壳（`App`）立刻渲染登录页。**不在这里跳转** —— 这一层不认识路由。
+ */
+export async function authFetch(input: string | URL, init: RequestInit = {}): Promise<Response> {
+  const headers = new Headers(init.headers);
+  const token = sessionToken();
+  if (token) headers.set("Authorization", `Bearer ${token}`);
+  const res = await fetch(input, { ...init, headers });
+  if (res.status === 401) clearSession("Your session expired. Sign in again to see your board.");
+  return res;
+}
+
 async function get<T>(path: string, params?: Record<string, string | number>): Promise<T> {
   const url = new URL(`${config.apiBaseUrl}/api${path}`, window.location.origin);
   for (const [k, v] of Object.entries(params ?? {})) url.searchParams.set(k, String(v));
-  const res = await fetch(url, { headers: { accept: "application/json" } });
+  const res = await authFetch(url, { headers: { accept: "application/json" } });
   if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
   return res.json() as Promise<T>;
 }
@@ -386,13 +405,16 @@ export const api = {
 
   criteria: () => get<CriterionSet | null>("/criteria"),
 
+  /** 当前会话对应的人。**同时是 token 还有效的探针** —— 它 401 就说明该重新登录。 */
+  me: () => get<Me>("/auth/me"),
+
   /** 某数据集里可选的区域名。名字必须与数据集逐字一致，所以前端应当**选**而不是打。 */
   zones: (dataset: string) => get<ZoneCatalog>("/zones", { dataset }),
 
   /** 解构一句自由输入。**只返回提案，不落库** —— 用户看过、补全参数后才随
       整集 PUT 一起保存。503 = API 进程没配 ANTHROPIC_API_KEY。 */
   proposeCriterion: async (text: string) => {
-    const res = await fetch(`${config.apiBaseUrl}/api/criteria/propose`, {
+    const res = await authFetch(`${config.apiBaseUrl}/api/criteria/propose`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ text }),
@@ -402,7 +424,7 @@ export const api = {
   },
 
   updateCriteria: async (criteria: Criterion[]) => {
-    const res = await fetch(`${config.apiBaseUrl}/api/criteria`, {
+    const res = await authFetch(`${config.apiBaseUrl}/api/criteria`, {
       method: "PUT",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ criteria }),
@@ -428,7 +450,7 @@ export const api = {
     get<ListingProgress>(`/listings/${encodeURIComponent(listingId)}/progress`),
 
   triggerRun: async (listingIds?: string[]) => {
-    const res = await fetch(`${config.apiBaseUrl}/api/runs/trigger`, {
+    const res = await authFetch(`${config.apiBaseUrl}/api/runs/trigger`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ listing_ids: listingIds ?? null }),
@@ -449,7 +471,7 @@ export const api = {
     verdict: "liked" | "skipped",
     reason?: string,
   ) => {
-    const res = await fetch(`${config.apiBaseUrl}/api/feedback`, {
+    const res = await authFetch(`${config.apiBaseUrl}/api/feedback`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
@@ -472,7 +494,7 @@ export const api = {
     listingId: string,
     body: { fit?: number | null; sold_price?: number | null; note?: string | null },
   ) => {
-    const res = await fetch(
+    const res = await authFetch(
       `${config.apiBaseUrl}/api/listings/${encodeURIComponent(listingId)}/label`,
       {
         method: "PUT",
@@ -495,6 +517,14 @@ export interface ListingLabel {
   criterion_set_version: number | null;
 }
 
+export interface Me {
+  id: string;
+  email: string;
+  /** 可选而非可空：Google 不一定给名字与头像（服务端的 Pydantic 默认 None）。 */
+  display_name?: string | null;
+  picture_url?: string | null;
+}
+
 // ─────────────────────────────────────────────── SSE
 export interface ProgressEvent {
   run_id: string | null;
@@ -506,22 +536,58 @@ export interface ProgressEvent {
 }
 
 /**
- * 原生 EventSource —— 不需要额外库。同源之后无需处理 CORS。
+ * 进度流。**不能用 `EventSource`** —— 它设不了请求头，而 `/runs/progress` 要
+ * `Authorization`。把 token 塞进 query 是另一条路，但那会把一个 30 天的会话
+ * 写进 nginx 访问日志与浏览器历史，代价太大。于是用 `fetch` + `ReadableStream`
+ * 自己解一层 SSE：帧以空行分隔，每帧几行 `event:` / `data:`。
  *
- * ⚠️ **收到 `notice` 必须主动 close()。** 无 Redis 时后端发一条 notice 就结束流，
- * 而 EventSource 把「流结束」一律当成断线并自动重连 —— 于是每几秒打一次 API，
- * 无限循环（实测日志里刷了十几条 `GET /api/runs/progress`）。这一路既浪费，
- * 又会把真正的断线淹掉。
+ * ⚠️ **收到 `notice` 主动结束。** 无 Redis 时后端发一条 notice 就关流；
+ * 换成 EventSource 会把「流结束」当断线无限重连（实测刷了十几条请求）。
+ *
+ * 与 EventSource 的另一个差别：**这里不自动重连**。进度流是尽力而为的展示，
+ * 不是真相来源 —— 断了就断了，页面上的数字仍由 TanStack Query 拉。
  */
 export function subscribeProgress(onEvent: (e: ProgressEvent) => void): () => void {
-  const source = new EventSource(config.progressPath);
-  source.addEventListener("notice", () => source.close());
-  source.addEventListener("span", (evt) => {
-    try {
-      onEvent(JSON.parse((evt as MessageEvent<string>).data) as ProgressEvent);
-    } catch {
-      /* 忽略畸形事件 —— 进度流是尽力而为的展示，不是真相来源 */
+  const controller = new AbortController();
+
+  const run = async (): Promise<void> => {
+    const res = await authFetch(`${config.apiBaseUrl}${config.progressPath}`, {
+      headers: { accept: "text/event-stream" },
+      signal: controller.signal,
+    });
+    if (!res.ok || res.body === null) return;
+
+    const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+    let buffer = "";
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return;
+      buffer += value.replace(/\r\n/g, "\n");
+      let split = buffer.indexOf("\n\n");
+      for (; split !== -1; split = buffer.indexOf("\n\n")) {
+        const frame = buffer.slice(0, split);
+        buffer = buffer.slice(split + 2);
+        let event = "message";
+        let data = "";
+        for (const line of frame.split("\n")) {
+          if (line.startsWith("event:")) event = line.slice(6).trim();
+          else if (line.startsWith("data:")) data += line.slice(5).trim();
+        }
+        if (event === "notice") {
+          controller.abort();
+          return;
+        }
+        if (event !== "span" || data === "") continue;
+        try {
+          onEvent(JSON.parse(data) as ProgressEvent);
+        } catch {
+          /* 忽略畸形事件 —— 进度流是尽力而为的展示，不是真相来源 */
+        }
+      }
     }
-  });
-  return () => source.close();
+  };
+
+  // abort 会让 fetch/reader 抛 AbortError —— 那是正常的取消路径，不是错误。
+  void run().catch(() => undefined);
+  return () => controller.abort();
 }
