@@ -318,6 +318,39 @@ class Repo:
                 [(lid, lat, lon) for lid, (lat, lon) in points.items()],
             )
 
+    async def listings_missing_land_size(self, listing_ids: list[str]) -> list[str]:
+        """这些房源里，还缺土地面积的那些。
+
+        `land` 准则的权重仅次于通勤，而 REA 的 `propertySizes.land` 经常是 null
+        （实测 6 条缺 1 条，结果页那 24 条更是全缺）。缺了它这条准则判 UNKNOWN、
+        退出加权分母 —— 分数看起来完全正常，只是少了三成权重。
+        """
+        if not listing_ids:
+            return []
+        async with self._acquire() as conn:
+            rows = await conn.fetch(
+                "SELECT id FROM listing WHERE id = ANY($1::text[]) AND land_size_sqm IS NULL",
+                listing_ids,
+            )
+        return [r["id"] for r in rows]
+
+    async def save_land_sizes(self, sizes: dict[str, int]) -> None:
+        """把补到的土地面积写回 `listing`。
+
+        ⚠️ **只填空，不覆盖**（`WHERE land_size_sqm IS NULL`），与 `save_coordinates`
+        同一个理由：结构化字段里已有的值来自房源登记，比事后补的更可信。
+
+        同样落在 `listing` 而不是快照上，所以补齐**不会**触发失效重评 ——
+        必须发生在评分之前。
+        """
+        if not sizes:
+            return
+        async with self._acquire() as conn:
+            await conn.executemany(
+                "UPDATE listing SET land_size_sqm = $2 WHERE id = $1 AND land_size_sqm IS NULL",
+                list(sizes.items()),
+            )
+
     async def current_criteria(self) -> CriterionSet | None:
         """当前准则集。**没有配置时返回 None 而不是抛错。**
 

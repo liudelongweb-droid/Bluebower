@@ -17,7 +17,13 @@ from __future__ import annotations
 import logging
 
 import httpx
-from bluebower_collector import ZoneIndex, fetch_travel_matrix, geocode_addresses
+from bluebower_collector import (
+    ZoneIndex,
+    fetch_travel_matrix,
+    fill_gaps,
+    find_parcels,
+    geocode_addresses,
+)
 from bluebower_contracts import (
     NEEDS_COORDINATES,
     NEEDS_ZONE_LOOKUP,
@@ -26,6 +32,7 @@ from bluebower_contracts import (
 )
 from bluebower_curator import DerivedFacts
 from bluebower_memory import Repo
+from bluebower_telemetry import InstrumentedAnthropic
 
 log = logging.getLogger(__name__)
 
@@ -38,6 +45,7 @@ async def derive_facts(
     zones: ZoneIndex | None = None,
     routes_api_key: str | None = None,
     geocode_api_key: str | None = None,
+    client: InstrumentedAnthropic | None = None,
 ) -> dict[str, DerivedFacts]:
     """整批候选 → 每个 listing_id 的 `DerivedFacts`。
 
@@ -72,6 +80,8 @@ async def derive_facts(
                 await repo.save_coordinates(found)
                 points = {**points, **found}
 
+    await _fill_land_sizes(repo, listing_ids, points, facts, client=client)
+
     missing = len(listing_ids) - len(points)
     if missing:
         log.warning(
@@ -95,11 +105,11 @@ async def derive_facts(
     # ── 路由：每条 proximity 准则一次矩阵请求
     proximity = [c for c in criteria.criteria if isinstance(c, ProximityCriterion)]
     if proximity:
-        async with httpx.AsyncClient() as client:
+        # 局部名叫 http：`client` 是这个函数的参数（模型客户端），遮蔽它会让
+        # 「谁是哪个 client」变成读代码时要回头确认的事。
+        async with httpx.AsyncClient() as http:
             for criterion in proximity:
-                quotes = await fetch_travel_matrix(
-                    client, points, criterion, api_key=routes_api_key
-                )
+                quotes = await fetch_travel_matrix(http, points, criterion, api_key=routes_api_key)
                 for listing_id, quote in quotes.items():
                     facts[listing_id].travel_minutes[criterion.key] = quote.minutes
                 if quotes:
@@ -111,3 +121,78 @@ async def derive_facts(
                     )
 
     return facts
+
+
+async def _fill_land_sizes(
+    repo: Repo,
+    listing_ids: list[str],
+    points: dict[str, tuple[float, float]],
+    facts: dict[str, DerivedFacts],
+    *,
+    client: InstrumentedAnthropic | None,
+) -> None:
+    """土地面积的三层补齐。**顺序不能反，因为来源的可信度不同。**
+
+        ① 地籍   坐标 → Vicmap 地块 → 反算面积。登记事实，免 key，一次点查
+        ② 文案   中介文案里那句「Set on a generous 492sqm allotment」，模型来读
+        ③ 记账   仍然缺的，把**查过什么**写进 `facts.unresolved`，不填值
+
+    地籍在前是因为它是登记事实，而文案是卖方措辞：59 Fairview 的 red flag 里那句
+    「558 sqm approx. 只来自营销文案、未经核实」正是这个顺序存在的理由 —— 若地籍
+    查出 542，那 558 就该被替换，不是反过来。
+
+    ⚠️ **第三层绝不发明值。** 要求模型「保证字段齐全」时它一定交得出一个数，而那个
+    数与真值长得一模一样，会一路进 fit 分、进 eval、进 golden set。这里宁可让 land
+    准则判 UNKNOWN 退出加权分母（那是对的），只把「地籍没有、文案也没有」这句
+    话记下来 —— 它会变成用户看到的证据。
+
+    与补坐标同一处、同一个理由：面积存在 `listing` 上而不在快照里，事后补不会触发
+    失效重评，所以必须在评分**之前**补齐。
+    """
+    gaps = await repo.listings_missing_land_size(listing_ids)
+    if not gaps:
+        return
+
+    # ── ① 地籍
+    found: dict[str, int] = {}
+    with_points = {lid: points[lid] for lid in gaps if lid in points}
+    if with_points:
+        try:
+            async with httpx.AsyncClient() as http:
+                parcels = await find_parcels(http, with_points)
+            found = {lid: parcel.area_sqm for lid, parcel in parcels.items()}
+        except (httpx.HTTPError, RuntimeError):
+            # `find_parcels` 全空时会抛 —— 那是「轴序写反或图层改名」的哨兵，不是
+            # 「这些房子没有地块」。补不到不该让整轮评分挂掉。
+            log.warning("Vicmap 地籍查询失败，土地面积改由文案兜底", exc_info=True)
+    if found:
+        await repo.save_land_sizes(found)
+        log.info("地籍补到 %d/%d 条土地面积", len(found), len(gaps))
+
+    # ── ② 文案（只对地籍没补到的调模型）
+    still = [lid for lid in gaps if lid not in found]
+    if still and client is not None:
+        filled: dict[str, int] = {}
+        for listing_id in still:
+            listing, _ = await repo.load_listing(listing_id)
+            outcome = await fill_gaps(listing, client=client)
+            if outcome.listing.land_size_sqm:
+                filled[listing_id] = int(outcome.listing.land_size_sqm)
+        if filled:
+            await repo.save_land_sizes(filled)
+            log.info("文案补到 %d/%d 条土地面积", len(filled), len(still))
+        still = [lid for lid in still if lid not in filled]
+
+    # ── ③ 记账，不填值
+    for listing_id in still:
+        tried = ["the listing payload"]
+        tried.append(
+            "the Vicmap parcel register"
+            if listing_id in with_points
+            else "no coordinate to look up"
+        )
+        if client is not None:
+            tried.append("the agent's own copy")
+        facts[listing_id].unresolved["land_size_sqm"] = (
+            "land size is not stated anywhere we can check — tried: " + ", ".join(tried)
+        )

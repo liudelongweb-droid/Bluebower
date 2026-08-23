@@ -188,6 +188,9 @@ class Orchestrator:
                 routes_api_key=self._routes_api_key or None,
                 # 同一个 Google key：Routes 与 Geocoding 在同一个平台上。
                 geocode_api_key=self._routes_api_key or None,
+                # 补数据第二层（从中介文案里读土地面积）要模型。给的是同一个
+                # 受计量的客户端 —— 这笔钱要落在这一轮的成本里。
+                client=self._client,
             )
 
         # ❹ ─────────────────────────────── 逐个 dispatch

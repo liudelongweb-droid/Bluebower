@@ -52,6 +52,18 @@ class DerivedFacts:
     """`criterion_key` → 分钟。按准则分别存，因为多个 proximity 准则
     （公司、父母家）各有各的目的地与出发时间。缺 key 即未查。"""
 
+    unresolved: dict[str, str] = field(default_factory=dict[str, str])
+    """字段名 → **为什么它仍然缺**。补数据那几层查过之后留下的账。
+
+    ⚠️ **只记原因，绝不填值。** 这一格存在的理由正是不让「补不到」变成「编一个」：
+    模型被要求交出一个数字时一定交得出来，而编出来的 500 与真值长得一模一样，
+    会一路进 fit 分、进 eval、进 golden set，没有任何一层会再看它一眼
+    （见 `ListingGapFill.unresolved` 与 `Verdict.UNKNOWN` 的说明）。
+
+    它改变的只有**证据文案**：从「这条房源没有这个字段」变成「查了地籍、也读了
+    文案，都没有」—— 前者读起来像我们没查，后者说明这是关于这套房子的事实。
+    """
+
 
 def _fmt(value: float) -> str:
     """给人和模型看的数字格式。
@@ -91,20 +103,29 @@ def _band_score(
 
 
 def evaluate_threshold(
-    criterion: ThresholdCriterion, listing: dict[str, Any]
+    criterion: ThresholdCriterion,
+    listing: dict[str, Any],
+    facts: DerivedFacts | None = None,
 ) -> CriterionAssessment:
     """数值阈值。字段缺失 → `UNKNOWN`，**不是 0 分**。
 
     缺失与不满足是两件不同的事：57 Relowe Crescent 在 REA 上没有土地面积，
     那不代表它的地小。把缺失当 0 会让数据不全的房源被系统性淘汰，而数据全不全
     取决于中介录入习惯。
+
+    缺失时的证据取自 `facts.unresolved` —— **补数据那几层查过什么、结果如何**。
+    「查了地籍、也读了文案，都没有」与「这条房源没有这个字段」在判定上相同，
+    但在人读起来完全不同：后者像是我们没查。
     """
     raw = listing.get(criterion.field)
     if raw is None:
+        why = (facts.unresolved.get(criterion.field) if facts else None) or (
+            f"{criterion.field} is not available for this listing"
+        )
         return CriterionAssessment(
             criterion_key=criterion.key,
             verdict=Verdict.UNKNOWN,
-            evidence=f"{criterion.field} is not available for this listing",
+            evidence=why,
         )
     value = float(raw)
 
@@ -289,7 +310,7 @@ def evaluate_criterion(
     facts = facts or DerivedFacts()
     match criterion:
         case ThresholdCriterion():
-            return evaluate_threshold(criterion, listing)
+            return evaluate_threshold(criterion, listing, facts)
         case ProximityCriterion():
             return evaluate_proximity(criterion, facts)
         case WithinZoneCriterion():

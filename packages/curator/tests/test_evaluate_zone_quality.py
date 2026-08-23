@@ -145,3 +145,40 @@ def test_out_of_range_zone_score_is_rejected_at_construction() -> None:
     """质量分必须是 [0, 1] —— 它会直接乘进加权和，一个 3.0 会把总分顶穿。"""
     with pytest.raises(ValueError, match="within"):
         _criterion(zone_scores={"Balwyn High School": 3.0})
+
+
+# ══════════════════════════════ 缺失时的证据来自「查过什么」
+
+
+def test_a_missing_field_says_what_was_tried() -> None:
+    """UNKNOWN 的证据会展示给用户。「这条房源没有这个字段」读起来像我们没查；
+    「地籍查了、文案也读了，都没有」才是关于这套房子的事实。"""
+    from bluebower_contracts import ThresholdCriterion
+    from bluebower_curator.evaluate import DerivedFacts, evaluate_threshold
+
+    criterion = ThresholdCriterion(
+        key="land", label="Land size", weight=0.3, field="land_size_sqm", floor=500
+    )
+    facts = DerivedFacts(
+        unresolved={"land_size_sqm": "land size is not stated anywhere we can check — tried: x, y"}
+    )
+
+    assessment = evaluate_threshold(criterion, {"land_size_sqm": None}, facts)
+
+    assert assessment.verdict is Verdict.UNKNOWN
+    assert "tried:" in (assessment.evidence or "")
+
+
+def test_without_a_recorded_reason_it_falls_back() -> None:
+    """没走过补数据那几层时（eval 重放、单测），仍要给一句话，不能是空证据。"""
+    from bluebower_contracts import ThresholdCriterion
+    from bluebower_curator.evaluate import evaluate_threshold
+
+    criterion = ThresholdCriterion(
+        key="land", label="Land size", weight=0.3, field="land_size_sqm", floor=500
+    )
+
+    assessment = evaluate_threshold(criterion, {"land_size_sqm": None})
+
+    assert assessment.verdict is Verdict.UNKNOWN
+    assert "land_size_sqm" in (assessment.evidence or "")
