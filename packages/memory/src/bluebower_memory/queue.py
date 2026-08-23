@@ -14,7 +14,7 @@ from __future__ import annotations
 import json
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Protocol
 
 from .db import reset_scope, scope_to_user
@@ -66,6 +66,22 @@ CREATE TABLE IF NOT EXISTS work_queue (
     locked_at   timestamptz,
     UNIQUE (run_id, listing_id)
 );
+"""
+
+DELIVERY_DELAY = timedelta(seconds=20)
+"""入队之后多久才可被取走 —— **收藏的 debounce**。
+
+收错了马上取消是常有的事（点岔了、看清楚发现不是想要的那条）。没有这段延迟，
+那一下点击立刻变成一整条流水线：triage + research + valuation，实测约 $0.20，
+而用户的意图在 5 秒后就撤销了。
+
+⚠️ 它必须同时作用于 `consume` **与** `pending_users`：只挡取走不挡唤醒的话，
+常驻 worker 会看见「这个人有工作」而每 2 秒空转一次，直到 20 秒过去。
+
+这与 §5.1.1 偏好编辑的 10 分钟 debounce 是同一个道理，只是窗口短得多：
+拖动滑块会在几分钟里产生十几次变更，而收藏是一次动作，20 秒够撤销、又不至于
+让「收藏后约 70 秒出结果」变成 90 秒。取消收藏那条路会**直接删掉**待投递的行
+（见 API 的 unsave 处理），所以撤销通常在 20 秒之内就生效了。
 """
 
 _LOCK_TTL = timedelta(minutes=5)
@@ -130,6 +146,7 @@ class PostgresQueue:
                     SELECT id FROM work_queue
                     WHERE user_id = $2
                       AND (locked_at IS NULL OR locked_at < now() - $3::interval)
+                      AND enqueued_at <= now() - $4::interval
                     ORDER BY enqueued_at
                     FOR UPDATE SKIP LOCKED
                     LIMIT $1
@@ -139,6 +156,7 @@ class PostgresQueue:
                 max_items,
                 user_id,
                 _LOCK_TTL,
+                DELIVERY_DELAY,
             )
         for row in rows:
             yield WorkItem(
@@ -155,13 +173,15 @@ class PostgresQueue:
             rows = await conn.fetch(
                 """
                 SELECT user_id FROM work_queue
-                WHERE locked_at IS NULL OR locked_at < now() - $2::interval
+                WHERE (locked_at IS NULL OR locked_at < now() - $2::interval)
+                  AND enqueued_at <= now() - $3::interval
                 GROUP BY user_id
                 ORDER BY min(enqueued_at)
                 LIMIT $1
                 """,
                 limit,
                 _LOCK_TTL,
+                DELIVERY_DELAY,
             )
         # 按各自最早的入队时刻排 —— 多个用户同时有工作时，先来的先跑。
         return [r["user_id"] for r in rows]
@@ -201,6 +221,10 @@ class ServiceBusQueue:
                     json.dumps({"run_id": run_id, "listing_id": listing_id, "user_id": user_id}),
                     # 去重：同一候选在同一轮只处理一次
                     message_id=f"{run_id}:{listing_id}",
+                    # 收藏的 debounce（见 DELIVERY_DELAY）。Service Bus 侧的等价物是
+                    # **定时入队** —— 消息在到点之前对接收方不可见，也不计入队列深度，
+                    # 于是 KEDA 不会为一条还在冷静期的消息把 worker 从 0 拉起来。
+                    scheduled_enqueue_time_utc=datetime.now(UTC) + DELIVERY_DELAY,
                 )
             )
 

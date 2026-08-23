@@ -1,5 +1,13 @@
 // 页面里的抓取逻辑：读当前房源的数据，跟踪 REA 自己的收藏状态。
 //
+// **收藏动作看请求，不看 DOM。** 页面自己发的 `addToCollection` /
+// `removeFromCollection` mutation 由 inject.js 旁路读到（见那边的说明）——
+// 它只在服务端真的记下这次收藏时才发出，带着 listingId，详情页与结果页发的是
+// 同一个。于是**收藏这条路不再需要区分页面形态**。
+//
+// DOM 那条只剩一件事：「我来的时候它就已经收藏着」。那种情况没有 mutation
+// 可看（收藏发生在装扩展之前，或在别的标签页里），只能读按钮状态。
+//
 // **只读这个页面已经有的东西，绝不发请求到 REA。** 数据有两个来源，对应两种进入
 // 房源页的方式：
 //
@@ -17,6 +25,7 @@
 
 const ANCHOR = "window.ArgonautExchange=";
 const CHANNEL = "bluebower:payload";
+const COLLECTION_CHANNEL = "bluebower:collection";
 
 // REA 的收藏按钮。**认 aria-label，不认 class** —— 页面上那几个 class
 // （`iqdgrg` / `kypfbP`）是 styled-components 的构建哈希，每次发版都会变。
@@ -140,15 +149,6 @@ function reportView() {
 
 // ────────────────────────────────────────────────────────────── 收藏状态
 
-/** 最近一次真实用户手势的时刻。见 `watchSaveState` 里的水合竞态。 */
-let lastGesture = 0;
-const GESTURE_WINDOW_MS = 5000;
-
-for (const type of ["pointerdown", "keydown"]) {
-  // 捕获阶段：REA 的处理器会 stopPropagation，冒泡阶段收不全。
-  document.addEventListener(type, () => (lastGesture = Date.now()), true);
-}
-
 /**
  * 这条**当前**是不是收藏着的。
  *
@@ -161,66 +161,61 @@ function isSaved(button) {
   return SAVED_LABELS.has((button.getAttribute("aria-label") || "").toLowerCase());
 }
 
-/**
- * 跟踪收藏状态的**翻转**，而不是监听点击。
- *
- * 三个理由，每一个单独都足以否掉 click 监听：
- *
- *   1. 同一个按钮点第二下是**取消**收藏。只看点击分不出这两件事。
- *   2. 收藏要走一个弹窗：点星 → 选收藏夹 → 点 Done 才真正生效，中途可以放弃。
- *      按点击算会把放弃掉的也收进来。未登录 REA 时点它弹的是登录框，同理。
- *   3. 在别处（列表页、"我的收藏"）改过状态后回到这一页，没有任何点击发生，
- *      但状态已经变了。只有读 DOM 才知道。
- *
- * ⚠️ **翻转本身不足以判断是不是用户干的** —— 这是实测踩到的。
- *
- *   已收藏的房源，首屏渲染出来的按钮是 `Save property`：文档由服务端渲染，
- *   而服务端不知道**你**收藏过什么。页面加载约一秒后，REA 的客户端拉到你的
- *   收藏列表，才把它改成 `Unsave property`。实测这条比浏览快照晚 0.25 秒到达，
- *   在 DOM 上与用户真的点了收藏完全一样。
- *
- *   所以用**最近是否有真实手势**来分辨：水合翻转前面没有任何 pointerdown /
- *   keydown，用户操作前面必然有（Done 那一下就是）。分不清的代价是把一次
- *   on-load 记成 user-action；不分的代价是每个已收藏房源都被记成"刚刚收藏"。
- *
- * 状态按房源重置：站内跳到另一条时 `known` 归零，否则上一条的收藏状态会被当成
- * 这一条的起点，翻转判断整个错位。
- */
-let known = null;
+/** requestAnimationFrame 合帧用。 */
 let queued = false;
 
-function checkSaveState() {
-  if (!haveDataForCurrentListing()) return; // 还不知道现在是哪条房源
+// ──────────────────────────────────────────── 收藏动作（GraphQL mutation）
 
-  const button = document.querySelector(SAVE_BUTTON);
-  if (!button) return; // 按钮还没渲染出来，等下一次 mutation
-  const saved = isSaved(button);
-  if (saved === known) return;
+/**
+ * 页面自己发出的 `addToCollection` / `removeFromCollection` —— **用户真的收藏了**。
+ *
+ * 这是收藏动作的**唯一**上报路径。DOM 那条只剩「我来的时候它就已经收藏着」，
+ * 因为那种情况没有 mutation 可看（收藏发生在装扩展之前，或在别的标签页里）。
+ *
+ * 两件事 mutation 天然解决、DOM 永远解决不了：
+ *   · 弹窗里点了 Done 才发 —— 中途放弃、未登录弹登录框都不会发
+ *   · 页面加载时把已收藏状态补进 DOM 的那次翻转不会发
+ *
+ * payload 按页面形态取：详情页用当前房源的数据，结果页把整篇内联脚本送过去由
+ * 服务端按 id 挑（与 `checkSavedOnLoad` 同一套理由）。**取消收藏不需要 payload**。
+ */
+function reportCollection(state, listingId) {
+  const base = { url: location.href, listingId, capturedAt: new Date().toISOString() };
 
-  const first = known === null;
-  known = saved;
-
-  if (saved) {
-    // 首次读到就是收藏态 = 装扩展之前就收过；此外只有紧跟着手势的翻转才算
-    // 用户操作，其余是 REA 客户端补上收藏状态（见上面的 ⚠️）。
-    const byUser = !first && Date.now() - lastGesture < GESTURE_WINDOW_MS;
-    const trigger = byUser ? "user-action" : "on-load";
-    const data = dataFields();
-    if (!data) return;
-    console.info(`[bluebower] saved on REA (${trigger})`);
-    chrome.runtime.sendMessage({
-      type: "bb:favorite",
-      state: "saved",
-      trigger,
-      ...baseMessage(),
-      ...data,
-    });
-  } else if (!first) {
-    // 取消收藏不带 payload —— 它是一条状态变更，不是一份快照。
-    console.info("[bluebower] unsaved on REA");
-    chrome.runtime.sendMessage({ type: "bb:favorite", state: "unsaved", ...baseMessage() });
+  if (state === "unsaved") {
+    console.info("[bluebower] unsaved on REA (mutation)", listingId);
+    chrome.runtime.sendMessage({ type: "bb:favorite", state: "unsaved", ...base });
+    return;
   }
+
+  // 详情页：拦到的 payload 或内联脚本；但只有当这份数据确实属于被收藏的那条时才用。
+  const data = listingIdFromUrl() === listingId ? dataFields() : null;
+  const script = data ? null : findPayloadScript();
+  if (!data && !script) {
+    // 收藏了一条我们手上没有任何数据的房源。**丢掉而不是发一条空的** ——
+    // 后端要 payload 才能建房源，发过去只会换回 422。它进详情页时会被记上。
+    console.warn("[bluebower] saved but no payload for", listingId, "— open the listing once");
+    return;
+  }
+  console.info("[bluebower] saved on REA (mutation)", listingId);
+  chrome.runtime.sendMessage({
+    type: "bb:favorite",
+    state: "saved",
+    trigger: "user-action",
+    ...base,
+    ...(data ?? { script }),
+  });
 }
+
+window.addEventListener("message", (event) => {
+  if (event.source !== window || event.data?.channel !== COLLECTION_CHANNEL) return;
+  if (!extensionAlive()) return stop("the extension was reloaded; refresh the page");
+  const { state, listingId } = event.data;
+  if (!state || !listingId) return;
+  // on-load 扫描的缓存要跟着更新，否则下一帧会把这次变化再报一遍。
+  cardState.set(String(listingId), state === "saved");
+  reportCollection(state, String(listingId));
+});
 
 // ────────────────────────────────────────────────────────── 搜索结果页的收藏
 
@@ -246,7 +241,7 @@ function listingIdForCard(button) {
 }
 
 /**
- * 结果页上每张卡片的收藏状态。
+ * 扫一遍页面上所有收藏按钮，报「**我来的时候它就已经收藏着**」。
  *
  * ⚠️ **列表页的盲区曾经是真金白银的代价。** 在这里取消收藏，库里那条会一直是
  * `active`，队列里那条照跑照花钱，看板显示的清单是错的。实测一次：用户取消了 5 条，
@@ -261,15 +256,16 @@ function listingIdForCard(button) {
  * 发送时把整篇结果页的内联脚本一起送出去，由服务端按 id 挑出那一条 —— **不在 JS
  * 里解析**，且只有被点的那一条会入库。整页收下来就是在建 REA 的房源库副本。
  */
-function checkResultCards() {
+function checkSavedOnLoad() {
   const script = findPayloadScript();
 
   for (const button of document.querySelectorAll(SAVE_BUTTON)) {
-    const listingId = listingIdForCard(button);
+    // 卡片上取不到 id 就回落到 URL —— 详情页只有一个收藏按钮，且它属于当前 URL
+    // 那条房源。**这一句就是「两种页面合成一条路」的全部代价。**
+    const listingId = listingIdForCard(button) || listingIdFromUrl();
     if (!listingId) continue;
 
     const saved = isSaved(button);
-    // 不叫 known —— 模块级已经有一个同名变量给详情页那条路用，遮蔽它只会误导。
     const previous = cardState.get(listingId);
     if (saved === previous) continue;
     const first = previous === undefined;
@@ -284,16 +280,21 @@ function checkResultCards() {
     if (!saved) {
       // 首次读到就是未收藏 = 本来就没收藏，不是一次取消。
       if (first) continue;
-      console.info("[bluebower] unsaved on REA (results page)", listingId);
+      console.info("[bluebower] unsaved on REA (DOM)", listingId);
       chrome.runtime.sendMessage({ type: "bb:favorite", state: "unsaved", ...base });
       continue;
     }
 
+    if (!first) continue; // 当场收藏走 mutation 那条路，见 `reportCollection`
     if (!script) continue; // 没有 payload 就没法建这条房源，等它进详情页时再说
-    const byUser = !first && Date.now() - lastGesture < GESTURE_WINDOW_MS;
-    const trigger = byUser ? "user-action" : "on-load";
-    console.info(`[bluebower] saved on REA (results page, ${trigger})`, listingId);
-    chrome.runtime.sendMessage({ type: "bb:favorite", state: "saved", trigger, ...base, script });
+    console.info("[bluebower] already saved on REA (on-load)", listingId);
+    chrome.runtime.sendMessage({
+      type: "bb:favorite",
+      state: "saved",
+      trigger: "on-load",
+      ...base,
+      script,
+    });
   }
 }
 
@@ -302,10 +303,10 @@ function checkResultCards() {
 function onFrame() {
   queued = false;
   if (!extensionAlive()) return stop("the extension was reloaded; refresh the page");
-  // 按 **URL** 分流，不按脚本注入时的状态：站内在结果页与详情页之间来回跳时，
-  // 同一份 content script 要能跟着切换模式。
-  if (listingIdFromUrl()) checkSaveState();
-  else checkResultCards();
+  // **不再按页面形态分流。** 收藏动作全部走 mutation（`reportCollection`），
+  // 这里只剩「已经收藏着的有哪些」，而那件事在详情页与结果页是同一个问题：
+  // 扫所有收藏按钮，取它们各自的房源 id。
+  checkSavedOnLoad();
 }
 
 function scheduleCheck() {
@@ -333,7 +334,7 @@ window.addEventListener("message", (event) => {
   if (source.listingId !== String(id)) {
     source.listingId = String(id);
     source.payload = payload;
-    known = null; // 换房源了，收藏状态重新判定
+    // 换房源了 —— on-load 的判定按房源 id 缓存在 cardState 里，不必重置。
     console.info("[bluebower] picked up", id, "from the page's own request");
   } else {
     source.payload = payload;

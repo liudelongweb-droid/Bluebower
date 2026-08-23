@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 from bluebower_contracts import (
     CriterionAssessment,
     CriterionSet,
+    FavoriteStatus,
     Lane,
     MarketContext,
     NormalizedListing,
@@ -232,6 +233,26 @@ class Repo:
                 listing_ids,
             )
         return {r["id"]: (float(r["latitude"]), float(r["longitude"])) for r in rows}
+
+    async def still_favorited(self, listing_ids: list[str]) -> set[str]:
+        """这些房源里，**现在**仍被这个人收藏着的那些。
+
+        队列项是一次请求，而请求与意图之间隔着时间：入队之后用户可能取消了收藏。
+        API 的取消路径会删掉待投递的行，但那条消息可能丢（扩展被关掉、网络断了），
+        所以消费侧再核一次 —— 「候选 = 收藏」是这条流水线的定义（§5.1.4），
+        不该有一条绕过它的路。
+        """
+        if not listing_ids:
+            return set()
+        async with self._acquire() as conn:
+            rows = await conn.fetch(
+                "SELECT listing_id FROM favorite"
+                " WHERE user_id = $1 AND status = $2 AND listing_id = ANY($3::text[])",
+                self.user_id,
+                FavoriteStatus.ACTIVE.value,
+                listing_ids,
+            )
+        return {r["listing_id"] for r in rows}
 
     async def coordinates_for_address(self, address: str) -> tuple[float, float] | None:
         """按**地址**取坐标 —— 调研工具用。

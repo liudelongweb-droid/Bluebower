@@ -56,9 +56,19 @@ class _FakeQueue:
 
 
 class _FakeRepo:
-    """`_collect` 用 `acquire()` 与 `user_id`；`find_stale` 被下面替换掉。"""
+    """`_collect` 用 `acquire()`、`user_id` 与 `still_favorited`；
+    `find_stale` 被下面替换掉。"""
 
     user_id = USER
+
+    def __init__(self, favorited: set[str] | None = None) -> None:
+        self._favorited = favorited
+        """None = 队列里的都还收藏着（常态）。给集合则模拟"入队之后取消了收藏"。"""
+
+    async def still_favorited(self, listing_ids: list[str]) -> set[str]:
+        if self._favorited is None:
+            return set(listing_ids)
+        return self._favorited & set(listing_ids)
 
     def acquire(self) -> Any:
         class _Ctx:
@@ -151,3 +161,33 @@ async def test_stale_candidates_survive_without_a_queue(monkeypatch: Any) -> Non
     candidates = await _orchestrator(_FakeQueue([]))._collect(RUN)  # pyright: ignore[reportPrivateUsage]
 
     assert [c.lane for c in candidates] == [Lane.BACKFILL]
+
+
+async def test_a_cancelled_favourite_is_dropped_before_it_costs_anything() -> None:
+    """入队之后取消收藏 —— **那条工作项不该跑**。
+
+    队列有 20 秒投递延迟（`DELIVERY_DELAY`），取消收藏时 API 会删掉待投递的行。
+    但那条删除可能没送到（扩展被关掉、网络断了），所以消费侧再核一次：
+    「候选 = 收藏」是这条流水线的定义（§5.1.4），不该有一条绕过它的路。
+
+    ⚠️ 断言里包含 `acked` —— 撤销掉的工作**必须仍然 ack**，否则它会被反复取出、
+    反复丢弃，而队列深度永远降不下去。
+    """
+    queue = _FakeQueue(["rea-cancelled", "rea-kept"])
+    orchestrator = Orchestrator(
+        repo=_FakeRepo(favorited={"rea-kept"}),  # type: ignore[arg-type]
+        queue=queue,  # type: ignore[arg-type]
+        client=None,  # type: ignore[arg-type]
+        tools=[],
+        span_processor=None,  # type: ignore[arg-type]
+        budget_cap_usd=5.0,
+        redis_url="",
+    )
+    import bluebower_worker.runner as runner
+
+    runner.find_stale = _returns([])  # type: ignore[assignment]
+
+    candidates = await orchestrator._collect(RUN)  # pyright: ignore[reportPrivateUsage]
+
+    assert [c.listing_id for c in candidates] == ["rea-kept"]
+    assert sorted(queue.acked) == ["rea-cancelled", "rea-kept"]

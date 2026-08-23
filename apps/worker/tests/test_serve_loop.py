@@ -208,3 +208,37 @@ async def test_worker_refuses_the_restricted_role() -> None:
 
 async def test_worker_accepts_the_owner_role() -> None:
     await _refuse_restricted_role(_RolePool("bluebower_pgSQL_admin"))  # type: ignore[arg-type]
+
+
+class _FlakyQueue(_FakeQueue):
+    """前 `fail_times` 次询问抛连接错误，之后恢复正常。"""
+
+    def __init__(
+        self, users: list[str], stop: asyncio.Event, *, stop_after: int, fail_times: int
+    ) -> None:
+        super().__init__(users, stop, stop_after=stop_after)
+        self._left = fail_times
+
+    async def pending_users(self, *, limit: int = 32) -> list[str]:
+        if self._left > 0:
+            self._left -= 1
+            self.calls += 1
+            raise ConnectionResetError("connection was closed in the middle of operation")
+        return await super().pending_users(limit=limit)
+
+
+async def test_a_dropped_connection_does_not_kill_the_loop() -> None:
+    """**实测挂过一次**：笔记本睡了一下，`pending_users()` 抛
+    `ConnectionDoesNotExistError`，常驻 worker 就此退出，而队列里的活没人干。
+
+    连接断开对一个跑几天的进程来说是必然事件，不是异常情况 —— 退一个轮询周期
+    重试就够，asyncpg 的池会在下次取用时重建连接。
+    """
+    stop = asyncio.Event()
+    queue = _FlakyQueue(["alice"], stop, stop_after=6, fail_times=2)
+    orchestrator = _FakeOrchestrator()
+
+    await _serve_with(queue, _FakePool(), orchestrator, _settings())
+
+    # 前两次询问抛错，之后照常把 alice 跑起来 —— 进程活着才谈得上后面这些。
+    assert orchestrator.runs.count("alice") >= 1

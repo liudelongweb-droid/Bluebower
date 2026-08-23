@@ -292,6 +292,17 @@ async def record_favorite(
                 datetime.now(UTC),
                 FavoriteStatus.ACTIVE.value,
             )
+            # **撤销掉还没投递的那一轮。** 收藏会入队，而队列有 20 秒的投递延迟
+            # （`DELIVERY_DELAY`）——收错了马上取消，这一句让那次点击一分钱都不花。
+            # 过了延迟窗口才取消就删不掉了：那时它已经被取走，跑到一半。
+            #
+            # 删的是这个人的这条房源的**所有**待投递行：同一条房源可能被入队多次
+            # （每次收藏一个新 run_id），撤销要撤干净。
+            await conn.execute(
+                "DELETE FROM work_queue WHERE user_id = $1 AND listing_id = $2",
+                user.id,
+                listing_id,
+            )
         # asyncpg 的 execute 返回命令标签（"UPDATE 1" / "UPDATE 0"）。
         return FavoriteReceipt(
             listing_id=listing_id, state="unsaved", changed=updated != "UPDATE 0"

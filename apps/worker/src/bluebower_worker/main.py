@@ -211,12 +211,28 @@ async def _serve(
 
     while not stop.is_set():
         now = time.monotonic()
-        users = await queue.pending_users()
-        if now >= next_sweep:
-            next_sweep = now + settings.sweep_interval_seconds
-            for user_id in await _users_with_favorites(pool):
-                if user_id not in users:
-                    users.append(user_id)
+        # ⚠️ **问队列这一步也会失败。** 实测：笔记本睡了一下，asyncpg 抛
+        # `ConnectionDoesNotExistError`（底下是 WinError 121），而这一句当时没有任何
+        # 保护 —— 一个本该常驻几天的进程被一次网络抖动杀掉。
+        #
+        # 「一个用户跑挂了不带走进程」的道理在这里同样成立，而且更硬：连接断开是
+        # 长期运行的进程**必然**会遇到的事，不是异常情况。asyncpg 的连接池会在
+        # 下一次取用时重建连接，所以退一个轮询周期再试就够。
+        try:
+            users = await queue.pending_users()
+            if now >= next_sweep:
+                next_sweep = now + settings.sweep_interval_seconds
+                for user_id in await _users_with_favorites(pool):
+                    if user_id not in users:
+                        users.append(user_id)
+        except (OSError, asyncpg.PostgresError, asyncpg.InterfaceError):
+            # 不打全栈：连接抖动会连着发生几十次，全栈会把日志淹掉。
+            log.warning(
+                "查询待办失败，%.1fs 后重试", settings.poll_interval_seconds, exc_info=False
+            )
+            idle_logged = False
+            await _sleep_unless_stopped(stop, settings.poll_interval_seconds)
+            continue
 
         # 退避中的用户跳过 —— 但**不清空他的队列**：等他把偏好设好，那条工作项还在。
         users = [u for u in users if cooling.get(u, 0.0) <= now]

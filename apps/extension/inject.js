@@ -16,6 +16,67 @@
 
 (() => {
   const CHANNEL = "bluebower:payload";
+  const COLLECTION_CHANNEL = "bluebower:collection";
+
+  /**
+   * 收藏与取消收藏 —— **读页面自己发出的 GraphQL mutation**，不看 DOM。
+   *
+   * 之前是盯收藏按钮的 `aria-label` 翻转。那条路有三个绕不开的问题，实测都栽过：
+   *
+   *   1. 已收藏的房源首屏渲染成 `Save property`（服务端不知道**你**收藏过什么），
+   *      约一秒后客户端补上收藏列表才翻成 `Unsave property` —— 在 DOM 上与用户
+   *      刚点了收藏一模一样。只能靠"最近有没有真实手势"去猜，而那是启发式。
+   *   2. 措辞详情页与结果页不同（`Unsave` / `Saved`），漏一个整张卡片就从选择器里
+   *      消失，且完全静默。
+   *   3. 收藏要走弹窗（点星 → 选收藏夹 → Done），中途放弃、未登录弹登录框，
+   *      按钮状态都会动。
+   *
+   * mutation 没有这些歧义：**它只在服务端真的记下这次收藏时才发出**，带着 listingId，
+   * 而且详情页与结果页发的是同一个。放弃的弹窗不会发，水合不会发。
+   *
+   * 边界仍然没变：这里读的是页面**本来就要发**的请求体，一个请求都不额外发。
+   */
+  const COLLECTION_OPS = {
+    addToCollection: "saved",
+    removeFromCollection: "unsaved",
+  };
+
+  function collectionIntent(body) {
+    if (typeof body !== "string" || !body.includes("Collection")) return null;
+    let parsed;
+    try {
+      parsed = JSON.parse(body);
+    } catch {
+      return null;
+    }
+    // GraphQL 允许一个请求批量带多个 document，REA 也确实会合批。
+    for (const doc of Array.isArray(parsed) ? parsed : [parsed]) {
+      const query = typeof doc?.query === "string" ? doc.query : "";
+      const listingId = doc?.variables?.input?.listingId;
+      if (!listingId) continue;
+      for (const [operation, state] of Object.entries(COLLECTION_OPS)) {
+        // 匹配 `mutation addToCollection(` —— 只出现在这个操作的定义里。
+        if (query.includes(`mutation ${operation}(`)) {
+          return { state, listingId: String(listingId) };
+        }
+      }
+    }
+    return null;
+  }
+
+  function forwardCollection(body) {
+    try {
+      const intent = collectionIntent(body);
+      if (intent) {
+        window.postMessage(
+          { channel: COLLECTION_CHANNEL, ...intent },
+          window.location.origin,
+        );
+      }
+    } catch {
+      /* 观察失败绝不能影响页面 —— 见文件头 */
+    }
+  }
 
   /**
    * 这份响应是不是一条**完整的**房源详情。
@@ -63,6 +124,22 @@
 
   const originalFetch = window.fetch;
   window.fetch = function (...args) {
+    // ⚠️ **请求体要在 fetch 之前读。** 传 Request 对象时 body 是一次性的流，
+    // 交出去之后就消费掉了；clone() 必须发生在调用之前。
+    try {
+      const [input, init] = args;
+      if (typeof init?.body === "string") forwardCollection(init.body);
+      else if (input && typeof input === "object" && typeof input.clone === "function") {
+        input
+          .clone()
+          .text()
+          .then(forwardCollection)
+          .catch(() => {});
+      }
+    } catch {
+      /* 同下 */
+    }
+
     const promise = originalFetch.apply(this, args);
     try {
       const url = String(args[0]?.url ?? args[0] ?? "");
@@ -83,6 +160,7 @@
   };
 
   XMLHttpRequest.prototype.send = function (...args) {
+    forwardCollection(args[0]);
     this.addEventListener("load", () => {
       try {
         // responseType 为 "json" 时 responseText 会抛 —— 两种都读一下。
