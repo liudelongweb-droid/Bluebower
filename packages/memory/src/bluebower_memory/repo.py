@@ -12,6 +12,7 @@ from bluebower_contracts import (
     CriterionSet,
     FavoriteStatus,
     Lane,
+    ListingStatus,
     MarketContext,
     NormalizedListing,
     PropertyType,
@@ -234,22 +235,31 @@ class Repo:
             )
         return {r["id"]: (float(r["latitude"]), float(r["longitude"])) for r in rows}
 
-    async def still_favorited(self, listing_ids: list[str]) -> set[str]:
-        """这些房源里，**现在**仍被这个人收藏着的那些。
+    async def still_candidates(self, listing_ids: list[str]) -> set[str]:
+        """这些房源里，**现在仍然算候选**的那些：还收藏着，而且还在售。
 
-        队列项是一次请求，而请求与意图之间隔着时间：入队之后用户可能取消了收藏。
-        API 的取消路径会删掉待投递的行，但那条消息可能丢（扩展被关掉、网络断了），
-        所以消费侧再核一次 —— 「候选 = 收藏」是这条流水线的定义（§5.1.4），
-        不该有一条绕过它的路。
+        队列项是一次请求，而请求与执行之间隔着时间（`DELIVERY_DELAY` 20 秒，加上
+        排队），这中间两件事都可能变：
+
+          取消收藏  API 会删掉待投递的行，但那条消息可能丢（扩展被关掉、网络断了）
+          房子卖了  已售房源不该再评分 —— 它买不到了，而每轮要花约 $0.20
+
+        存量 lane 的失效查询本来就有这两个条件（`JOIN favorite … status='active'`
+        与 `WHERE l.status = 'still_listed'`）。增量 lane 此前只查了前者，于是
+        「收藏一套已售房源」会照跑一整条流水线 —— 两条 lane 对「什么是候选」的
+        定义必须是同一个（§5.1.4）。
         """
         if not listing_ids:
             return set()
         async with self._acquire() as conn:
             rows = await conn.fetch(
-                "SELECT listing_id FROM favorite"
-                " WHERE user_id = $1 AND status = $2 AND listing_id = ANY($3::text[])",
+                "SELECT f.listing_id FROM favorite f"
+                " JOIN listing l ON l.id = f.listing_id"
+                " WHERE f.user_id = $1 AND f.status = $2 AND l.status = $3"
+                "   AND f.listing_id = ANY($4::text[])",
                 self.user_id,
                 FavoriteStatus.ACTIVE.value,
+                ListingStatus.STILL_LISTED.value,
                 listing_ids,
             )
         return {r["listing_id"] for r in rows}

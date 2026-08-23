@@ -13,13 +13,21 @@
   "host_permissions": ["http://localhost:8000/*"],
   "content_scripts": [
     {
-      "matches": ["https://www.realestate.com.au/property-*", "https://www.realestate.com.au/buy/*"],
+      "matches": [
+        "https://www.realestate.com.au/property-*",
+        "https://www.realestate.com.au/buy/*",
+        "https://www.realestate.com.au/sold/*"
+      ],
       "js": ["inject.js"],
       "world": "MAIN",
       "run_at": "document_start"
     },
     {
-      "matches": ["https://www.realestate.com.au/property-*", "https://www.realestate.com.au/buy/*"],
+      "matches": [
+        "https://www.realestate.com.au/property-*",
+        "https://www.realestate.com.au/buy/*",
+        "https://www.realestate.com.au/sold/*"
+      ],
       "js": ["content.js"],
       "run_at": "document_idle"
     }

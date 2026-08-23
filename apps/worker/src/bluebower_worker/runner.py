@@ -309,13 +309,18 @@ class Orchestrator:
             queued_ids.add(item.listing_id)
             await self._queue.ack(item)
 
-        # 入队与投递之间隔着 20 秒（`DELIVERY_DELAY`），这段时间里用户可能取消了
-        # 收藏。API 的取消路径会删掉待投递的行，这里是第二道：**取消了就不跑**，
-        # 不管那条删除消息有没有送到。ack 已经发生了 —— 撤销掉的工作不该回到队列。
+        # 入队与执行之间隔着时间（`DELIVERY_DELAY` 20 秒 + 排队），这中间「还算不算
+        # 候选」可能已经变了：取消收藏，或者房子卖了。**两条 lane 对候选的定义必须
+        # 一致** —— 失效查询一直查这两条，增量 lane 此前只查了收藏。
+        # ack 已经发生了：撤销掉的工作不该回到队列里反复被取出。
         if queued_ids:
-            still = await self._repo.still_favorited(sorted(queued_ids))
+            still = await self._repo.still_candidates(sorted(queued_ids))
             if dropped := queued_ids - still:
-                log.info("跳过 %d 条已取消收藏的队列项：%s", len(dropped), sorted(dropped))
+                log.info(
+                    "跳过 %d 条不再是候选的队列项（已取消收藏或已售）：%s",
+                    len(dropped),
+                    sorted(dropped),
+                )
             queued_ids = still
 
         by_id = {candidate.listing_id: candidate for candidate in stale}

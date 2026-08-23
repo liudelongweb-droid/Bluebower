@@ -85,6 +85,21 @@ listing_valuation(listing_id, scored_at,
 
 ##### 5.1.3 状态过滤与「永久 drop」的三个边界
 
+**成交事实来自已售页面本身**（§2.1）。REA 把成交价放在与要价同一个 `price.display` 里，
+只有 `__typename` 是 `SoldPrice` —— 照在售的读法读，成交价会被当成要价存进快照，
+然后进硬过滤的预算判断、进 divergence、进 value_score，而 eval 的
+`realised_premium = (sold − asking)/asking` 因为分子分母同源恒等于 0。**全程不报错。**
+
+所以已售房源的 `asking_price` 记 NULL，成交价与成交日期落在 `listing.sold_price` /
+`sold_at`（观察到的市场事实，与 `listing_label.sold_price` 那个人工标注列刻意分开）。
+eval 取的是**评分当时那份快照**的要价（`JOIN listing_snapshot ON id = v.listing_snapshot_id`），
+所以这条链要成立有个前提：**必须在它还在售的时候见过它**。初次见面就已售的房源永远
+拿不到要价——那不是没实现，是数据源里没有；它们的用途是 §5.3 的可比房源，不是候选。
+
+**两条 lane 对「什么是候选」的定义必须一致。** 失效查询一直查「还收藏着 + 还在售」，
+而增量 lane 此前只查了收藏，于是收藏一套已售房源会照跑一整条流水线（约 $0.20，
+评一套买不到的房子）。现在两边都走 `Repo.still_candidates()`。
+
 `status != 'still_listed'` 的房源排除出重评集合，这能一次性砍掉一大批。但「永久」有三个限定：
 
 1. **只从重评集合排除，不删数据。** §5.4 的成交价是检验 `value_score` 的真实标签、自动积累——sold 房源是 eval 体系里最珍贵的数据。

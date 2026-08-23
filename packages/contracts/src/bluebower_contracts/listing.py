@@ -91,6 +91,21 @@ class NormalizedListing(BaseModel):
     listed_at: datetime
     status: ListingStatus = ListingStatus.STILL_LISTED
 
+    sold_price: int | None = None
+    """成交价 —— **市场对这条挂牌的裁决**，只有已售房源有。
+
+    ⚠️ 它**不是** `asking_price`。REA 的已售页面把成交价放在同一个 `price.display`
+    里（`SoldPrice`），照着在售的读法读，会把成交价当成要价存进快照 —— 然后它
+    会进硬过滤的预算判断、进 divergence 的偏离度、进 value_score，而 eval 的
+    `realised_premium = (sold − asking) / asking` 会因为两个数同源而恒等于 0。
+    没有任何一层会报错。
+
+    价格未公布的成交（EOI、私下成交）是 `None` 而 `status` 仍是 SOLD ——
+    对应 `ValueState.AWAITING_PRICE`，等人手填。"""
+
+    sold_at: date | None = None
+    """成交日期。有它才谈得上「这条分数在成交前多久给出的」。"""
+
     auction_date: date | None = None
     """驱动 §5.2 的即时提醒层与 §5.4 的关注提醒。"""
     next_inspection_at: datetime | None = None

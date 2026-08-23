@@ -144,6 +144,17 @@ def _snapshot_values(page: ParsedPage) -> tuple[Any, ...]:
     )
 
 
+def _listing_id_from(body: FavoriteCapture) -> str:
+    """URL 上的 id → 我们的房源 id。
+
+    **不带 payload 的消息只有这一个线索。** 取消收藏一直是这样（它是一条状态变更，
+    不是一份快照），收藏在「我的收藏」这类没有房源数据的页面上也是这样。
+    """
+    if not body.listing_id:
+        raise HTTPException(422, "this message needs a listingId")
+    return f"rea-{body.listing_id}"
+
+
 async def _upsert(conn: Any, page: ParsedPage, now: datetime) -> tuple[str, bool]:
     """写 `listing`（有则更新）+ 必要时追加一份快照。返回 `(listing_id, 是否追加)`。
 
@@ -158,14 +169,18 @@ async def _upsert(conn: Any, page: ParsedPage, now: datetime) -> tuple[str, bool
         INSERT INTO listing
           (id, source, source_id, address, suburb, postcode, beds, baths, carspaces,
            property_type, land_size_sqm, latitude, longitude, status,
-           first_seen_at, last_seen_at)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$15)
+           sold_price, sold_at, first_seen_at, last_seen_at)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$17)
         ON CONFLICT (id) DO UPDATE SET
            last_seen_at  = EXCLUDED.last_seen_at,
            status        = EXCLUDED.status,
            latitude      = COALESCE(EXCLUDED.latitude, listing.latitude),
            longitude     = COALESCE(EXCLUDED.longitude, listing.longitude),
-           land_size_sqm = COALESCE(EXCLUDED.land_size_sqm, listing.land_size_sqm)
+           land_size_sqm = COALESCE(EXCLUDED.land_size_sqm, listing.land_size_sqm),
+           -- 成交事实同样「已有的不被 NULL 覆盖」：中介偶尔把已售页面撤回在售
+           -- （重新挂牌），那时新 payload 没有成交价，但**上一次成交确实发生过**。
+           sold_price    = COALESCE(EXCLUDED.sold_price, listing.sold_price),
+           sold_at       = COALESCE(EXCLUDED.sold_at, listing.sold_at)
         """,
         # COALESCE 的方向是「已有的不被 NULL 覆盖」：坐标与地块面积可能是事后补上的
         # （另存路径用 Vicmap 地籍补过 land_size），一次缺值的抓取不该把它们抹掉。
@@ -183,6 +198,8 @@ async def _upsert(conn: Any, page: ParsedPage, now: datetime) -> tuple[str, bool
         listing.latitude,
         listing.longitude,
         listing.status.value,
+        listing.sold_price,
+        listing.sold_at,
         now,
     )
 
@@ -273,9 +290,7 @@ async def record_favorite(
     if body.state == "unsaved":
         # 取消收藏**不带 payload** —— 它是一条状态变更，不是一份快照，所以这里
         # 不解析、不写 listing。房源 id 只能从 URL 上取。
-        if not body.listing_id:
-            raise HTTPException(422, "unsave needs a listingId")
-        listing_id = f"rea-{body.listing_id}"
+        listing_id = _listing_id_from(body)
         async with as_user(pool, user.id) as conn:
             # **不删行，改状态。**"收了又取消"是最强的那一类负向信号 —— 看过、
             # 认真到愿意收藏、然后改了主意。DELETE 掉之后这套房子与从未被看上过
@@ -308,10 +323,26 @@ async def record_favorite(
             listing_id=listing_id, state="unsaved", changed=updated != "UPDATE 0"
         )
 
-    page = _parse(body)
     now = datetime.now(UTC)
     async with as_user(pool, user.id) as conn, conn.transaction():
-        listing_id, _ = await _upsert(conn, page, now)
+        if body.payload is None and not body.script:
+            # **收藏发生在一个没有房源数据的页面上。**「我的收藏」页、推荐位、
+            # 分页之后 id 不在当前文档里 —— 收藏这个动作本身是明确的（mutation 带着
+            # listingId），缺的只是那份 payload。
+            #
+            # 库里已经有这条房源就够了：收藏记的是「这个人要这一条」，房源数据是
+            # 上一次访问它的详情页时存下的。**没有则拒绝** —— 建一条只有 id 的房源
+            # 会让它在看板上显示成一行空白，且永远不会被补全。
+            listing_id = _listing_id_from(body)
+            known = await conn.fetchval("SELECT 1 FROM listing WHERE id = $1", listing_id)
+            if not known:
+                raise HTTPException(
+                    422,
+                    f"{listing_id} is not in the database yet — open the listing page once"
+                    " so its details can be captured, then save it.",
+                )
+        else:
+            listing_id, _ = await _upsert(conn, _parse(body), now)
         # 一条语句同时处理三种情况，且没有先查后插的竞态：
         #
         #   没这一行        → 插入，收藏成立

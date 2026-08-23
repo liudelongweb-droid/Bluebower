@@ -192,9 +192,19 @@ function reportCollection(state, listingId) {
   const data = listingIdFromUrl() === listingId ? dataFields() : null;
   const script = data ? null : findPayloadScript();
   if (!data && !script) {
-    // 收藏了一条我们手上没有任何数据的房源。**丢掉而不是发一条空的** ——
-    // 后端要 payload 才能建房源，发过去只会换回 422。它进详情页时会被记上。
-    console.warn("[bluebower] saved but no payload for", listingId, "— open the listing once");
+    // 收藏发生在一个没有房源数据的页面上（「我的收藏」、推荐位、翻页之后 id 不在
+    // 当前文档里）。**照发** —— 收藏这个动作本身是明确的，缺的只是那份 payload，
+    // 而库里多半已经有这条房源（你之前打开过它的详情页）。
+    //
+    // 后端在房源已知时只记收藏，未知时回 422 并说清楚该怎么办；扩展这边不做这个
+    // 判断，因为「库里有没有」只有后端知道。
+    console.info("[bluebower] saved on REA (mutation, no payload on this page)", listingId);
+    chrome.runtime.sendMessage({
+      type: "bb:favorite",
+      state: "saved",
+      trigger: "user-action",
+      ...base,
+    });
     return;
   }
   console.info("[bluebower] saved on REA (mutation)", listingId);

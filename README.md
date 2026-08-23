@@ -118,7 +118,7 @@ Most LLM projects have only hand-labelled evaluation data. This one is designed 
 1. **Notification engagement** — which emails get opened and acted on
 2. **Actual sale prices** — watched properties eventually sell, and the price directly scores the original valuation
 
-Both are currently manual entries. The Victorian Government publishes suburb medians, not individual transactions, so a sale price is typed in after the fact rather than backfilled — the seam is there, waiting on a per-transaction source.
+The second one now arrives on its own. The Victorian Government publishes suburb medians rather than individual transactions, so there is nothing to backfill from — but the sold listing page itself carries the price, and revisiting a property you scored while it was live records what it went for, along with the date. The valuation is then judged against the asking price captured at scoring time, not against the sold figure that replaced it on the page. Notification engagement is still typed in by hand.
 
 ---
 

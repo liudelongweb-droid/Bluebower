@@ -56,16 +56,16 @@ class _FakeQueue:
 
 
 class _FakeRepo:
-    """`_collect` 用 `acquire()`、`user_id` 与 `still_favorited`；
+    """`_collect` 用 `acquire()`、`user_id` 与 `still_candidates`；
     `find_stale` 被下面替换掉。"""
 
     user_id = USER
 
     def __init__(self, favorited: set[str] | None = None) -> None:
         self._favorited = favorited
-        """None = 队列里的都还收藏着（常态）。给集合则模拟"入队之后取消了收藏"。"""
+        """None = 队列里的都还是候选（常态）。给集合则模拟"入队之后取消收藏或房子卖了"。"""
 
-    async def still_favorited(self, listing_ids: list[str]) -> set[str]:
+    async def still_candidates(self, listing_ids: list[str]) -> set[str]:
         if self._favorited is None:
             return set(listing_ids)
         return self._favorited & set(listing_ids)

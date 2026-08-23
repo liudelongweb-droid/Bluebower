@@ -21,7 +21,7 @@ from datetime import date, datetime
 from enum import StrEnum
 from typing import Any, ClassVar
 
-from bluebower_contracts import FavoriteStatus, FavoriteTrigger
+from bluebower_contracts import FavoriteStatus, FavoriteTrigger, ListingStatus
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
     BigInteger,
@@ -237,6 +237,15 @@ class Listing(Base):
     `candidate_state.retry_count` 就是这么炸的（NotNullViolationError）。
     """
 
+    sold_price: Mapped[int | None] = mapped_column(Integer)
+    """成交价 —— **观察到的市场事实**（已售页面上印着的那个数）。
+
+    与 `listing_label.sold_price` 刻意分开：那一列是**人工标注**。前者答「市场给了
+    多少」，后者答「我记下的是多少」。中介不公布价格时这里是 NULL 而 status 仍是
+    sold —— 对应 `ValueState.AWAITING_PRICE`。"""
+
+    sold_at: Mapped[date | None] = mapped_column(Date)
+
     first_seen_at: Mapped[datetime] = mapped_column()
     last_seen_at: Mapped[datetime] = mapped_column()
 
@@ -244,6 +253,13 @@ class Listing(Base):
         UniqueConstraint("source", "source_id", name="uq_listing_source"),
         # §5.1.4 失效查询的驱动索引
         Index("ix_listing_active", "status", "suburb", "property_type"),
+        Index("ix_listing_sold_at", "sold_at"),
+        CheckConstraint(
+            "sold_price IS NULL OR sold_price > 0", name="ck_listing_sold_price_positive"
+        ),
+        # 封闭取值就该有 CHECK（迁移 0017 补的）—— 写错一个状态值不会报错，
+        # 只会让这一行从 `WHERE status = 'still_listed'` 里静默消失。
+        CheckConstraint(_in_enum("status", ListingStatus), name="ck_listing_status"),
     )
 
 
@@ -299,6 +315,10 @@ class ListingSnapshot(Base):
     divergence 与 triage 失效，但它们不是改价 —— 记成 `PRICE_CHANGED` 会污染
     价格历史。
     """
+
+    __table_args__ = (
+        CheckConstraint(_in_enum("status", ListingStatus), name="ck_listing_snapshot_status"),
+    )
 
 
 # ═══════════════════════════════════════════════════════════ 评估输入（版本化）

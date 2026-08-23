@@ -16,12 +16,15 @@ ingest 接收器、以及 API 的 ingest 端点。抬不上来的话，API 那�
 from __future__ import annotations
 
 import json
+import logging
 import re
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any
 
 from bluebower_contracts import ListingStatus, NormalizedListing, PropertyType
+
+log = logging.getLogger(__name__)
 
 
 class PayloadError(ValueError):
@@ -217,6 +220,37 @@ def _floorplan_templates(node: dict[str, Any]) -> list[str]:
     return _templated_urls(node.get("media") or {}, "floorplans")
 
 
+SOLD_PRICE_TYPENAME = "SoldPrice"
+"""已售的判据。**认 `__typename`，不认 display 里有没有 `$`。**
+
+REA 的已售页面把成交价放在与要价**同一个** `price.display` 里，只有 `__typename`
+不同（在售是 `PriceDisplay` 之类，已售是 `SoldPrice`）。实测 6 Dion Street 的已售
+详情页：`price = {"display": "$1,785,000", "__typename": "SoldPrice"}`。
+
+照在售的读法读，成交价会被当成要价存进快照 —— 然后它进硬过滤的预算判断、进
+divergence 的偏离度、进 value_score，而 eval 的 `realised_premium` 会因为分子分母
+同源而恒等于 0。**全程没有任何一层会报错**，这是这个文件里最贵的一类错误。
+
+不用 display 里的 `$` 判断：价格未公布的成交（EOI、私下）display 里没有数字，
+那种情况仍然是已售，只是没有价。
+"""
+
+_SOLD_DATE_FORMAT = "%d %b %Y"
+"""`dateSold.display` 的形状：`25 Apr 2026`。解析不出来就记 None ——
+成交日期缺失不该让整条房源解析失败。"""
+
+
+def _sold_at(node: dict[str, Any]) -> date | None:
+    display = ((node.get("dateSold") or {}).get("display") or "").strip()
+    if not display:
+        return None
+    try:
+        return datetime.strptime(display, _SOLD_DATE_FORMAT).replace(tzinfo=UTC).date()
+    except ValueError:
+        log.warning("认不出的成交日期格式: %s", display)
+        return None
+
+
 def listing_from_node(node: dict[str, Any]) -> NormalizedListing | None:
     """`.details.listing` 或 `relatedListings.items[i]` → 契约模型。"""
     addr = node.get("address") or {}
@@ -242,7 +276,14 @@ def listing_from_node(node: dict[str, Any]) -> NormalizedListing | None:
     # 也无法判断是否落在学区多边形内。
     geocode = display.get("geocode") or {}
 
-    exact, price_display = _resolve_price(price_node)
+    # 已售与在售**共用 `price.display`**，靠 `__typename` 分流。见 SOLD_PRICE_TYPENAME。
+    sold = price_node.get("__typename") == SOLD_PRICE_TYPENAME
+    if sold:
+        exact, price_display = None, None
+        sold_price = _parse_price(price_node.get("display"))
+    else:
+        exact, price_display = _resolve_price(price_node)
+        sold_price = None
 
     return NormalizedListing(
         source="rea_saved",
@@ -264,7 +305,9 @@ def listing_from_node(node: dict[str, Any]) -> NormalizedListing | None:
         description=None,  # 由调用方从 PropertyDescriptionComponent 填入
         agency=(node.get("listingCompany") or {}).get("name"),
         listed_at=datetime.now(UTC),
-        status=ListingStatus.STILL_LISTED,
+        status=ListingStatus.SOLD if sold else ListingStatus.STILL_LISTED,
+        sold_price=sold_price,
+        sold_at=_sold_at(node) if sold else None,
     )
 
 
