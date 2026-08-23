@@ -88,8 +88,13 @@ def unwrap(blob: dict[str, Any]) -> dict[str, Any] | None:
         for entry in json.loads(cache_raw).values():
             data = entry.get("data")
             payload = json.loads(data) if isinstance(data, str) else data
-            # 详情页给 `details`，结果页给 `buySearch` —— 两种文档都要认出来。
-            if isinstance(payload, dict) and ("details" in payload or "buySearch" in payload):
+            # 详情页给 `details`，在售结果页给 `buySearch`，**已售结果页给
+            # `soldSearch`** —— 三种文档都要认出来。漏掉 soldSearch 的后果不是报错：
+            # 从已售搜索页点进一条房源（站内跳转，文档没换）再收藏，送上来的是这份
+            # 文档，而它会被判成「不是房源页」。
+            if isinstance(payload, dict) and (
+                "details" in payload or "buySearch" in payload or "soldSearch" in payload
+            ):
                 return payload
     return None
 
@@ -375,7 +380,10 @@ def parse_search_results(payload: dict[str, Any]) -> list[ParsedPage]:
     `surrounding`（周边 suburb 的结果）与 `exact` 一起返回：它们在 payload 里形状
     相同，而"是否落在目标 suburb"是硬过滤那一层的判断，不该在解析层预先剪掉。
     """
-    search = payload.get("buySearch") or {}
+    # 在售与已售的结果页形状相同，只有根键不同（`buySearch` / `soldSearch`）。
+    # 已售那份的每条 listing 带 `price.__typename = "SoldPrice"` 与 `dateSold`，
+    # 由 `listing_from_node` 分流 —— 这里不需要知道它是哪一种。
+    search = payload.get("buySearch") or payload.get("soldSearch") or {}
     results = search.get("results") or {}
 
     pages: list[ParsedPage] = []
@@ -410,8 +418,9 @@ def parse_page(text: str, *, listing_id: str | None = None) -> ParsedPage:
 
     **两种文档形状都认**，因为用户从两种页面进入同一件事：
 
-        详情页    `details.listing`      —— 就是那一条
-        结果页    `buySearch.results…`   —— 一页多条，靠 `listing_id` 挑出目标
+        详情页      `details.listing`        —— 就是那一条
+        在售结果页  `buySearch.results…`     —— 一页多条，靠 `listing_id` 挑出目标
+        已售结果页  `soldSearch.results…`    —— 同上，条目带成交价与成交日期
 
     结果页那条路是给「在列表页上收藏」用的：用户在卡片上点了星，我们要的就是那
     一条，不是整页。**只挑出被点的那条**，其余丢掉 —— 整页收下来就是在建一份
@@ -436,7 +445,7 @@ def parse_page(text: str, *, listing_id: str | None = None) -> ParsedPage:
     if "details" in payload:
         return parse_payload(payload)
 
-    if "buySearch" in payload:
+    if "buySearch" in payload or "soldSearch" in payload:
         if not listing_id:
             # 结果页有几十条，没有 id 就无从选择。这是调用方的错，不是数据的错。
             raise PayloadError("not-in-page")
@@ -452,7 +461,7 @@ def parse_page(text: str, *, listing_id: str | None = None) -> ParsedPage:
         # null，只给 suburb / postcode。契约要求地址，而没有街道地址的房源既无法
         # 地理编码、也无法与 VPSR 的成交记录对上 —— 收进来只是一条对不上任何东西的
         # 记录，所以照样拒掉，只是把原因说清楚。
-        results = (payload.get("buySearch") or {}).get("results") or {}
+        results = (payload.get("buySearch") or payload.get("soldSearch") or {}).get("results") or {}
         for group in ("exact", "surrounding"):
             for item in (results.get(group) or {}).get("items") or []:
                 node = item.get("listing") if isinstance(item, dict) else None

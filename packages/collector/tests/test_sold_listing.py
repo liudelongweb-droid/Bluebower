@@ -97,3 +97,40 @@ def test_an_unreadable_sold_date_does_not_lose_the_listing() -> None:
     assert listing is not None
     assert listing.sold_price == 960_000
     assert listing.sold_at is None
+
+
+# ══════════════════════════════════════════ 已售结果页
+
+
+def _sold_search_document(*ids: str) -> dict[str, Any]:
+    """`soldSearch` 文档的形状，取自实测的 Glen Iris 已售搜索页（25 条）。
+
+    与在售结果页只有根键不同：`soldSearch.results.exact.items[].listing`，
+    每条带 `price.__typename = "SoldPrice"` 与 `dateSold`。
+    """
+    items = [
+        {
+            "listing": _node(
+                {"display": f"$1,{n}00,000", "__typename": "SoldPrice"},
+                dateSold={"display": "14 Aug 2026"},
+            )
+            | {"id": listing_id}
+        }
+        for n, listing_id in enumerate(ids, start=1)
+    ]
+    return {"soldSearch": {"results": {"exact": {"items": items}}}}
+
+
+def test_a_sold_search_document_is_a_listing_source() -> None:
+    """**站内跳转时送上来的就是这份文档。** 从已售搜索页点进一条房源，URL 变了、
+    文档没换 —— 认不出 `soldSearch` 的后果是那次收藏被判成「不是房源页」而丢掉。
+    """
+    from bluebower_collector import parse_search_results
+
+    pages = parse_search_results(_sold_search_document("100000001", "100000002"))
+
+    assert [p.source_id for p in pages] == ["100000001", "100000002"]
+    assert all(p.listing.status is ListingStatus.SOLD for p in pages)
+    assert all(p.listing.sold_price is not None for p in pages)
+    # 已售条目同样不该产生要价。
+    assert all(p.listing.asking_price is None for p in pages)

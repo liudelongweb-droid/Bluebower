@@ -59,7 +59,14 @@ const SAVE_BUTTON = [...SAVED_LABELS, ...UNSAVED_LABELS]
  * 任何错误。实测就是这么丢掉的。
  */
 function listingIdFromUrl() {
-  const match = location.pathname.match(/^\/property-[^/]*-(\d+)\/?$/);
+  // **取最后一段来判断**，而不是要求整条路径以 `/property-` 开头 —— 已售房源的
+  // 详情页多了一层前缀：`/sold/property-house-vic-glen+iris-150749600`。
+  //
+  // ⚠️ 认不出它的后果全是静默的：`reportView` 不触发（没有浏览事件）、拦到的
+  // payload 被丢掉（handler 拿它与当前 URL 比）、收藏时判不出手上的数据属于谁。
+  // 实测就是这样 —— 已售房源只能靠"文档恰好就是这一条"侥幸落库。
+  const last = location.pathname.replace(/\/$/, "").split("/").pop() || "";
+  const match = last.match(/^property-[^/]*-(\d+)$/);
   return match ? match[1] : null;
 }
 
@@ -121,11 +128,31 @@ function stop(reason) {
   console.info("[bluebower] stopped —", reason);
 }
 
-/** 组装消息里数据的那一半：优先用拦到的 payload，其次是文档里的内联脚本。 */
-function dataFields() {
-  if (source.payload) return { payload: source.payload };
-  const script = findPayloadScript();
-  return script ? { script } : null;
+/**
+ * 组装消息里数据的那一半 —— **必须确认这份数据属于哪条房源**。
+ *
+ * ⚠️ 这里曾经不问归属，后果是一次 409：站内跳转时 URL 变了、文档没换，于是上一条
+ * 房源的数据被配上了新 URL 送出去，服务端那道
+ * `URL says A, payload says B` 是最后一道拦网。**客户端本来就知道答案**，不该让
+ * 服务端去拒绝 —— 拒绝掉的那次收藏就丢了。
+ *
+ * 两个来源各有各的归属：
+ *
+ *   拦到的 payload   `source.listingId` 记着它属于谁（接收时与 URL 核对过）
+ *   内联脚本         属于**文档**那条房源。详情文档只对 `DOCUMENT_LISTING_ID`
+ *                    那一条有效；结果页文档（`DOCUMENT_LISTING_ID` 为 null）里有
+ *                    几十条，由服务端按 id 挑
+ *
+ * 都对不上就返回 null —— 调用方据此发一条不带 payload 的消息（收藏那条路），
+ * 或者干脆不发（浏览那条路）。
+ */
+function dataFields(listingId) {
+  if (source.payload && source.listingId === listingId) return { payload: source.payload };
+  if (DOCUMENT_LISTING_ID === null || DOCUMENT_LISTING_ID === listingId) {
+    const script = findPayloadScript();
+    if (script) return { script };
+  }
+  return null;
 }
 
 function baseMessage() {
@@ -141,7 +168,7 @@ function baseMessage() {
 function reportView() {
   if (!haveDataForCurrentListing()) return;
   if (source.listingId === lastViewed) return; // 同一条房源的重复响应，不重复计次
-  const data = dataFields();
+  const data = dataFields(source.listingId);
   if (!data) return;
   lastViewed = source.listingId;
   chrome.runtime.sendMessage({ type: "bb:listing", ...baseMessage(), ...data });
@@ -188,10 +215,9 @@ function reportCollection(state, listingId) {
     return;
   }
 
-  // 详情页：拦到的 payload 或内联脚本；但只有当这份数据确实属于被收藏的那条时才用。
-  const data = listingIdFromUrl() === listingId ? dataFields() : null;
-  const script = data ? null : findPayloadScript();
-  if (!data && !script) {
+  // `dataFields` 只在这份数据确实属于 listingId 时才给东西 —— 见它的说明。
+  const data = dataFields(listingId);
+  if (!data) {
     // 收藏发生在一个没有房源数据的页面上（「我的收藏」、推荐位、翻页之后 id 不在
     // 当前文档里）。**照发** —— 收藏这个动作本身是明确的，缺的只是那份 payload，
     // 而库里多半已经有这条房源（你之前打开过它的详情页）。
@@ -213,7 +239,7 @@ function reportCollection(state, listingId) {
     state: "saved",
     trigger: "user-action",
     ...base,
-    ...(data ?? { script }),
+    ...data,
   });
 }
 
@@ -267,8 +293,6 @@ function listingIdForCard(button) {
  * 里解析**，且只有被点的那一条会入库。整页收下来就是在建 REA 的房源库副本。
  */
 function checkSavedOnLoad() {
-  const script = findPayloadScript();
-
   for (const button of document.querySelectorAll(SAVE_BUTTON)) {
     // 卡片上取不到 id 就回落到 URL —— 详情页只有一个收藏按钮，且它属于当前 URL
     // 那条房源。**这一句就是「两种页面合成一条路」的全部代价。**
@@ -296,14 +320,18 @@ function checkSavedOnLoad() {
     }
 
     if (!first) continue; // 当场收藏走 mutation 那条路，见 `reportCollection`
-    if (!script) continue; // 没有 payload 就没法建这条房源，等它进详情页时再说
+    // 这条路**必须有 payload**：它报的是"装扩展之前就收藏着"，那条房源库里多半
+    // 还没有。而 `dataFields` 只在数据确实属于它时才给 —— 站内跳转后的过期文档
+    // 到不了这里（那正是 409 的来源）。
+    const data = dataFields(listingId);
+    if (!data) continue;
     console.info("[bluebower] already saved on REA (on-load)", listingId);
     chrome.runtime.sendMessage({
       type: "bb:favorite",
       state: "saved",
       trigger: "on-load",
       ...base,
-      script,
+      ...data,
     });
   }
 }
