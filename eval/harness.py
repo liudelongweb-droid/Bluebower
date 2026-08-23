@@ -31,6 +31,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
+from bluebower_contracts import resolved_sold_price
+
 from .labels import GoldenSet, coverage
 from .metrics import Metric, precision_at_k, spearman
 
@@ -49,6 +51,9 @@ class ScoredListing:
     asking_price: int | None
     """value 轴要拿它与成交价作差。区间房源存的是**中值**（collector 压出来的），
     所以这里的溢价率也是相对中值 —— 与看板画区间用的是同一个约定。"""
+    observed_sold_price: int | None = None
+    """已售页面上采集到的成交价。**优先于人工标注**，规则在
+    `bluebower_contracts.resolved_sold_price`。"""
 
 
 async def fetch_scores(conn: Any, listing_ids: list[str]) -> list[ScoredListing]:
@@ -58,9 +63,11 @@ async def fetch_scores(conn: Any, listing_ids: list[str]) -> list[ScoredListing]
     rows = await conn.fetch(
         """
         SELECT DISTINCT ON (v.listing_id)
-               v.listing_id, v.fit_score, v.value_score, s.asking_price
+               v.listing_id, v.fit_score, v.value_score, s.asking_price,
+               l.sold_price AS observed_sold_price
         FROM listing_valuation v
         JOIN listing_snapshot s ON s.id = v.listing_snapshot_id
+        JOIN listing l ON l.id = v.listing_id
         WHERE v.listing_id = ANY($1::text[])
         ORDER BY v.listing_id, v.scored_at DESC
         """,
@@ -68,7 +75,11 @@ async def fetch_scores(conn: Any, listing_ids: list[str]) -> list[ScoredListing]
     )
     return [
         ScoredListing(
-            r["listing_id"], float(r["fit_score"]), float(r["value_score"]), r["asking_price"]
+            r["listing_id"],
+            float(r["fit_score"]),
+            float(r["value_score"]),
+            r["asking_price"],
+            r["observed_sold_price"],
         )
         for r in rows
     ]
@@ -144,10 +155,21 @@ def compute_metrics(golden: GoldenSet, scored: list[ScoredListing]) -> list[Metr
         log.warning("spearman (fit) 算不出来：n=%d，或某一侧方差为零", len(fit_paired))
 
     # ── value 轴：成交价，不是评分
-    sold = {
+    #
+    # **采集到的优先于人工标注**（`resolved_sold_price`）：页面上那个数是成交价本身，
+    # 人手填的来自记忆或转述，记错一位不会有任何东西发现，而它会直接变成
+    # `realised_premium` 的分子。人工那一档接的是采集够不到的情况 —— 价格从不公布。
+    labelled = {
         label.listing_id: label.sold_price
         for label in golden.with_sold_price()
         if label.sold_price is not None
+    }
+    observed = {s.listing_id: s.observed_sold_price for s in scored}
+    sold = {
+        listing_id: price
+        for listing_id in set(labelled) | {k for k, v in observed.items() if v is not None}
+        if (price := resolved_sold_price(observed.get(listing_id), labelled.get(listing_id)))
+        is not None
     }
     # 缺挂牌价的算不了溢价率。**丢掉而不是当 0** —— 当 0 会让「没有挂牌价」变成
     # 「成交价等于挂牌价」，凭空造出一个中性观测。

@@ -102,9 +102,18 @@ class ValueState(StrEnum):
     UNDER_OFFER = "under_offer"
     """已接受报价。价格已定但未公开，仍然无法验证。"""
     AWAITING_PRICE = "awaiting_price"
-    """已成交但没录成交价。**唯一需要用户动作的一档**，界面上要与其余四档区分开。
+    """已成交但还没有成交价。**唯一需要动一下的一档**，界面上要与其余四档区分开。
 
-    ⚠️ 录入只能手工：维州政府只发布 suburb 中位价，不发布逐笔成交。
+    它有两条出路，而且**便宜的那条是自动的**：
+
+      再看一眼    中介往往在成交后几天才公布价格。那一刻页面上就有了，
+                  再访问一次就会被采集补上（`listing.sold_price`，见 §5.1.3）——
+                  不需要你输入任何东西。
+      手工录入    价格从不公布（EOI、私下成交），或者你从别处知道了那个数。
+
+    ⚠️ **不要写成「只能手工」。** 那是接入已售页面之前的说法，而它会把用户推向
+    更费劲的那条路：真正该提示的是「打开一次那个页面」。政府数据确实帮不上忙
+    （只发 suburb 中位价，不发逐笔成交），但成交价本来就印在那条房源自己的页面上。
     """
     VERIFIED = "verified"
     """已成交且录了成交价 —— 这一档才有地面真相，也只有它进 value 轴的指标。"""
@@ -114,6 +123,26 @@ class ValueState(StrEnum):
     与 `CONJECTURE` 分开是本枚举最重要的一条边：两者都「没有真相」，
     但一个在等，一个等不到。
     """
+
+
+def resolved_sold_price(observed: int | None, labelled: int | None) -> int | None:
+    """成交价的两个来源里，哪个算数。**采集到的优先。**
+
+        observed   `listing.sold_price` —— 已售页面上印着的那个数
+        labelled   `listing_label.sold_price` —— 人手填的
+
+    为什么不是反过来（人工覆盖机器，通常的直觉）：这个数不是判断，是**登记事实**。
+    页面上那个是成交价本身，而人手填的那个来自记忆或转述 —— 会记错一位数，而且
+    错了之后没有任何东西会发现，它会一路变成 `realised_premium` 的分子。
+    同一份理由在 `collector/vicmap.py` 里也写过：确定性事实走确定性通道。
+
+    人工那一档没有被作废，它接的是采集够不到的情况：价格从不公布（EOI、私下成交），
+    或者你从别处得知了那个数。**两者都没有就是 None** —— 那正是 `AWAITING_PRICE`。
+
+    ⚠️ 采集到的数字若真的错了（页面挂错、捆绑成交），改法是**修那条采集**，
+    不是让人工悄悄盖过去 —— 否则「这个数从哪来」在库里就再也说不清了。
+    """
+    return observed if observed is not None else labelled
 
 
 def value_state(listing_status: str, sold_price: int | None) -> ValueState:

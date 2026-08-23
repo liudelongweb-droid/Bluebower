@@ -59,6 +59,7 @@ from .evaluation import (
     LabelState,
     ListingLabel,
     ValueState,
+    resolved_sold_price,
     value_state,
 )
 from .favorites import FavoriteStatus, FavoriteTrigger
@@ -179,6 +180,7 @@ __all__ = [
     "require_divergence",
     "require_result",
     "require_triage",
+    "resolved_sold_price",
     "score_rationale_complaint",
     "value_state",
     "weights_from_ranking",

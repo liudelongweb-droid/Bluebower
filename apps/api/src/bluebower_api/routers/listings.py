@@ -18,6 +18,7 @@ from bluebower_contracts import (
     ListingLabel,
     ValueState,
     Verdict,
+    resolved_sold_price,
     value_state,
 )
 from bluebower_contracts._schema import SERIALIZED_DEFAULTS_REQUIRED
@@ -265,6 +266,7 @@ async def list_listings(
                    b.median_price AS vic_median_price,
                    EXTRACT(DAY FROM now() - l.first_seen_at)::int AS days_on_market,
                    lab.fit AS label_fit, lab.sold_price AS label_sold_price,
+                   l.sold_price AS observed_sold_price,
                    lab.note AS label_note,
                    lab.preference_version AS label_pref_version,
                    lab.criterion_set_version AS label_criteria_version,
@@ -355,7 +357,13 @@ async def list_listings(
                     current_pref,
                     current_criteria,
                 ),
-                value_state=value_state(r["status"], r["label_sold_price"]),
+                # **采集到的成交价优先于人手填的**（规则在契约层）。用标注去算
+                # 会让一条已经采集到价格的房源在卡片上显示成「awaiting price」，
+                # 催你去输入一个库里已经有的数字。
+                value_state=value_state(
+                    r["status"],
+                    resolved_sold_price(r["observed_sold_price"], r["label_sold_price"]),
+                ),
                 feedback_verdict=r["feedback_verdict"],
                 feedback_reason=r["feedback_reason"],
                 feedback_at=(

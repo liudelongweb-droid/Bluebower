@@ -96,7 +96,7 @@ const VALUE_REGIME: Record<
     // 琥珀：**五档里唯一在等你动手的一档**，别让它和其余四档看起来一样
     tone: "bg-amber-500/12 text-amber-700",
     explain:
-      "It sold. Recording what it went for is the only way the value score ever gets checked — the government publishes suburb medians, not individual sales.",
+      "It sold, and what it went for is the only thing that can check the value score. Agents often publish the price a few days later — open the listing again and it gets picked up on its own. Type it in when the price is never published, or when you heard it elsewhere.",
     prompt: "What it sold for",
   },
   verified: {

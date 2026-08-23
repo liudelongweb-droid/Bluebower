@@ -13,7 +13,13 @@ from __future__ import annotations
 from datetime import UTC, datetime
 
 import pytest
-from bluebower_contracts import LabelState, ListingLabel, ValueState, value_state
+from bluebower_contracts import (
+    LabelState,
+    ListingLabel,
+    ValueState,
+    resolved_sold_price,
+    value_state,
+)
 
 NOW = datetime(2026, 8, 16, tzinfo=UTC)
 
@@ -125,3 +131,33 @@ def test_non_positive_sold_price_is_rejected() -> None:
     """0 会让溢价率变成 −100%，而那是一个看起来正常的数字。"""
     with pytest.raises(ValueError, match="sold_price"):
         _label(sold_price=0)
+
+
+# ══════════════════════════════════════════ 两个来源，谁算数
+
+
+def test_the_collected_price_outranks_the_typed_one() -> None:
+    """页面上那个数是**成交价本身**；人手填的来自记忆或转述。
+
+    记错一位不会有任何东西发现 —— 它会一路变成 `realised_premium` 的分子，
+    而那是 value 轴唯一的地面真相。
+    """
+    assert resolved_sold_price(1_785_000, 1_700_000) == 1_785_000
+
+
+def test_the_typed_one_covers_what_collection_cannot_reach() -> None:
+    """价格从不公布（EOI、私下成交），或你从别处得知 —— 人工那一档没有被作废。"""
+    assert resolved_sold_price(None, 1_700_000) == 1_700_000
+
+
+def test_neither_source_is_awaiting_price_not_verified() -> None:
+    """两者都没有 ⇒ 已售但没有价 ⇒ 唯一要人动一下的那一档。"""
+    price = resolved_sold_price(None, None)
+    assert price is None
+    assert value_state("sold", price) is ValueState.AWAITING_PRICE
+
+
+def test_a_collected_price_alone_verifies_the_score() -> None:
+    """**这一条是整件事的意义**：不用你输入任何东西，再访问一次那个页面，
+    这条分数就从「推测」变成「被市场裁决过」。"""
+    assert value_state("sold", resolved_sold_price(1_785_000, None)) is ValueState.VERIFIED
