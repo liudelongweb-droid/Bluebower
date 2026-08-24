@@ -46,6 +46,26 @@ export default tseslint.config(
         "error",
         { argsIgnorePattern: "^_", varsIgnorePattern: "^_" },
       ],
+      // §9.3 约束 4：**每一条打 API 的路都在 `lib/api.ts` 里。**
+      //
+      // 这条规则是一次真实故障之后加的：偏好页自己在组件里 `fetch()`，于是登录
+      // 落地之后它成了唯一一条没带 `Authorization` 的路 —— 整页 401，而看板其余
+      // 部分完全正常。约定当时只写在注释里，没有任何东西拦得住它。
+      //
+      // 走 `lib/api.ts` 的 `authFetch` 才会带上会话 token 并在 401 时清掉会话。
+      "no-restricted-globals": [
+        "error",
+        {
+          name: "fetch",
+          message:
+            "Call the API through src/lib/api.ts (authFetch) — a raw fetch skips the session token.",
+        },
+      ],
     },
+  },
+  {
+    // API 层本身当然要用 fetch —— 它是那个唯一的出口。
+    files: ["src/lib/api.ts"],
+    rules: { "no-restricted-globals": "off" },
   },
 );

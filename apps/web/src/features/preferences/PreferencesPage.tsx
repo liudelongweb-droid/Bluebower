@@ -11,39 +11,15 @@
 import { CriteriaEditor } from "./CriteriaEditor";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { config } from "../../config";
-
-interface Preference {
-  version: number;
-  budget_max: number;
-  budget_min: number | null;
-  min_beds: number;
-  notify_fit_threshold: number;
-  notify_value_threshold: number;
-  negative_constraints: string[];
-}
-
-async function fetchPreference(): Promise<Preference> {
-  const res = await fetch(`${config.apiBaseUrl}/api/preferences`);
-  if (!res.ok) throw new Error(`${res.status}`);
-  return res.json() as Promise<Preference>;
-}
+import { api, type Preference } from "../../lib/api";
 
 export function PreferencesPage() {
   const queryClient = useQueryClient();
-  const { data } = useQuery({ queryKey: ["preferences"], queryFn: fetchPreference });
+  const { data } = useQuery({ queryKey: ["preferences"], queryFn: api.preference });
   const [draft, setDraft] = useState<Partial<Preference>>({});
 
   const save = useMutation({
-    mutationFn: async (payload: Record<string, unknown>) => {
-      const res = await fetch(`${config.apiBaseUrl}/api/preferences`, {
-        method: "PUT",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ payload }),
-      });
-      if (!res.ok) throw new Error(`${res.status}`);
-      return res.json() as Promise<{ version: number; will_trigger_backfill: boolean }>;
-    },
+    mutationFn: api.updatePreference,
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["preferences"] }),
   });
 

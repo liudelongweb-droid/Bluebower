@@ -408,6 +408,21 @@ export const api = {
   /** 当前会话对应的人。**同时是 token 还有效的探针** —— 它 401 就说明该重新登录。 */
   me: () => get<Me>("/auth/me"),
 
+  /** 当前偏好。**每条打 API 的路都必须在这个文件里**（§9.3 约束 4）——
+      偏好页曾经自己在组件里 `fetch()`，于是它是唯一一条没带 token 的路，
+      表现是整页 401 而看板其余部分完全正常。 */
+  preference: () => get<Preference>("/preferences"),
+
+  updatePreference: async (payload: Record<string, unknown>) => {
+    const res = await authFetch(`${config.apiBaseUrl}/api/preferences`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ payload }),
+    });
+    if (!res.ok) throw new Error(`${res.status} ${await res.text()}`);
+    return res.json() as Promise<PreferenceVersionInfo>;
+  },
+
   /** 某数据集里可选的区域名。名字必须与数据集逐字一致，所以前端应当**选**而不是打。 */
   zones: (dataset: string) => get<ZoneCatalog>("/zones", { dataset }),
 
@@ -515,6 +530,22 @@ export interface ListingLabel {
   labelled_at: string;
   preference_version: number | null;
   criterion_set_version: number | null;
+}
+
+export interface Preference {
+  version: number;
+  budget_max: number;
+  budget_min: number | null;
+  min_beds: number;
+  notify_fit_threshold: number;
+  notify_value_threshold: number;
+  negative_constraints: string[];
+}
+
+export interface PreferenceVersionInfo {
+  version: number;
+  changed_at: string;
+  will_trigger_backfill: boolean;
 }
 
 export interface Me {
