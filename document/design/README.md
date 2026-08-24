@@ -100,6 +100,7 @@
 | §3.3 调研工具查表 | `curator/tools.py` · `collector/vicmap.py:fetch_planning()` |
 | §8.4 行级安全 | 迁移 `0015_row_level_security` · `db.py:scope_to_user()` |
 | §8.4 两个数据库账号 | 迁移 `0016_app_login_role` · `scripts/provision_db_roles.py` |
+| §5.5' 反馈的五个去处（拓扑 + 交互稿）| [`assets/feedback-loop.html`](assets/feedback-loop.html) —— **设计稿，尚未实现** |
 | §9.4 Google OIDC + 会话 JWT | `apps/api/src/bluebower_api/auth.py` · `apps/extension/background.js` |
 
 ---

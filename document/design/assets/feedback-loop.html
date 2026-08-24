@@ -1,0 +1,663 @@
+<title>反馈回路的去处</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:opsz,wght@6..72,400;6..72,500;6..72,600&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+
+<style>
+  :root {
+    --ground: #f6f7f9;
+    --surface: #ffffff;
+    --surface-sunk: #eef1f5;
+    --ink: #131a23;
+    --ink-soft: #5a6673;
+    --ink-faint: #8b95a1;
+    --hairline: #dbe1e8;
+    --accent: #2a5fc4;
+    --accent-soft: rgba(42, 95, 196, 0.10);
+    --pending: #9a6410;
+    --pending-soft: rgba(197, 138, 32, 0.13);
+    --free: #12695a;
+    --free-soft: rgba(18, 105, 90, 0.11);
+    --shadow: 0 1px 2px rgba(19, 26, 35, .05), 0 8px 24px -16px rgba(19, 26, 35, .3);
+  }
+
+  :root:not([data-theme="light"]) {
+    @media (prefers-color-scheme: dark) {
+      --ground: #0d1117;
+      --surface: #161b22;
+      --surface-sunk: #10151c;
+      --ink: #e7ecf2;
+      --ink-soft: #a3aebc;
+      --ink-faint: #6e7a89;
+      --hairline: #262f3b;
+      --accent: #7aa5f5;
+      --accent-soft: rgba(122, 165, 245, 0.13);
+      --pending: #e0ac5a;
+      --pending-soft: rgba(224, 172, 90, 0.13);
+      --free: #55c3ac;
+      --free-soft: rgba(85, 195, 172, 0.12);
+      --shadow: 0 1px 2px rgba(0, 0, 0, .4), 0 8px 24px -16px rgba(0, 0, 0, .8);
+    }
+  }
+
+  :root[data-theme="dark"] {
+    --ground: #0d1117;
+    --surface: #161b22;
+    --surface-sunk: #10151c;
+    --ink: #e7ecf2;
+    --ink-soft: #a3aebc;
+    --ink-faint: #6e7a89;
+    --hairline: #262f3b;
+    --accent: #7aa5f5;
+    --accent-soft: rgba(122, 165, 245, 0.13);
+    --pending: #e0ac5a;
+    --pending-soft: rgba(224, 172, 90, 0.13);
+    --free: #55c3ac;
+    --free-soft: rgba(85, 195, 172, 0.12);
+    --shadow: 0 1px 2px rgba(0, 0, 0, .4), 0 8px 24px -16px rgba(0, 0, 0, .8);
+  }
+
+  * { box-sizing: border-box; }
+
+  body {
+    margin: 0;
+    background: var(--ground);
+    color: var(--ink);
+    font-family: "IBM Plex Sans", "PingFang SC", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif;
+    font-size: 16px;
+    line-height: 1.72;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .wrap {
+    max-width: 1180px;
+    margin: 0 auto;
+    padding: 72px 28px 120px;
+    display: flex;
+    flex-direction: column;
+    gap: 60px;
+  }
+
+  .prose { max-width: 68ch; display: flex; flex-direction: column; gap: 18px; }
+
+  h1 {
+    font-family: Newsreader, Georgia, "Songti SC", serif;
+    font-weight: 500;
+    font-size: clamp(34px, 5vw, 52px);
+    line-height: 1.12;
+    letter-spacing: -0.015em;
+    margin: 0;
+    text-wrap: balance;
+  }
+
+  h2 {
+    font-family: Newsreader, Georgia, "Songti SC", serif;
+    font-weight: 500;
+    font-size: 27px;
+    line-height: 1.25;
+    margin: 0;
+    text-wrap: balance;
+  }
+
+  h3 {
+    font-size: 15px;
+    font-weight: 600;
+    margin: 0;
+    letter-spacing: -0.005em;
+  }
+
+  p { margin: 0; }
+  strong { font-weight: 600; }
+
+  .eyebrow {
+    font-family: "IBM Plex Mono", ui-monospace, monospace;
+    font-size: 11.5px;
+    letter-spacing: 0.13em;
+    text-transform: uppercase;
+    color: var(--ink-faint);
+    margin: 0;
+  }
+
+  .lede { font-size: 19px; line-height: 1.6; color: var(--ink-soft); }
+
+  code, .mono {
+    font-family: "IBM Plex Mono", ui-monospace, monospace;
+    font-size: 0.88em;
+  }
+  code { background: var(--surface-sunk); padding: 1px 5px; border-radius: 4px; }
+
+  section { display: flex; flex-direction: column; gap: 22px; }
+
+  figure {
+    margin: 0;
+    background: var(--surface);
+    border: 1px solid var(--hairline);
+    border-radius: 14px;
+    padding: 26px 26px 18px;
+    box-shadow: var(--shadow);
+    overflow-x: auto;
+  }
+  figure svg { max-width: 100%; height: auto; display: block; min-width: 860px; }
+  figcaption {
+    margin-top: 18px;
+    padding-top: 16px;
+    border-top: 1px solid var(--hairline);
+    color: var(--ink-soft);
+    font-size: 14px;
+    line-height: 1.6;
+  }
+
+  .legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 22px;
+    font-size: 13px;
+    color: var(--ink-soft);
+    font-family: "IBM Plex Mono", ui-monospace, monospace;
+  }
+  .legend span { display: inline-flex; align-items: center; gap: 8px; }
+  .swatch { width: 22px; height: 0; border-top: 2px solid currentColor; }
+  .swatch.dashed { border-top-style: dashed; }
+
+  table { border-collapse: collapse; width: 100%; font-size: 14.5px; }
+  th, td { text-align: left; padding: 11px 14px; border-bottom: 1px solid var(--hairline); vertical-align: top; }
+  th {
+    font-family: "IBM Plex Mono", ui-monospace, monospace;
+    font-size: 11.5px;
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
+    color: var(--ink-faint);
+    font-weight: 500;
+  }
+  td.num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--hairline); border-radius: 12px; }
+
+  .tag {
+    display: inline-block;
+    font-family: "IBM Plex Mono", ui-monospace, monospace;
+    font-size: 11px;
+    letter-spacing: 0.06em;
+    padding: 2px 8px;
+    border-radius: 999px;
+    white-space: nowrap;
+  }
+  .tag.free { background: var(--free-soft); color: var(--free); }
+  .tag.paid { background: var(--pending-soft); color: var(--pending); }
+  .tag.now { background: var(--accent-soft); color: var(--accent); }
+
+  /* ── 交互稿 ── */
+  .mock {
+    background: var(--surface);
+    border: 1px solid var(--hairline);
+    border-radius: 14px;
+    box-shadow: var(--shadow);
+    overflow: hidden;
+  }
+  .mock-chrome {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 11px 16px;
+    border-bottom: 1px solid var(--hairline);
+    background: var(--surface-sunk);
+    font-family: "IBM Plex Mono", ui-monospace, monospace;
+    font-size: 12px;
+    color: var(--ink-faint);
+  }
+  .mock-body { padding: 22px; display: flex; flex-direction: column; gap: 18px; }
+
+  .card {
+    border: 1px solid var(--hairline);
+    border-radius: 12px;
+    padding: 18px 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    background: var(--surface);
+  }
+  .card.attention { border-color: color-mix(in srgb, var(--pending) 42%, var(--hairline)); background: var(--pending-soft); }
+
+  .card-head { display: flex; align-items: baseline; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
+  .card-title { font-size: 16px; font-weight: 600; }
+  .card-meta { font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: 12px; color: var(--ink-soft); }
+
+  .quotes { display: flex; flex-direction: column; gap: 7px; margin: 0; padding: 0 0 0 14px; border-left: 2px solid var(--hairline); }
+  .quotes li { list-style: none; font-size: 14px; color: var(--ink-soft); }
+  .quotes .when { font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: 11.5px; color: var(--ink-faint); margin-right: 8px; }
+
+  .choices { display: flex; flex-direction: column; gap: 9px; }
+  .choice {
+    display: flex; align-items: flex-start; gap: 12px;
+    padding: 11px 13px;
+    border: 1px solid var(--hairline);
+    border-radius: 9px;
+    background: var(--surface);
+    font-size: 14px;
+  }
+  .choice .btn {
+    flex: none;
+    font-family: "IBM Plex Sans", sans-serif;
+    font-size: 13px;
+    font-weight: 600;
+    padding: 5px 12px;
+    border-radius: 7px;
+    border: 1px solid var(--accent);
+    color: var(--accent);
+    background: transparent;
+    white-space: nowrap;
+  }
+  .choice .btn.primary { background: var(--accent); color: var(--surface); }
+  .choice .consequence { color: var(--ink-soft); font-size: 13.5px; line-height: 1.55; }
+  .choice .consequence b { color: var(--ink); font-weight: 600; }
+
+  .dismiss { align-self: flex-start; font-size: 13px; color: var(--ink-faint); border: 0; background: none; padding: 0; text-decoration: underline; text-underline-offset: 3px; }
+
+  .backtest {
+    display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap;
+    font-family: "IBM Plex Mono", ui-monospace, monospace;
+    font-size: 13.5px;
+    padding: 11px 14px;
+    border-radius: 9px;
+    background: var(--free-soft);
+    color: var(--free);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .grid2 { display: grid; gap: 22px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); align-items: start; }
+
+  .note {
+    border-left: 3px solid var(--accent);
+    padding: 4px 0 4px 18px;
+    color: var(--ink-soft);
+    font-size: 15px;
+  }
+
+  .status-list { display: flex; flex-direction: column; gap: 10px; margin: 0; padding: 0; }
+  .status-list li { list-style: none; display: flex; gap: 12px; align-items: baseline; font-size: 15px; }
+  .status-list .dot { flex: none; width: 8px; height: 8px; border-radius: 50%; margin-top: 8px; }
+  .dot.done { background: var(--free); }
+  .dot.todo { background: var(--ink-faint); }
+  .dot.zero { background: var(--pending); }
+
+  a { color: var(--accent); }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .choice, .card { transition: border-color .18s ease; }
+  }
+</style>
+
+<div class="wrap">
+
+  <header class="prose">
+    <p class="eyebrow">BlueBower · §5.5 → §5.6 → §9</p>
+    <h1>一条反馈写下之后，会走到哪里</h1>
+    <p class="lede">
+      你在看板上写下一句话——「太靠主干道」，或者「后院朝北，下午一直有光」。
+      这句话有五个可能的去处，它们的持久性、成本、以及是否需要你点头，各不相同。
+      <strong>正向和负向各有各的落点，而且不对称</strong>：拒绝的理由多半在收窄已有维度，
+      认可的理由更常暴露一个你从没写下来的维度。
+    </p>
+  </header>
+
+  <section>
+    <div class="prose">
+      <p class="eyebrow">拓扑</p>
+      <h2>两种人工输入，五条去处</h2>
+      <p>
+        左边是只有你能提供的两样东西：<strong>理由</strong>（自由文本，带 <code>liked</code> / <code>skipped</code>）
+        与 <strong>打分</strong>（fit 1–10）。它们喂给不同的机制——
+        理由回答「<strong>我为什么要、或为什么不要</strong>」，打分回答「排得对不对」。
+      </p>
+    </div>
+
+    <figure>
+      <svg viewBox="0 0 1120 720" role="img" aria-label="反馈回路拓扑：看板上的理由与打分写入 feedback 与 listing_label 两张表。理由分出两条路：检索直接进 Valuation prompt，只影响 semantic 判定；主题归纳产出提案，经你批准后按 verdict 分成四个去处——skipped 主题成为扣分准则或 negative constraint，liked 主题成为加分准则或必须满足的 veto 准则。打分则用于免费回测新排序，经批准后由 ROC 重新推导全部权重。">
+        <defs>
+          <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path d="M 0 0 L 10 5 L 0 10 z" fill="currentColor"/>
+          </marker>
+          <marker id="ah-gate" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path d="M 0 0 L 10 5 L 0 10 z" fill="#c58a20"/>
+          </marker>
+        </defs>
+
+        <g fill="none" stroke="currentColor" stroke-width="1.5" opacity="0.9">
+          <rect x="24" y="170" width="150" height="62" rx="9"/>
+          <rect x="24" y="530" width="150" height="62" rx="9"/>
+          <rect x="230" y="170" width="150" height="62" rx="9"/>
+          <rect x="230" y="530" width="150" height="62" rx="9"/>
+        </g>
+
+        <g fill="none" stroke="currentColor" stroke-width="1.5" opacity="0.9" stroke-dasharray="5 4">
+          <rect x="436" y="36" width="170" height="62" rx="9"/>
+          <rect x="436" y="270" width="170" height="62" rx="9"/>
+          <rect x="436" y="530" width="170" height="62" rx="9"/>
+          <rect x="664" y="36" width="150" height="62" rx="9"/>
+          <rect x="884" y="36" width="212" height="62" rx="9"/>
+          <rect x="884" y="132" width="212" height="54" rx="9"/>
+          <rect x="884" y="196" width="212" height="54" rx="9"/>
+          <rect x="884" y="286" width="212" height="54" rx="9"/>
+          <rect x="884" y="350" width="212" height="54" rx="9"/>
+          <rect x="884" y="530" width="212" height="62" rx="9"/>
+        </g>
+
+        <g fill="none" stroke="#c58a20" stroke-width="2">
+          <rect x="664" y="270" width="150" height="62" rx="9"/>
+          <rect x="664" y="530" width="150" height="62" rx="9"/>
+        </g>
+
+        <g font-family="IBM Plex Mono, ui-monospace, monospace" font-size="12.5" fill="currentColor">
+          <text x="99" y="196" text-anchor="middle">在看板写理由</text>
+          <text x="99" y="215" text-anchor="middle" opacity="0.62">liked / skipped</text>
+          <text x="99" y="556" text-anchor="middle">给 fit 打分</text>
+          <text x="99" y="575" text-anchor="middle" opacity="0.62">1 – 10</text>
+
+          <text x="305" y="196" text-anchor="middle">feedback</text>
+          <text x="305" y="215" text-anchor="middle" opacity="0.62">verdict + reason</text>
+          <text x="305" y="556" text-anchor="middle">listing_label</text>
+          <text x="305" y="575" text-anchor="middle" opacity="0.62">fit</text>
+
+          <text x="521" y="62" text-anchor="middle">检索 top-k</text>
+          <text x="521" y="81" text-anchor="middle" opacity="0.62">喜欢过的 · 拒绝过的</text>
+          <text x="521" y="296" text-anchor="middle">主题归纳</text>
+          <text x="521" y="315" text-anchor="middle" opacity="0.62">重复 ≥ 3 次才提</text>
+          <text x="521" y="556" text-anchor="middle">回测新排序</text>
+          <text x="521" y="575" text-anchor="middle" opacity="0.62">纯算术 · 不调模型</text>
+
+          <text x="739" y="64" text-anchor="middle">Valuation</text>
+          <text x="739" y="83" text-anchor="middle" opacity="0.62">prompt 里的证据</text>
+
+          <text x="990" y="62" text-anchor="middle">只撬动 semantic 的 s</text>
+          <text x="990" y="81" text-anchor="middle" opacity="0.62">确定性判定动不了</text>
+
+          <text x="990" y="155" text-anchor="middle">扣分准则</text>
+          <text x="990" y="173" text-anchor="middle" opacity="0.62">排后面，仍在看板上</text>
+          <text x="990" y="219" text-anchor="middle">negative constraint</text>
+          <text x="990" y="237" text-anchor="middle" opacity="0.62">调研查到即出局</text>
+          <text x="990" y="309" text-anchor="middle">加分准则</text>
+          <text x="990" y="327" text-anchor="middle" opacity="0.62">常常是新增的维度</text>
+          <text x="990" y="373" text-anchor="middle">veto 准则</text>
+          <text x="990" y="391" text-anchor="middle" opacity="0.62">必须有，硬过滤就拦</text>
+
+          <text x="990" y="556" text-anchor="middle">ROC 重推全部 w</text>
+          <text x="990" y="575" text-anchor="middle" opacity="0.62">排序即权重</text>
+        </g>
+
+        <g font-family="IBM Plex Mono, ui-monospace, monospace" font-size="12.5" fill="#c58a20" font-weight="500">
+          <text x="739" y="296" text-anchor="middle">提案 → 你批准</text>
+          <text x="739" y="315" text-anchor="middle" opacity="0.78">不落库</text>
+          <text x="739" y="556" text-anchor="middle">提案 → 你批准</text>
+          <text x="739" y="575" text-anchor="middle" opacity="0.78">带回测数字</text>
+          <text x="884" y="122" opacity="0.85">从 skipped 归纳</text>
+          <text x="884" y="276" opacity="0.85">从 liked 归纳</text>
+        </g>
+
+        <g stroke="currentColor" stroke-width="1.5" fill="none" marker-end="url(#ah)">
+          <line x1="174" y1="201" x2="224" y2="201"/>
+          <line x1="174" y1="561" x2="224" y2="561"/>
+          <path d="M 380 188 L 408 188 L 408 67 L 430 67"/>
+          <path d="M 380 214 L 408 214 L 408 301 L 430 301"/>
+          <line x1="380" y1="561" x2="430" y2="561"/>
+          <line x1="606" y1="67" x2="658" y2="67"/>
+          <line x1="814" y1="67" x2="878" y2="67"/>
+        </g>
+
+        <g stroke="#c58a20" stroke-width="1.8" fill="none" marker-end="url(#ah-gate)">
+          <line x1="606" y1="301" x2="658" y2="301"/>
+          <line x1="606" y1="561" x2="658" y2="561"/>
+          <path d="M 814 285 L 850 285 L 850 159 L 878 159"/>
+          <path d="M 814 293 L 856 293 L 856 223 L 878 223"/>
+          <path d="M 814 309 L 856 309 L 856 313 L 878 313"/>
+          <path d="M 814 317 L 850 317 L 850 377 L 878 377"/>
+          <line x1="814" y1="561" x2="878" y2="561"/>
+        </g>
+
+        <g font-family="IBM Plex Mono, ui-monospace, monospace" font-size="11.5" fill="currentColor" opacity="0.72">
+          <text x="199" y="193" text-anchor="middle">写入</text>
+          <text x="199" y="553" text-anchor="middle">写入</text>
+          <text x="409" y="106" text-anchor="middle">评分时</text>
+          <text x="409" y="258" text-anchor="middle">周期性</text>
+          <text x="632" y="59" text-anchor="middle">拼入</text>
+        </g>
+
+        <g font-family="IBM Plex Mono, ui-monospace, monospace" font-size="13" fill="currentColor">
+          <text x="436" y="654" opacity="0.62">上面四条改变的是同一个式子的不同部分，最下面那条改的是 w 本身：</text>
+          <text x="436" y="682" font-size="15">fit = Σ( w · s ) / Σ( w )　　　　veto 与 negative constraint 不在这个式子里 —— 它们改路径</text>
+        </g>
+      </svg>
+
+      <div class="legend" style="margin-top:6px">
+        <span><i class="swatch" style="color:var(--ink)"></i>已实现</span>
+        <span><i class="swatch dashed" style="color:var(--ink)"></i>待做</span>
+        <span><i class="swatch" style="color:#c58a20"></i>需要你点头</span>
+      </div>
+
+      <figcaption>
+        实线框是今天已经跑起来的部分——只有最左边那两步。虚线是这页在提议的东西。
+        琥珀色的两个闸门是整张图的重点：<strong>凡是会永久改变系统的路径，都要经过你一次点击</strong>；
+        只有最上面那条「检索」不需要，因为它什么都不改，只在这一次评分里多给模型一份证据。
+        注意四个去处按 <code>verdict</code> 分成两组——<strong>正向与负向不是镜像</strong>：
+        拒绝的理由通常收窄一个已有维度，认可的理由更常暴露一个准则集里根本没有的维度。
+      </figcaption>
+    </figure>
+  </section>
+
+  <section>
+    <div class="prose">
+      <p class="eyebrow">四条路的代价</p>
+      <h2>为什么不是「都自动做了算了」</h2>
+    </div>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>去处</th><th>改变什么</th><th>持久性</th><th>每次评分成本</th><th>谁批准</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>检索进 prompt<br><span class="mono" style="opacity:.6">正负都有</span></td>
+            <td>只影响 <code>semantic</code> 准则的判定 <span class="mono">s</span></td>
+            <td>不持久</td>
+            <td class="num"><span class="tag paid">每次付 token</span></td>
+            <td>不需要</td>
+          </tr>
+          <tr>
+            <td>扣分准则<br><span class="mono" style="opacity:.6">来自 skipped</span></td>
+            <td>加一项 <span class="mono">w·s</span>，判到就压低分数</td>
+            <td>永久</td>
+            <td class="num"><span class="tag free">免费</span></td>
+            <td>你</td>
+          </tr>
+          <tr>
+            <td>加分准则<br><span class="mono" style="opacity:.6">来自 liked</span></td>
+            <td>同上，但常常是<strong>新增一个维度</strong>——你一直在用它判断，却从没写下来</td>
+            <td>永久</td>
+            <td class="num"><span class="tag free">免费</span>／<span class="tag paid">semantic 则付费</span></td>
+            <td>你</td>
+          </tr>
+          <tr>
+            <td>negative constraint<br><span class="mono" style="opacity:.6">skipped 的绝对版</span></td>
+            <td>不是扣分——<strong>改路径</strong>。调研查到即 <code>DISQUALIFIED</code></td>
+            <td>永久</td>
+            <td class="num"><span class="tag free">免费</span></td>
+            <td>你</td>
+          </tr>
+          <tr>
+            <td>veto 准则<br><span class="mono" style="opacity:.6">liked 的绝对版</span></td>
+            <td>「必须有」。<strong>不参与加权</strong>，直接进硬过滤——没有就不进候选</td>
+            <td>永久</td>
+            <td class="num"><span class="tag free">免费</span></td>
+            <td>你</td>
+          </tr>
+          <tr>
+            <td>新排序（权重）<br><span class="mono" style="opacity:.6">来自 fit 打分</span></td>
+            <td>由 ROC 重新推导<strong>全部</strong> <span class="mono">w</span></td>
+            <td>永久</td>
+            <td class="num"><span class="tag free">免费</span></td>
+            <td>你</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="prose">
+      <p class="note">
+        每条主题都有「软」「硬」两个版本，而<strong>只有你知道该用哪个</strong>：
+        「太靠主干道」可以是扣分准则（排后面，仍在看板上）或 negative constraint（出局）；
+        「必须有车位」可以是加分准则或 <code>veto</code> 准则（没有就不进候选）。
+        硬的那一版存在的理由写在契约里：<strong>线性加权隐含「准则之间可互相补偿」——
+        地够大能弥补通勤远。有些准则不是这样，不在学区就是不行，土地再大也没用。</strong>
+        这类准则留在权重系统里会被稀释成「扣几分」，与你的真实意图不符。
+      </p>
+      <p>
+        权重那条尤其不能自动：权重不是可直接写的字段，它由<strong>列表顺序</strong>经 Rank-Order Centroid 推导。
+        让系统绕过排序去写权重，界面上显示的顺序就会和实际权重对不上。
+        而且在只有几条标注时自动调参会让指标上升——<strong>那是在拟合测试集，不是变准</strong>。
+      </p>
+    </div>
+  </section>
+
+  <section>
+    <div class="prose">
+      <p class="eyebrow">交互</p>
+      <h2>提案长什么样</h2>
+      <p>
+        提案不弹窗、不打断评分。它出现在<strong>准则页顶部</strong>——你去改需求的地方，
+        而不是你在看房的地方。下面是两种提案的界面稿（界面文案按仓库规矩是英文）。
+      </p>
+    </div>
+
+    <div class="mock">
+      <div class="mock-chrome">
+        <span>localhost:5173/preferences</span>
+        <span style="margin-left:auto">Criteria</span>
+      </div>
+      <div class="mock-body">
+
+        <div class="card attention">
+          <div class="card-head">
+            <span class="card-title">Three of your rejections mention main roads</span>
+            <span class="card-meta">from 3 of your last 14 skips</span>
+          </div>
+          <ul class="quotes">
+            <li><span class="when">12 Aug</span>Too close to the main road, trucks at night</li>
+            <li><span class="when">15 Aug</span>Fronts Warrigal Road — noisy</li>
+            <li><span class="when">23 Aug</span>On a main road, the balcony is unusable</li>
+          </ul>
+          <p style="font-size:14.5px;color:var(--ink-soft);margin:0">
+            Road class comes from the Vicmap register, so this can be checked for every listing at no cost.
+            How strongly do you mean it?
+          </p>
+          <div class="choices">
+            <div class="choice">
+              <button class="btn primary">Add as criterion</button>
+              <span class="consequence">
+                Scores lower when it fronts an arterial or larger. <b>Still shows on the board</b>, just ranked down.
+                Free on every future listing.
+              </span>
+            </div>
+            <div class="choice">
+              <button class="btn">Add as dealbreaker</button>
+              <span class="consequence">
+                Disqualifies the listing outright once research confirms it. <b>It leaves the board.</b>
+              </span>
+            </div>
+          </div>
+          <button class="dismiss">Not a pattern — don't suggest this again</button>
+        </div>
+
+        <div class="card attention">
+          <div class="card-head">
+            <span class="card-title">You keep praising something your criteria do not measure</span>
+            <span class="card-meta">from 4 of your last 9 saves</span>
+          </div>
+          <ul class="quotes">
+            <li><span class="when">14 Aug</span>North-facing back yard, sun all afternoon</li>
+            <li><span class="when">18 Aug</span>Living room gets the northern light</li>
+            <li><span class="when">21 Aug</span>Rear garden faces north — rare on this street</li>
+          </ul>
+          <p style="font-size:14.5px;color:var(--ink-soft);margin:0">
+            <b>Nothing in your criteria mentions orientation.</b> You have been judging on it anyway,
+            so every listing so far was ranked without it. Orientation is not in the listing data —
+            it would be read from the description and floorplan, which costs a model call per listing.
+          </p>
+          <div class="choices">
+            <div class="choice">
+              <button class="btn primary">Add as criterion</button>
+              <span class="consequence">
+                Scores higher when the rear faces north. <b>Judged per listing — about $0.01 each.</b>
+                Adding it also re-derives every other weight, since weights come from your ordering.
+              </span>
+            </div>
+            <div class="choice">
+              <button class="btn">Add as must-have</button>
+              <span class="consequence">
+                Anything not facing north stops being a candidate. <b>No compensation</b> —
+                a bigger block will not make up for it.
+              </span>
+            </div>
+          </div>
+          <button class="dismiss">I mention it, but it is not decisive</button>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <span class="card-title">Your ratings suggest land matters more than its position</span>
+            <span class="card-meta">tested on your 20 rated listings</span>
+          </div>
+          <p style="font-size:14.5px;color:var(--ink-soft);margin:0">
+            Moving <b>Land size</b> above <b>Commute</b> would rank your own ratings more closely.
+            Nothing is re-scored — this is arithmetic over judgements already stored.
+          </p>
+          <div class="backtest">
+            <span>precision@10</span><span>0.62 → 0.71</span>
+            <span style="opacity:.7">spearman</span><span style="opacity:.7">0.41 → 0.58</span>
+          </div>
+          <div class="choices">
+            <div class="choice">
+              <button class="btn primary">Apply this order</button>
+              <span class="consequence">
+                Re-derives every weight from the new order. <b>Past scores keep their old weights</b> —
+                they are stamped with the version that produced them.
+              </span>
+            </div>
+          </div>
+          <button class="dismiss">Keep my order</button>
+        </div>
+
+      </div>
+    </div>
+
+    <div class="prose">
+      <h3>这份交互稿里的五个决定</h3>
+      <ul class="status-list">
+        <li><span class="dot done"></span><span><strong>先给证据，再给按钮。</strong>卡片顶部是产生这条提案的<strong>原句和日期</strong>——你能立刻判断它归纳得对不对，而不是面对一个凭空出现的建议。</span></li>
+        <li><span class="dot done"></span><span><strong>每个按钮说清后果。</strong>不是「接受 / 拒绝」，而是「仍然出现在看板上，只是排后面」对比「直接出局」。</span></li>
+        <li><span class="dot done"></span><span><strong>代价写在脸上。</strong>threshold 型标「免费」，semantic 型要标「每套房付费」——它值不值由你判断，但你得看得见。</span></li>
+        <li><span class="dot done"></span><span><strong>忽略要被记住。</strong>「别再提这条」必须持久，否则每周弹同一个建议只会训练你无视整个功能。</span></li>
+        <li><span class="dot done"></span><span><strong>正向卡片先说「你的准则里没有这一项」。</strong>这是正负两种反馈最大的差别：拒绝的理由通常在收窄一个已有维度，而认可的理由更常暴露<strong>一个缺失的维度</strong>——那才是它最值钱的地方，所以标题就要点破。</span></li>
+      </ul>
+    </div>
+  </section>
+
+  <section>
+    <div class="prose">
+      <p class="eyebrow">现状</p>
+      <h2>这张图今天走到哪一步</h2>
+      <ul class="status-list">
+        <li><span class="dot done"></span><span><strong>写理由、打分、落库</strong>——两条人工输入的路都通了（<code>submitFeedback</code> / 看板上的 fit）。</span></li>
+        <li><span class="dot done"></span><span><strong>解构接口已在</strong>——<code>POST /criteria/propose</code> 把一句自由输入变成结构化准则，<strong>只返回提案不落库</strong>。主题归纳要做的是「把重复的理由喂给它」，不是从头造轮子。</span></li>
+        <li><span class="dot done"></span><span><strong>回测是免费的</strong>——<code>criterion_assessment</code> 里已有 96 行逐条判定，换个排序重算 fit 不需要调一次模型。</span></li>
+        <li><span class="dot zero"></span><span><strong><code>feedback</code> 表 0 行 · fit 标注 4 条</strong>——这是整张图唯一的前置，也是只有你能提供的东西。</span></li>
+        <li><span class="dot todo"></span><span>主题归纳、提案卡片、检索——都还没写。</span></li>
+      </ul>
+      <p class="note">
+        为什么门槛是 3 次：同一份理由在 <code>quality.py</code> 里写过——样本不足时解释指标变化，
+        模型一定能编出一段听起来很有道理的话，而那段话会被当成洞察。
+        少于 3 次的主题不提案，宁可漏掉一条真模式。
+      </p>
+    </div>
+  </section>
+
+</div>
