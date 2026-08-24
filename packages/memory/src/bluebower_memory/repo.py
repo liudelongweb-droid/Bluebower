@@ -8,9 +8,14 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from bluebower_contracts import (
+    MAX_ECHOES,
     CriterionAssessment,
     CriterionSet,
     FavoriteStatus,
+    FeedbackEcho,
+    FeedbackNote,
+    FeedbackVerdict,
+    LabelledListing,
     Lane,
     ListingStatus,
     MarketContext,
@@ -425,6 +430,216 @@ class Repo:
                 """,
                 rows,
             )
+
+    # ══════════════════════════════════════════════ 反馈回路（§5.5）
+    async def recent_feedback(self, limit: int = 40) -> list[FeedbackNote]:
+        """最近 N 条**带理由**的反馈 —— 主题归纳的输入。
+
+        ## 三个筛选条件各挡掉一类噪音
+
+        `reason` 非空：不带理由的喜欢/跳过在归纳里毫无用处（模型无从知道你为什么
+        喜欢它），但它们在库里是多数 —— 看板上点一下就是一行。
+
+        `limit` + 倒序：偏好会漂移。半年前「地大就好」和上个月「离父母近」都是
+        真实的，但把它们等量齐观地喂进去，模型会归纳出一个从没存在过的、两者
+        平均出来的人。
+
+        **不 DISTINCT**：同一套房子被说过两次「地太小」就是两次 —— 那是同一个
+        判断被重复确认，正是 `MIN_OCCURRENCES` 要数的东西。
+
+        ⚠️ 走 `_acquire`，所以绑了用户就受 RLS 约束。**反馈是按人的，跨用户归纳
+        没有意义** —— 别人的「地太小」说的是别人的地。
+        """
+        async with self._acquire() as conn:
+            rows = await conn.fetch(
+                """
+                SELECT listing_id, verdict, reason, created_at
+                FROM feedback
+                WHERE user_id = $1 AND reason IS NOT NULL AND btrim(reason) <> ''
+                ORDER BY created_at DESC
+                LIMIT $2
+                """,
+                self.user_id,
+                limit,
+            )
+        return [
+            FeedbackNote(
+                listing_id=row["listing_id"],
+                verdict=FeedbackVerdict(row["verdict"]),
+                reason=row["reason"],
+                created_at=row["created_at"].isoformat(),
+            )
+            for row in rows
+        ]
+
+    async def similar_feedback(
+        self, listing_id: str, *, limit: int = MAX_ECHOES
+    ) -> list[FeedbackEcho]:
+        """这个人对**很像的房子**说过什么。design.md §5.6，全文检索基线。
+
+        ## 为什么是 Postgres 自带的全文检索
+
+        原计划是 pg_trgm，实测它在 Azure Database for PostgreSQL 上没有被 allow-list
+        （放开要去门户改 `azure.extensions`）—— 也就是说那条「零凭据」的路其实带着
+        一个基础设施前提。`to_tsvector` / `ts_rank` 属于核心，不需要任何扩展。
+        完整的理由见 `bluebower_contracts.history` 的模块 docstring。
+
+        ## 查询怎么读
+
+        `plainto_tsquery` 把一整篇文案变成一串 **AND**，那样什么都匹配不上。所以这里
+        先把目标文案切成词位（`unnest(to_tsvector(...))`），再用 `|` 拼成一个 OR 查询 ——
+        于是 `ts_rank` 打的分就是「两篇文案的词面重合有多少」。
+
+        `quote_literal` 不能省：词位里可能带引号或撇号（`owner's`），直接拼进
+        tsquery 就是一次语法错误，而且那是可以由中介文案触发的。
+
+        ## 一套房只带最近的那一条反馈
+
+        `feedback` 是追加式的，同一套房可以先 skipped 后 liked（见 listings.py）。
+        全带上会让一套房子在 prompt 里出现两次，且两次说的是相反的话 ——
+        `DISTINCT ON (listing_id)` 取最近那条，与看板卡片的取法一致。
+
+        ## 文案在快照上，不在 listing 上
+
+        `description` 属于 `listing_snapshot`（中介改文案是常态，快照是 append-only
+        的历史）。所以两侧都要 LATERAL 到最近一条快照 —— 目标房源一次，候选各一次。
+
+        ## 候选池小到不需要索引
+
+        只在**这个人给过反馈的房源**里找 —— 那通常是几十行，多也就几百。
+        `ts_rank` 是顺序扫描，在这个量级上是微秒级；建 GIN 索引要维护成本，
+        换来的是一个量不到的加速。
+
+        ⚠️ `rank > 0` 这个下限很低（一个词位重合就过），刻意如此：这是基线，它的
+        任务是产出第一组消融数字，而不是精确。分数一起返回，让 prompt 那边能说
+        「这条只是勉强算像」。
+        """
+        async with self._acquire() as conn:
+            rows = await conn.fetch(
+                """
+                WITH target AS (
+                    SELECT to_tsvector('english', coalesce(s.description, '')) AS lexemes
+                    FROM listing_snapshot s
+                    WHERE s.listing_id = $2
+                    ORDER BY s.snapshot_at DESC LIMIT 1
+                ),
+                query AS (
+                    SELECT string_agg(quote_literal(lexeme), ' | ') AS text
+                    FROM unnest((SELECT lexemes FROM target))
+                ),
+                judged AS (
+                    SELECT DISTINCT ON (f.listing_id)
+                           f.listing_id, f.verdict, f.reason, f.created_at
+                    FROM feedback f
+                    WHERE f.user_id = $1
+                      AND f.listing_id <> $2
+                      AND f.reason IS NOT NULL AND btrim(f.reason) <> ''
+                    ORDER BY f.listing_id, f.created_at DESC
+                )
+                SELECT l.id, l.address, j.verdict, j.reason,
+                       ts_rank(
+                           to_tsvector('english', coalesce(s.description, '')),
+                           (SELECT text FROM query)::tsquery
+                       ) AS rank
+                FROM judged j
+                JOIN listing l ON l.id = j.listing_id
+                JOIN LATERAL (
+                    SELECT description FROM listing_snapshot
+                    WHERE listing_id = l.id ORDER BY snapshot_at DESC LIMIT 1
+                ) s ON TRUE
+                WHERE (SELECT text FROM query) IS NOT NULL
+                  AND ts_rank(
+                          to_tsvector('english', coalesce(s.description, '')),
+                          (SELECT text FROM query)::tsquery
+                      ) > 0
+                ORDER BY rank DESC, j.created_at DESC
+                LIMIT $3
+                """,
+                self.user_id,
+                listing_id,
+                limit,
+            )
+        return [
+            FeedbackEcho(
+                listing_id=row["id"],
+                address=row["address"],
+                verdict=FeedbackVerdict(row["verdict"]),
+                reason=row["reason"],
+                similarity=round(float(row["rank"]), 4),
+            )
+            for row in rows
+        ]
+
+    async def dismissed_themes(self) -> set[str]:
+        """这个人说过「别再提」的主题键。"""
+        async with self._acquire() as conn:
+            rows = await conn.fetch(
+                "SELECT theme_key FROM dismissed_theme WHERE user_id = $1", self.user_id
+            )
+        return {row["theme_key"] for row in rows}
+
+    async def dismiss_theme(self, theme_key: str) -> None:
+        """记下「别再提这条」。**重复按下不是错误** —— 复合主键挡掉，不报错。"""
+        async with self._acquire() as conn:
+            await conn.execute(
+                "INSERT INTO dismissed_theme (user_id, theme_key, dismissed_at)"
+                " VALUES ($1,$2,$3) ON CONFLICT (user_id, theme_key) DO NOTHING",
+                self.user_id,
+                theme_key,
+                datetime.now(UTC),
+            )
+
+    async def labelled_with_assessments(self, criterion_set_version: int) -> list[LabelledListing]:
+        """回测的输入：**既标注过 fit、又有这一版准则判定**的房源。
+
+        ## 为什么要钉住准则集版本
+
+        判定是按版本存的（`save_assessments`）。跨版本混起来会让回测在一个从未
+        存在过的准则集上算指标 —— 一半房源按 v1 判、另一半按 v2 判，而那个
+        「顺序」不对应任何一次真实的评分。
+
+        ## 为什么不筛「标注是否过期」
+
+        `listing_label` 记了标注当时的偏好/准则版本，看板据此显示「待复核」。这里
+        **不**拿它筛：过期的标注仍然是这个人当时的真实判断，而回测比的是两个顺序
+        在同一批标注上的相对表现 —— 两侧用的是同一批数据，陈旧影响的是绝对值，
+        不影响哪个顺序更贴合。真正该挡的是样本量，那道锁在 `reweight.MIN_LABELS`。
+
+        ⚠️ 内连接 `listing_label` 与 `criterion_assessment`：两张表的交集通常远
+        小于任何一边（标了但还没评分、评了分但没标注，都很常见）。
+        """
+        async with self._acquire() as conn:
+            rows = await conn.fetch(
+                """
+                SELECT lab.listing_id, lab.fit,
+                       ca.criterion_key, ca.verdict, ca.score, ca.evidence
+                FROM listing_label lab
+                JOIN criterion_assessment ca
+                  ON ca.listing_id = lab.listing_id
+                 AND ca.user_id = lab.user_id
+                 AND ca.criterion_set_version = $2
+                WHERE lab.user_id = $1 AND lab.fit IS NOT NULL
+                ORDER BY lab.listing_id
+                """,
+                self.user_id,
+                criterion_set_version,
+            )
+
+        grouped: dict[str, tuple[int, list[CriterionAssessment]]] = {}
+        for row in rows:
+            _, items = grouped.setdefault(row["listing_id"], (int(row["fit"]), []))
+            items.append(
+                CriterionAssessment(
+                    criterion_key=row["criterion_key"],
+                    verdict=row["verdict"],
+                    score=row["score"],
+                    evidence=row["evidence"],
+                )
+            )
+        return [
+            LabelledListing(listing_id=listing_id, assessments=items, labelled_fit=fit)
+            for listing_id, (fit, items) in grouped.items()
+        ]
 
     async def current_rubric(self) -> ValuationRubric:
         async with self._acquire() as conn:

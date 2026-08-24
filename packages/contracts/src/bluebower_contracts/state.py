@@ -21,6 +21,7 @@ from typing import TypedDict, TypeVar
 
 from .agents import ConstraintBreach, ResearchReport, TriageDecision, ValuationResult
 from .criteria import CriterionAssessment
+from .history import FeedbackEcho
 from .listing import MarketContext, NormalizedListing
 from .signals import DivergenceSignal, ReusePlan
 
@@ -61,6 +62,17 @@ class CandidateState(CandidateInput, total=False):
 
     进 state 而不是让 valuation 自己算：判定需要学区索引与路由结果，那些是**整批**
     准备的（路由按元素计费，必须批量），节点里拿不到也不该拿。"""
+
+    feedback_echo: list[FeedbackEcho]
+    """§5.6：这个人对**很像的房子**说过什么。由外层在 dispatch 前检索好。
+
+    与 `assessments` 同一个理由进 state 而不是让节点自己查：节点拿不到仓储，
+    而这次检索是一条纯 SQL（零模型成本），本来就该在图外面做完。
+
+    ⚠️ **缺席与空列表是两回事**：`no_feedback_history` 那一臂根本不检索（键不存在），
+    而检索了没结果是空列表。两者在 prompt 里长得一样，但在消融表上必须分得开 ——
+    所以那一臂靠 `Ablation.feedback_history` 决定查不查，不靠这个键。
+    """
 
     breaches: list[ConstraintBreach]
     """调研之后复核出的硬约束违反项。**非空 ⇒ 不再进 Valuation**。

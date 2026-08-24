@@ -101,6 +101,15 @@ ROUTES: Final[dict[str, ModelRoute]] = {
     # 需要世界知识的判断（有没有公开数据能对齐、中介会不会写进描述）。
     # 判断力不够的模型会一律给出看起来合理的准则，那正是 rejection 路径要防的事。
     "criterion_proposal": ModelRoute(MODEL_SONNET, "medium", 8_000),
+    # 反馈理由 -> 主题（§5.5）。与解构同属「用户在等」的那一类，也同样不属于任何
+    # 一次 run。max_tokens 给到 16k 是因为它的输出按主题条数增长，而每条都要带上
+    # 逐字的原话 —— 那些引文是卡片全部说服力的来源，被截断就等于把它变成一句
+    # 「你似乎在意土地面积」。
+    #
+    # 不用 Haiku 的理由与解构那条不同：这里要的是**克制**。样本稀薄时正确答案是
+    # 空列表，而判断力不够的模型总能从十句话里凑出三条主题 —— 凑出来的那几条
+    # 在卡片上与真的完全一样，然后被接受成一条参与全部打分的准则。
+    "theme_induction": ModelRoute(MODEL_SONNET, "medium", 16_000),
     "research": ModelRoute(MODEL_SONNET, "medium", 32_000),
     "valuation": ModelRoute(MODEL_OPUS, "high", 32_000),
     "quality_agent": ModelRoute(MODEL_SONNET, "medium", 32_000),

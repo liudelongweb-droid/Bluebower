@@ -1,6 +1,7 @@
 """通知去重状态与关注列表。design.md §5.1 / §5.4。"""
 
 from datetime import date, datetime
+from enum import StrEnum
 from typing import Literal
 
 from pydantic import BaseModel
@@ -62,11 +63,28 @@ class WatchlistEntry(BaseModel):
     """
 
 
+class FeedbackVerdict(StrEnum):
+    """一条反馈的方向。**闭集，所以是枚举**（CLAUDE.md 的约定）。
+
+    此前它是 `Literal["liked", "skipped"]`，够用是因为只有一个消费方。主题归纳
+    带来了第二、第三个：按方向分组的 SQL、按方向分卡的前端、以及提案里「这是
+    一条负向主题还是正向主题」。手写的 `IN ('liked','skipped')` 会与契约悄悄
+    分家 —— 那正是这条约定要防的事。
+
+    ⚠️ **两个方向不是彼此的否定。** 跳过说的是「这一条让我出局」，通常直接指得出
+    一条准则；喜欢说的是「这一条把我拉过来」，而它更常暴露的是**准则集里缺了一维** ——
+    见 `bluebower_contracts.induction` 的模块 docstring。
+    """
+
+    LIKED = "liked"
+    SKIPPED = "skipped"
+
+
 class Feedback(BaseModel):
     """§5.5 自然语言反馈闭环。也是 §5.6 方案 C 的 embedding 输入。"""
 
     listing_id: str
-    verdict: Literal["liked", "skipped"]
+    verdict: FeedbackVerdict
     reason: str | None = None
     """「太远了，而且我讨厌开放式厨房」→ 解析 → 更新偏好配置 → 下轮生效。"""
     created_at: datetime

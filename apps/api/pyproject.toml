@@ -6,6 +6,10 @@ requires-python = ">=3.13"
 dependencies = [
     "bluebower-collector",
     "bluebower-contracts",
+    # 主题归纳（§5.5）。API 此前只 import 契约与仓储 —— 归纳是第一处需要
+    # curator 的地方，而它必须与 worker 用同一份：另写一份「API 专用的归纳」
+    # 会让同一个功能有两套 prompt 和两套锁。
+    "bluebower-curator",
     "bluebower-memory",
     "bluebower-telemetry",
     # `deps.py` 直接构造 AsyncAnthropic（自由输入的解构是 API 里唯一的模型调用）。

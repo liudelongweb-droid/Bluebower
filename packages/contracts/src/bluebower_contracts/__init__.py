@@ -31,6 +31,7 @@ from .agents import (
     ValuationResult,
 )
 from .criteria import (
+    DERIVED_WEIGHT_FIELDS,
     JUDGE_BY_KIND,
     NEEDS_COORDINATES,
     NEEDS_ZONE_LOOKUP,
@@ -63,6 +64,16 @@ from .evaluation import (
     value_state,
 )
 from .favorites import FavoriteStatus, FavoriteTrigger
+from .history import MAX_ECHOES, FeedbackEcho
+from .induction import (
+    MAX_QUOTES,
+    MIN_OCCURRENCES,
+    FeedbackNote,
+    InducedTheme,
+    ThemeInduction,
+    ThemeProposal,
+    dismissal_key,
+)
 from .listing import (
     ListingChange,
     ListingStatus,
@@ -71,7 +82,20 @@ from .listing import (
     NormalizedListing,
     PropertyType,
 )
-from .notification import Feedback, NotificationState, NotifyReason, WatchlistEntry
+from .metrics import (
+    MIN_SPEARMAN_N,
+    PrecisionAtK,
+    average_ranks,
+    precision_at_k,
+    spearman,
+)
+from .notification import (
+    Feedback,
+    FeedbackVerdict,
+    NotificationState,
+    NotifyReason,
+    WatchlistEntry,
+)
 from .preferences import UserPreference, ValuationRubric
 from .rationale import (
     EXTREME_RATIONALE_CHARS,
@@ -79,6 +103,16 @@ from .rationale import (
     MIN_RATIONALE_CHARS,
     rationale_complaint,
     score_rationale_complaint,
+)
+from .reweight import (
+    MIN_GAIN,
+    MIN_LABELS,
+    PRECISION_K,
+    LabelledListing,
+    RankingMeasurement,
+    RankingProposal,
+    measure,
+    propose_reordering,
 )
 from .signals import (
     DivergenceSignal,
@@ -100,15 +134,23 @@ from .state import (
 from .weights import rank_order_centroid, rank_rationale, weights_from_ranking
 
 __all__ = [
+    "DERIVED_WEIGHT_FIELDS",
     "EXTREME_RATIONALE_CHARS",
     "FIT_MAX",
     "FIT_MIN",
     "FIT_RELEVANT",
     "JUDGE_BY_KIND",
+    "MAX_ECHOES",
+    "MAX_QUOTES",
     "MIN_EVIDENCE_CHARS",
+    "MIN_GAIN",
+    "MIN_LABELS",
+    "MIN_OCCURRENCES",
     "MIN_RATIONALE_CHARS",
+    "MIN_SPEARMAN_N",
     "NEEDS_COORDINATES",
     "NEEDS_ZONE_LOOKUP",
+    "PRECISION_K",
     "SERIALIZED_DEFAULTS_REQUIRED",
     "Ablation",
     "CandidateInput",
@@ -126,13 +168,18 @@ __all__ = [
     "FavoriteStatus",
     "FavoriteTrigger",
     "Feedback",
+    "FeedbackEcho",
+    "FeedbackNote",
+    "FeedbackVerdict",
     "FieldFill",
     "Finding",
     "FitScore",
     "FixtureVerdict",
     "HistoricalComparison",
+    "InducedTheme",
     "Judge",
     "LabelState",
+    "LabelledListing",
     "Lane",
     "ListingChange",
     "ListingGapFill",
@@ -144,9 +191,12 @@ __all__ = [
     "NormalizedListing",
     "NotificationState",
     "NotifyReason",
+    "PrecisionAtK",
     "PropertyType",
     "ProximityCriterion",
     "QualityReview",
+    "RankingMeasurement",
+    "RankingProposal",
     "ResearchReport",
     "ReusePlan",
     "RoutingProposal",
@@ -156,6 +206,8 @@ __all__ = [
     "StaleCandidate",
     "StaleReason",
     "TerminalState",
+    "ThemeInduction",
+    "ThemeProposal",
     "ThresholdCriterion",
     "TravelMode",
     "TrendDirection",
@@ -173,6 +225,11 @@ __all__ = [
     "WithinZoneCriterion",
     "ZoneQualityCriterion",
     "aggregate_fit",
+    "average_ranks",
+    "dismissal_key",
+    "measure",
+    "precision_at_k",
+    "propose_reordering",
     "rank_order_centroid",
     "rank_rationale",
     "rationale_complaint",
@@ -182,6 +239,7 @@ __all__ = [
     "require_triage",
     "resolved_sold_price",
     "score_rationale_complaint",
+    "spearman",
     "value_state",
     "weights_from_ranking",
 ]

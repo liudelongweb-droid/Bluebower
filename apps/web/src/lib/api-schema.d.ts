@@ -122,7 +122,7 @@ export interface paths {
          * Propose Criterion
          * @description 一句自由输入 → 一条结构化准则，**或者一个说得清的拒绝**。
          *
-         *     这是 API 进程里唯一一处模型调用。它不落库 —— 返回的是**提案**，用户在
+         *     它不落库 —— 返回的是**提案**，用户在
          *     编辑器里看过、补全参数（尤其是模型不可能知道的坐标）之后，才随整集
          *     `PUT /criteria` 一起保存。解构与写入分开，用户始终有否决权。
          *
@@ -131,6 +131,72 @@ export interface paths {
          *     自己解析，等于把这条不变式交给正则去守。
          */
         post: operations["propose_criterion_criteria_propose_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/criteria/suggestions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Criteria Suggestions
+         * @description 反馈 → 主题 → 提案，外加一次免费的排序回测。design.md §5.5。
+         *
+         *     ## ⚠️ 这个 GET 会花钱，所以前端不自动拉它
+         *
+         *     一次归纳 + 最多三次解构。放在页面加载里就是「每次打开准则页都付一次钱」，
+         *     而准则页是会被反复打开的。所以它由用户显式触发（Suggestions 区里那个按钮，
+         *     按钮上写着成本），这条约定在前端 `Suggestions.tsx` 里有对应的注释。
+         *
+         *     回测那部分不花钱，但它与主题拼在同一个响应里 —— 分成两个端点会让前端为了
+         *     一张卡片多一次往返，而那张卡片本来就要和主题卡并排显示。
+         *
+         *     ## 三条拒绝路径，都不是错误
+         *
+         *         没配 API key        → 503。回测本身不需要模型，但半个响应更难解释
+         *         反馈不足 3 条        → themes 为空，且**没有调用发生**（induce_themes 里那道锁）
+         *         主题已被忽略过       → 从结果里剔掉，见 dismissed_theme
+         *
+         *     ## 提案与写入之间隔着一个人
+         *
+         *     这里返回的每一条都是提案：`ThemeProposal` 不落库，`RankingProposal` 也不
+         *     落库。用户接受之后，前端把它变成编辑器里的一条未保存草稿，随整集
+         *     `PUT /criteria` 保存 —— 与自由输入框解构出来的准则走的是同一条路。
+         */
+        get: operations["criteria_suggestions_criteria_suggestions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/criteria/suggestions/dismiss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Dismiss Suggestion
+         * @description 「别再提这条」。**这是这条路上唯一的写入**，而它由人按下。
+         *
+         *     归纳模块拿不到 `Repo`，提案不落库 —— 整个反馈回路里能改变系统状态的只有
+         *     两件事：用户保存准则集，以及用户在这里说不要。两件都是显式动作。
+         *
+         *     重复按下不是错误（复合主键 `ON CONFLICT DO NOTHING`）。
+         */
+        post: operations["dismiss_suggestion_criteria_suggestions_dismiss_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -693,6 +759,11 @@ export interface components {
             /** Version */
             version: number;
         };
+        /** DismissRequest */
+        DismissRequest: {
+            /** Theme Key */
+            theme_key: string;
+        };
         /** FavoriteCapture */
         FavoriteCapture: {
             /** Capturedat */
@@ -759,16 +830,52 @@ export interface components {
             listing_id: string;
             /** Reason */
             reason?: string | null;
-            /**
-             * Verdict
-             * @enum {string}
-             */
-            verdict: "liked" | "skipped";
+            verdict: components["schemas"]["FeedbackVerdict"];
         };
+        /**
+         * FeedbackVerdict
+         * @description 一条反馈的方向。**闭集，所以是枚举**（CLAUDE.md 的约定）。
+         *
+         *     此前它是 `Literal["liked", "skipped"]`，够用是因为只有一个消费方。主题归纳
+         *     带来了第二、第三个：按方向分组的 SQL、按方向分卡的前端、以及提案里「这是
+         *     一条负向主题还是正向主题」。手写的 `IN ('liked','skipped')` 会与契约悄悄
+         *     分家 —— 那正是这条约定要防的事。
+         *
+         *     ⚠️ **两个方向不是彼此的否定。** 跳过说的是「这一条让我出局」，通常直接指得出
+         *     一条准则；喜欢说的是「这一条把我拉过来」，而它更常暴露的是**准则集里缺了一维** ——
+         *     见 `bluebower_contracts.induction` 的模块 docstring。
+         * @enum {string}
+         */
+        FeedbackVerdict: "liked" | "skipped";
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /**
+         * InducedTheme
+         * @description 模型从一堆理由里读出来的一条主题。**模型只做归类，不做计数、不做判断。**
+         */
+        InducedTheme: {
+            /**
+             * Occurrences
+             * @description 说过几次 —— **不同理由的条数**。
+             *
+             *     由代码数 `quotes`，不采信模型报的数字。「Numeric work stays in code」在
+             *     这里是有实际后果的：这个数直接决定 `MIN_OCCURRENCES` 那道锁开不开，
+             *     让模型自己报等于让它自己决定要不要被约束。
+             *
+             *     数引文条数等于数理由条数，靠的是核对那一步保证「一条理由只贡献一条引文」
+             *     （见 `quotes`）。两者的一致性在那里维持，不在这里。
+             */
+            readonly occurrences: number;
+            /** Quotes */
+            quotes: string[];
+            /** Theme */
+            theme: string;
+            /** Theme Key */
+            theme_key: string;
+            verdict: components["schemas"]["FeedbackVerdict"];
         };
         /**
          * LabelState
@@ -967,6 +1074,33 @@ export interface components {
             /** Variant */
             variant: string | null;
         };
+        /**
+         * PrecisionAtK
+         * @description precision@k 连同**判断它可不可信所需的全部上下文**。
+         *
+         *     只返回一个 float 是这个指标最常见的用法，也是它最容易骗人的用法。
+         *     这里把分母、样本量、相关数一起带出来 —— 它们会原样进 `eval_metric.detail`，
+         *     于是看板上的每个 0.67 都能被追问「几个里的几个」。
+         */
+        PrecisionAtK: {
+            /** Degenerate */
+            degenerate: boolean;
+            /** Hits */
+            hits: number;
+            /** K */
+            k: number;
+            /** N */
+            n: number;
+            /**
+             * Reason
+             * @default
+             */
+            reason: string;
+            /** Relevant */
+            relevant: number;
+            /** Value */
+            value: number;
+        };
         /** PreferenceUpdate */
         PreferenceUpdate: {
             /** Payload */
@@ -1071,6 +1205,38 @@ export interface components {
             /** Oldest Enqueued At */
             oldest_enqueued_at: string | null;
         };
+        /**
+         * RankingMeasurement
+         * @description 一个顺序在这批标注上的表现。
+         */
+        RankingMeasurement: {
+            precision: components["schemas"]["PrecisionAtK"];
+            /** Scored */
+            scored: number;
+            /** Spearman Fit */
+            spearman_fit: number | null;
+        };
+        /**
+         * RankingProposal
+         * @description 一条「把 A 排到 B 前面」的提案，连同它的前后对比。
+         *
+         *     **产物到此为止。** 它不写库、不改准则集 —— 用户接受之后，前端把新顺序放进
+         *     编辑器成为未保存的草稿，随整集 `PUT /criteria` 保存，与其它提案走同一条路。
+         */
+        RankingProposal: {
+            after: components["schemas"]["RankingMeasurement"];
+            before: components["schemas"]["RankingMeasurement"];
+            /** Moved Key */
+            moved_key: string;
+            /** Moved Label */
+            moved_label: string;
+            /** Order */
+            order: string[];
+            /** Over Key */
+            over_key: string;
+            /** Over Label */
+            over_label: string;
+        };
         /** RunSummary */
         RunSummary: {
             /** Cost Usd */
@@ -1137,6 +1303,44 @@ export interface components {
             started_at: string;
             /** Status */
             status: string;
+        };
+        /**
+         * Suggestions
+         * @description `GET /criteria/suggestions` 的全部产物。**没有任何一部分落库。**
+         */
+        Suggestions: {
+            /** Considered */
+            considered: number;
+            /** Labelled */
+            labelled: number;
+            ranking: components["schemas"]["RankingProposal"] | null;
+            /** Themes */
+            themes: components["schemas"]["ThemeProposal"][];
+        };
+        /**
+         * ThemeProposal
+         * @description 一条主题 + 它能变成的准则。`GET /criteria/suggestions` 返回的就是这个。
+         *
+         *     **不落库。** 与 `CriterionProposal` 完全同一个地位：用户看过、可以忽略、
+         *     接受之后才作为草稿行进入编辑器。
+         */
+        ThemeProposal: {
+            /**
+             * Actionable
+             * @description 够格给出一个可以点的按钮吗。前端据此决定这张卡长什么样。
+             */
+            readonly actionable: boolean;
+            /**
+             * Key
+             * @description 忽略这条主题时要回传的键。**由服务端算好，前端原样回传。**
+             *
+             *     让前端自己拼 `verdict + ":" + theme_key` 是可以的，代价是归一化规则
+             *     （大小写、连字符）会有第二份实现，而两份不一致的症状是「点了忽略，
+             *     刷新之后它又回来了」—— 没有报错，只是那个按钮看起来失灵。
+             */
+            readonly key: string;
+            proposal: components["schemas"]["CriterionProposal"] | null;
+            theme: components["schemas"]["InducedTheme"];
         };
         /**
          * ThresholdCriterion
@@ -1608,6 +1812,57 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["CriterionProposal"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    criteria_suggestions_criteria_suggestions_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Suggestions"];
+                };
+            };
+        };
+    };
+    dismiss_suggestion_criteria_suggestions_dismiss_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DismissRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

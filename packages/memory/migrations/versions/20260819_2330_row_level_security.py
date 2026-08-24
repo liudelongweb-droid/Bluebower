@@ -65,6 +65,7 @@ APP_ROLE = "bluebower_app"
 
 OWNED = (
     "browse_event",
+    "dismissed_theme",
     "favorite",
     "user_preference",
     "criterion_set",
@@ -79,7 +80,13 @@ OWNED = (
     "work_queue",
 )
 """按 user_id 分的表。**迁移里把表名写死**，不 import models —— 迁移必须自洽
-（同 0014：契约里的枚举值也是在迁移里逐字拼出来的）。"""
+（同 0014：契约里的枚举值也是在迁移里逐字拼出来的）。
+
+⚠️ **这份清单是「有没有想到」的检查表，不是「跑没跑过」的记录。**
+`test_rls_coverage.py` 拿它与 models.py 里带 user_id 的表对账，所以新表要补进来；
+但本迁移在既有的库上不会重跑，那张表的策略必须由它自己那条迁移建出来
+（`dismissed_theme` → 0018）。
+"""
 
 SELF = {"app_user": "id"}
 """app_user 上「属于我」的那一列是主键本身。登录（按 Google sub 找人、建人）走

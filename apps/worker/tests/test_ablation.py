@@ -48,11 +48,28 @@ def test_fixed_depth_changes_research_and_nothing_else() -> None:
     assert ablation.market_baseline
 
 
-def test_the_unimplemented_arm_refuses_to_run() -> None:
-    """**本文件最重要的一条。** §5.6 的检索还没实现，所以这一臂与 baseline
-    完全相同。放它跑，消融表里就会多一行假的对照。"""
-    with pytest.raises(VariantNotImplementedError, match="listing_embedding"):
-        Ablation.from_variant(Variant.NO_FEEDBACK_HISTORY)
+def test_no_feedback_history_changes_retrieval_and_nothing_else() -> None:
+    """这一臂此前**拒绝运行** —— 那时 §5.6 的检索还没实现，两臂完全相同，跑它只会
+    在消融表里留下一行假的对照。
+
+    现在 baseline 真的会检索历史反馈（`history.py` 的全文检索基线），于是它可以跑了。
+    这条测试守的是「放开」这个动作本身：`feedback_history` 必须真的被关掉，
+    而其余开关一个都不能动 —— 否则测出来的差异归因不了。
+    """
+    ablation = Ablation.from_variant(Variant.NO_FEEDBACK_HISTORY)
+    assert not ablation.feedback_history
+    assert ablation.market_baseline
+    assert not ablation.fixed_depth
+
+
+def test_the_escape_hatch_for_an_unimplemented_arm_is_still_there() -> None:
+    """`VariantNotImplementedError` 现在没有触发点了，但它必须留着。
+
+    下一个只写了名字、还没改流水线行为的臂（§5.6 的 embedding 版就是下一个）
+    要用它 —— 而没有它的话，那个臂的默认行为会是「静默地跑成 baseline」，
+    这正是整个模块开头那段话要防的事。
+    """
+    assert issubclass(VariantNotImplementedError, RuntimeError)
 
 
 def test_a_misspelled_arm_is_an_error_not_a_silent_baseline() -> None:

@@ -21,7 +21,7 @@ from datetime import date, datetime
 from enum import StrEnum
 from typing import Any, ClassVar
 
-from bluebower_contracts import FavoriteStatus, FavoriteTrigger, ListingStatus
+from bluebower_contracts import FavoriteStatus, FavoriteTrigger, FeedbackVerdict, ListingStatus
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
     BigInteger,
@@ -543,13 +543,53 @@ class SuburbAdjacency(Base):
 class FeedbackRow(Base):
     __tablename__ = "feedback"
 
+    __table_args__ = (
+        CheckConstraint(_in_enum("verdict", FeedbackVerdict), name="ck_feedback_verdict"),
+        # 「最近 N 条带理由的反馈」是主题归纳每次都要问的一句，而它按人、按时间倒序。
+        # 没有这个索引就是全表扫再排序 —— 现在几十行无所谓，但这张表只增不减。
+        Index("ix_feedback_user_created", "user_id", "created_at"),
+    )
+
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
     listing_id: Mapped[str] = mapped_column(ForeignKey("listing.id"), index=True)
     user_id: Mapped[str] = mapped_column(ForeignKey("app_user.id", ondelete="CASCADE"), index=True)
     """这一行属于谁。删号由数据库连带删掉，不靠应用层自觉。"""
     verdict: Mapped[str] = mapped_column(String(8))
+    """`FeedbackVerdict`。CHECK 由枚举生成（`_in_enum`）—— 迁移 0018 补上了它，
+    初始迁移漏了，而写错一个值（`"Liked"`）数据库照收，然后那一行在按方向分组的
+    归纳里静默消失。"""
     reason: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column()
+
+
+class DismissedThemeRow(Base):
+    """「别再提这条」。design.md §5.5。
+
+    ## 为什么这件事必须落库
+
+    主题归纳每次调用都是重新读一遍全部理由 —— 它没有记忆。用户忽略掉一条提案，
+    下一次打开准则页，同一条会原样再出现一次。那不是一个小瑕疵：一个反复提出
+    已经被拒绝过的建议的界面，会被整块学会忽略，连带把真正有用的那几条一起埋掉。
+
+    存的是**忽略这个动作**，不是主题本身。主题是每次算出来的（不落库，见
+    `ThemeProposal`），这张表只回答「这个键我说过不要」。
+
+    ⚠️ `theme_key` 由模型生成，所以它**只是尽量稳定**：同一批理由第二次归纳
+    可能给出一个略微不同的键，那时被忽略过的主题会再冒出来一次。已知的代价，
+    理由见 `InducedTheme.theme_key`。
+    """
+
+    __tablename__ = "dismissed_theme"
+
+    user_id: Mapped[str] = mapped_column(
+        ForeignKey("app_user.id", ondelete="CASCADE"), primary_key=True
+    )
+    theme_key: Mapped[str] = mapped_column(String(80), primary_key=True)
+    """`bluebower_contracts.dismissal_key` 的产物 —— `<verdict>:<slug>`。
+    方向是键的一部分：忽略负向的「土地面积」不该连带消掉正向的那一条。"""
+    dismissed_at: Mapped[datetime] = mapped_column()
+    """留着是为了将来能回答「忽略了多久之后又想看了」—— 目前没有消费方。
+    一人一键一行（复合主键），重复忽略靠它挡掉而不是靠应用层先查后插。"""
 
 
 class WatchlistRow(Base):

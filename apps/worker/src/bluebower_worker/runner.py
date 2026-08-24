@@ -26,6 +26,7 @@ from bluebower_contracts import (
     CandidateState,
     CriterionAssessment,
     CriterionSet,
+    FeedbackEcho,
     Lane,
     ReusePlan,
     StaleCandidate,
@@ -435,6 +436,18 @@ class Orchestrator:
             "research_rounds": 0,
             "assessments": assessments,
         }
+
+        # §5.6：这个人对很像的房子说过什么。纯 SQL，零模型成本，所以与准则判定
+        # 一样放在图之外算好。
+        #
+        # ⚠️ `no_feedback_history` 那一臂**根本不查**，于是这个键不存在 —— 与查了
+        # 没结果（空列表）在 prompt 里是两句不同的话（见 `_feedback_block`）。
+        # 少了这个区别，那一臂的差异会被读成「这个人恰好没有历史反馈」。
+        if self._ablation.feedback_history:
+            # `self._repo` 在 `for_user` 那一步就绑好了用户（见它的 docstring），
+            # 所以这条查询自动是这个人的 —— 反馈跨用户检索毫无意义。
+            echoes: list[FeedbackEcho] = await self._repo.similar_feedback(listing_id)
+            state["feedback_echo"] = echoes
 
         # 复用既有调研 —— 存量重评从昂贵变为可接受的关键（§5.1.4）
         if candidate.plan.reuse_research:

@@ -119,11 +119,54 @@ divergence_score: {div.divergence_score}
 ## Criterion verdicts resolved in code
 {_assessment_block(state)}
 
+## What this buyer said about similar listings
+{feedback_block(state)}
+
 ## Description (verbatim)
 {listing.description or "(no description)"}
 
 {_TASK}
 """
+
+
+def feedback_block(state: CandidateState) -> str:
+    """这个人对**很像的房子**写过什么（§5.6）。检索在图外面做完，这里只负责摆出来。
+
+    公开（没有前导下划线）是为了能单独测：这三种状态在 prompt 里说的是三句不同的
+    话，而说错了的后果是整张消融表归因不了 —— 那值得一条测试钉住。
+
+    ## 三种状态必须说得不一样
+
+        键不存在    `no_feedback_history` 那一臂 —— 这次刻意不检索
+        空列表      检索了，没有相似的旧反馈（新用户，或都不像）
+        有几条      带着相似度一起给
+
+    前两种在 prompt 里写成同一句话，消融表就废了：一臂的差异会被解释成
+    「这个人恰好没有历史反馈」。
+
+    ## 相似度要一起给
+
+    基线是词面重合（见 `bluebower_contracts.history`），而中介文案套话极多 ——
+    实测分数普遍在 0.006–0.03 之间，排名近乎平的。把这个数摆给模型，并明说它
+    是弱信号，比让它以为「这是系统挑出来的最相似的一套」要诚实得多。
+    """
+    if "feedback_echo" not in state:
+        return "(Not retrieved for this run — this is the no_feedback_history arm.)"
+    echoes = state.get("feedback_echo") or []
+    if not echoes:
+        return "(Nothing retrieved — no earlier note of theirs resembles this listing.)"
+
+    lines = "\n".join(
+        f"- {e.address}: they {e.verdict.value} it — “{e.reason}” (text overlap {e.similarity:.3f})"
+        for e in echoes
+    )
+    return f"""These are the buyer's own words about listings whose copy resembles this
+one. **Text overlap is a weak match** — agents reuse the same phrases, so a low
+number means little more than "both are house listings". Treat a note as relevant
+only when it is about something this listing actually has, and say so in the
+rationale when it changes your reading. Never treat it as a verdict on this
+listing.
+{lines}"""
 
 
 def _assessment_block(state: CandidateState) -> str:

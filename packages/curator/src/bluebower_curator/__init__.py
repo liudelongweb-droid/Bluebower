@@ -2,6 +2,7 @@
 
 divergence  A+B 阶段，确定性代码，零模型调用
 triage      结构化分类调用（不是 agent）
+induction   反馈理由 -> 主题。一次结构化调用，产物只是提案
 research    真正的 agent —— 深度可变，终止条件归模型
 valuation   C 阶段，强制 JSON schema，可回调 research
 persist     唯一提交点
@@ -19,6 +20,7 @@ from .evaluate import (
     evaluate_within_zone,
     evaluate_zone_quality,
 )
+from .induction import induce_themes, insufficient_feedback, verified
 from .persist import persist_node
 from .quality import MIN_SAMPLE, ReviewInput, insufficient, metric_deltas, review_quality
 from .research import research_node
@@ -43,7 +45,9 @@ __all__ = [
     "evaluate_threshold",
     "evaluate_within_zone",
     "evaluate_zone_quality",
+    "induce_themes",
     "insufficient",
+    "insufficient_feedback",
     "metric_deltas",
     "passes_hard_filter",
     "persist_node",
@@ -52,4 +56,5 @@ __all__ = [
     "review_quality",
     "triage_node",
     "valuation_node",
+    "verified",
 ]

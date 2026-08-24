@@ -491,3 +491,19 @@ class CriterionSet(BaseModel):
     def veto_criteria(self) -> list[Criterion]:
         """否决准则，喂给硬过滤。"""
         return [c for c in self.criteria if c.veto]
+
+
+DERIVED_WEIGHT_FIELDS: tuple[str, ...] = ("weight", "weight_source", "weight_rationale")
+"""**代码定的字段，不要向模型索取。** 传给 `InstrumentedAnthropic.parse` 的
+`omit_fields`。
+
+三个字段全部由 `weights_from_ranking` 从优先级顺序推导（Rank-Order Centroid），
+`PUT /criteria` 在保存时无条件覆盖请求里带的值 —— 见 `update_criteria` 的
+「权重由列表顺序推导」那一段。所以在解构一条准则时问模型要它们，拿到的东西
+一定会被丢掉。
+
+⚠️ 这不只是浪费。带上下界的 number + 枚举 + 可空字符串，乘以 `Criterion` 五路
+判别联合，会让强制结构化输出**编译不出语法**（400 `compiled grammar is too
+large`）。收在契约层是因为「哪些字段由代码定」是准则本身的性质，不是某一个
+调用点的偏好。
+"""

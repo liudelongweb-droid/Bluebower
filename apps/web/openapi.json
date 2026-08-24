@@ -353,6 +353,21 @@
         "title": "CriterionSet",
         "type": "object"
       },
+      "DismissRequest": {
+        "properties": {
+          "theme_key": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Theme Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "theme_key"
+        ],
+        "title": "DismissRequest",
+        "type": "object"
+      },
       "FavoriteCapture": {
         "properties": {
           "capturedAt": {
@@ -490,12 +505,7 @@
             "title": "Reason"
           },
           "verdict": {
-            "enum": [
-              "liked",
-              "skipped"
-            ],
-            "title": "Verdict",
-            "type": "string"
+            "$ref": "#/components/schemas/FeedbackVerdict"
           }
         },
         "required": [
@@ -505,6 +515,15 @@
         ],
         "title": "Feedback",
         "type": "object"
+      },
+      "FeedbackVerdict": {
+        "description": "一条反馈的方向。**闭集，所以是枚举**（CLAUDE.md 的约定）。\n\n此前它是 `Literal[\"liked\", \"skipped\"]`，够用是因为只有一个消费方。主题归纳\n带来了第二、第三个：按方向分组的 SQL、按方向分卡的前端、以及提案里「这是\n一条负向主题还是正向主题」。手写的 `IN ('liked','skipped')` 会与契约悄悄\n分家 —— 那正是这条约定要防的事。\n\n⚠️ **两个方向不是彼此的否定。** 跳过说的是「这一条让我出局」，通常直接指得出\n一条准则；喜欢说的是「这一条把我拉过来」，而它更常暴露的是**准则集里缺了一维** ——\n见 `bluebower_contracts.induction` 的模块 docstring。",
+        "enum": [
+          "liked",
+          "skipped"
+        ],
+        "title": "FeedbackVerdict",
+        "type": "string"
       },
       "HTTPValidationError": {
         "properties": {
@@ -517,6 +536,49 @@
           }
         },
         "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "InducedTheme": {
+        "description": "模型从一堆理由里读出来的一条主题。**模型只做归类，不做计数、不做判断。**",
+        "properties": {
+          "occurrences": {
+            "description": "说过几次 —— **不同理由的条数**。\n\n由代码数 `quotes`，不采信模型报的数字。「Numeric work stays in code」在\n这里是有实际后果的：这个数直接决定 `MIN_OCCURRENCES` 那道锁开不开，\n让模型自己报等于让它自己决定要不要被约束。\n\n数引文条数等于数理由条数，靠的是核对那一步保证「一条理由只贡献一条引文」\n（见 `quotes`）。两者的一致性在那里维持，不在这里。",
+            "readOnly": true,
+            "title": "Occurrences",
+            "type": "integer"
+          },
+          "quotes": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 6,
+            "minItems": 1,
+            "title": "Quotes",
+            "type": "array"
+          },
+          "theme": {
+            "minLength": 1,
+            "title": "Theme",
+            "type": "string"
+          },
+          "theme_key": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Theme Key",
+            "type": "string"
+          },
+          "verdict": {
+            "$ref": "#/components/schemas/FeedbackVerdict"
+          }
+        },
+        "required": [
+          "theme_key",
+          "theme",
+          "verdict",
+          "quotes",
+          "occurrences"
+        ],
+        "title": "InducedTheme",
         "type": "object"
       },
       "LabelState": {
@@ -1179,6 +1241,50 @@
         "title": "MetricPoint",
         "type": "object"
       },
+      "PrecisionAtK": {
+        "description": "precision@k 连同**判断它可不可信所需的全部上下文**。\n\n只返回一个 float 是这个指标最常见的用法，也是它最容易骗人的用法。\n这里把分母、样本量、相关数一起带出来 —— 它们会原样进 `eval_metric.detail`，\n于是看板上的每个 0.67 都能被追问「几个里的几个」。",
+        "properties": {
+          "degenerate": {
+            "title": "Degenerate",
+            "type": "boolean"
+          },
+          "hits": {
+            "title": "Hits",
+            "type": "integer"
+          },
+          "k": {
+            "title": "K",
+            "type": "integer"
+          },
+          "n": {
+            "title": "N",
+            "type": "integer"
+          },
+          "reason": {
+            "default": "",
+            "title": "Reason",
+            "type": "string"
+          },
+          "relevant": {
+            "title": "Relevant",
+            "type": "integer"
+          },
+          "value": {
+            "title": "Value",
+            "type": "number"
+          }
+        },
+        "required": [
+          "value",
+          "k",
+          "n",
+          "relevant",
+          "hits",
+          "degenerate"
+        ],
+        "title": "PrecisionAtK",
+        "type": "object"
+      },
       "PreferenceUpdate": {
         "properties": {
           "payload": {
@@ -1379,6 +1485,81 @@
         "title": "QueueDepth",
         "type": "object"
       },
+      "RankingMeasurement": {
+        "description": "一个顺序在这批标注上的表现。",
+        "properties": {
+          "precision": {
+            "$ref": "#/components/schemas/PrecisionAtK"
+          },
+          "scored": {
+            "title": "Scored",
+            "type": "integer"
+          },
+          "spearman_fit": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spearman Fit"
+          }
+        },
+        "required": [
+          "spearman_fit",
+          "precision",
+          "scored"
+        ],
+        "title": "RankingMeasurement",
+        "type": "object"
+      },
+      "RankingProposal": {
+        "description": "一条「把 A 排到 B 前面」的提案，连同它的前后对比。\n\n**产物到此为止。** 它不写库、不改准则集 —— 用户接受之后，前端把新顺序放进\n编辑器成为未保存的草稿，随整集 `PUT /criteria` 保存，与其它提案走同一条路。",
+        "properties": {
+          "after": {
+            "$ref": "#/components/schemas/RankingMeasurement"
+          },
+          "before": {
+            "$ref": "#/components/schemas/RankingMeasurement"
+          },
+          "moved_key": {
+            "title": "Moved Key",
+            "type": "string"
+          },
+          "moved_label": {
+            "title": "Moved Label",
+            "type": "string"
+          },
+          "order": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Order",
+            "type": "array"
+          },
+          "over_key": {
+            "title": "Over Key",
+            "type": "string"
+          },
+          "over_label": {
+            "title": "Over Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "moved_key",
+          "moved_label",
+          "over_key",
+          "over_label",
+          "order",
+          "before",
+          "after"
+        ],
+        "title": "RankingProposal",
+        "type": "object"
+      },
       "RunSummary": {
         "properties": {
           "cost_usd": {
@@ -1530,6 +1711,82 @@
           "started_at"
         ],
         "title": "SpanLine",
+        "type": "object"
+      },
+      "Suggestions": {
+        "description": "`GET /criteria/suggestions` 的全部产物。**没有任何一部分落库。**",
+        "properties": {
+          "considered": {
+            "title": "Considered",
+            "type": "integer"
+          },
+          "labelled": {
+            "title": "Labelled",
+            "type": "integer"
+          },
+          "ranking": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RankingProposal"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "themes": {
+            "items": {
+              "$ref": "#/components/schemas/ThemeProposal"
+            },
+            "title": "Themes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "themes",
+          "ranking",
+          "considered",
+          "labelled"
+        ],
+        "title": "Suggestions",
+        "type": "object"
+      },
+      "ThemeProposal": {
+        "description": "一条主题 + 它能变成的准则。`GET /criteria/suggestions` 返回的就是这个。\n\n**不落库。** 与 `CriterionProposal` 完全同一个地位：用户看过、可以忽略、\n接受之后才作为草稿行进入编辑器。",
+        "properties": {
+          "actionable": {
+            "description": "够格给出一个可以点的按钮吗。前端据此决定这张卡长什么样。",
+            "readOnly": true,
+            "title": "Actionable",
+            "type": "boolean"
+          },
+          "key": {
+            "description": "忽略这条主题时要回传的键。**由服务端算好，前端原样回传。**\n\n让前端自己拼 `verdict + \":\" + theme_key` 是可以的，代价是归一化规则\n（大小写、连字符）会有第二份实现，而两份不一致的症状是「点了忽略，\n刷新之后它又回来了」—— 没有报错，只是那个按钮看起来失灵。",
+            "readOnly": true,
+            "title": "Key",
+            "type": "string"
+          },
+          "proposal": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CriterionProposal"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "theme": {
+            "$ref": "#/components/schemas/InducedTheme"
+          }
+        },
+        "required": [
+          "theme",
+          "proposal",
+          "key",
+          "actionable"
+        ],
+        "title": "ThemeProposal",
         "type": "object"
       },
       "ThresholdCriterion": {
@@ -2292,7 +2549,7 @@
     },
     "/criteria/propose": {
       "post": {
-        "description": "一句自由输入 → 一条结构化准则，**或者一个说得清的拒绝**。\n\n这是 API 进程里唯一一处模型调用。它不落库 —— 返回的是**提案**，用户在\n编辑器里看过、补全参数（尤其是模型不可能知道的坐标）之后，才随整集\n`PUT /criteria` 一起保存。解构与写入分开，用户始终有否决权。\n\n⚠️ 走 `parse()` 而非 `create()`：`CriterionProposal` 的校验器要求\n`criterion` 与 `rejection_reason` **恰好一个**非空。让模型自由发挥文本再\n自己解析，等于把这条不变式交给正则去守。",
+        "description": "一句自由输入 → 一条结构化准则，**或者一个说得清的拒绝**。\n\n它不落库 —— 返回的是**提案**，用户在\n编辑器里看过、补全参数（尤其是模型不可能知道的坐标）之后，才随整集\n`PUT /criteria` 一起保存。解构与写入分开，用户始终有否决权。\n\n⚠️ 走 `parse()` 而非 `create()`：`CriterionProposal` 的校验器要求\n`criterion` 与 `rejection_reason` **恰好一个**非空。让模型自由发挥文本再\n自己解析，等于把这条不变式交给正则去守。",
         "operationId": "propose_criterion_criteria_propose_post",
         "requestBody": {
           "content": {
@@ -2327,6 +2584,63 @@
           }
         },
         "summary": "Propose Criterion",
+        "tags": [
+          "preferences"
+        ]
+      }
+    },
+    "/criteria/suggestions": {
+      "get": {
+        "description": "反馈 → 主题 → 提案，外加一次免费的排序回测。design.md §5.5。\n\n## ⚠️ 这个 GET 会花钱，所以前端不自动拉它\n\n一次归纳 + 最多三次解构。放在页面加载里就是「每次打开准则页都付一次钱」，\n而准则页是会被反复打开的。所以它由用户显式触发（Suggestions 区里那个按钮，\n按钮上写着成本），这条约定在前端 `Suggestions.tsx` 里有对应的注释。\n\n回测那部分不花钱，但它与主题拼在同一个响应里 —— 分成两个端点会让前端为了\n一张卡片多一次往返，而那张卡片本来就要和主题卡并排显示。\n\n## 三条拒绝路径，都不是错误\n\n    没配 API key        → 503。回测本身不需要模型，但半个响应更难解释\n    反馈不足 3 条        → themes 为空，且**没有调用发生**（induce_themes 里那道锁）\n    主题已被忽略过       → 从结果里剔掉，见 dismissed_theme\n\n## 提案与写入之间隔着一个人\n\n这里返回的每一条都是提案：`ThemeProposal` 不落库，`RankingProposal` 也不\n落库。用户接受之后，前端把它变成编辑器里的一条未保存草稿，随整集\n`PUT /criteria` 保存 —— 与自由输入框解构出来的准则走的是同一条路。",
+        "operationId": "criteria_suggestions_criteria_suggestions_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Suggestions"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Criteria Suggestions",
+        "tags": [
+          "preferences"
+        ]
+      }
+    },
+    "/criteria/suggestions/dismiss": {
+      "post": {
+        "description": "「别再提这条」。**这是这条路上唯一的写入**，而它由人按下。\n\n归纳模块拿不到 `Repo`，提案不落库 —— 整个反馈回路里能改变系统状态的只有\n两件事：用户保存准则集，以及用户在这里说不要。两件都是显式动作。\n\n重复按下不是错误（复合主键 `ON CONFLICT DO NOTHING`）。",
+        "operationId": "dismiss_suggestion_criteria_suggestions_dismiss_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DismissRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Dismiss Suggestion",
         "tags": [
           "preferences"
         ]

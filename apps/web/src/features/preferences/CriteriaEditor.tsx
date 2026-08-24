@@ -20,6 +20,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { api, type Criterion, type CriterionProposal } from "../../lib/api";
 import { CriterionFields } from "./CriterionFields";
+import { Suggestions } from "./Suggestions";
 
 /**
  * Rank-Order Centroid：`w_i = (1/n) · Σ(j=i..n) 1/j`。
@@ -320,6 +321,21 @@ export function CriteriaEditor() {
       if (item) list.splice(target, 0, item);
       return list;
     });
+  /**
+   * 按给定的 key 顺序重排草稿 —— 排序回测提案接受之后走这条。
+   *
+   * **未出现在 `order` 里的准则留在原位之后**，不是被丢掉：提案是在服务端那一刻
+   * 的准则集上算出来的，而草稿这边可能已经加了一条。丢掉它等于用一次「接受建议」
+   * 悄悄撤销了用户刚做的编辑。
+   */
+  const reorder = (order: string[]) =>
+    setDraft((d) => {
+      const list = d ?? data.criteria;
+      const rank = new Map(order.map((key, i) => [key, i]));
+      return [...list].sort(
+        (a, b) => (rank.get(a.key) ?? Infinity) - (rank.get(b.key) ?? Infinity),
+      );
+    });
   const add = (criterion: Criterion) =>
     setDraft((d) => {
       const list = d ?? data.criteria;
@@ -352,6 +368,16 @@ export function CriteriaEditor() {
           version and requeues the batch.
         </p>
       </header>
+
+      {/* 提案区在列表**之前** —— 它讲的是「要不要改这份列表」，读完再往下看列表。
+          放在下面的话，它会被一份十来条的准则挤到屏幕外，等于不存在。 */}
+      <Suggestions
+        onAccept={(c) => {
+          add(c);
+          setOpenKey(c.key);
+        }}
+        onReorder={reorder}
+      />
 
       <ul className="space-y-2">
         {edited.map((c, i) => {

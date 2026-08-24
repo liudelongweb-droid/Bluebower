@@ -58,6 +58,12 @@ export type ContractsInSync = [
   AssertTrue<Equals<CriterionSet, Schema<"CriterionSet">>>,
   AssertTrue<Equals<Me, Schema<"Me">>>,
   AssertTrue<Equals<CriterionProposal, Schema<"CriterionProposal">>>,
+  AssertTrue<Equals<Suggestions, Schema<"Suggestions">>>,
+  AssertTrue<Equals<ThemeProposal, Schema<"ThemeProposal">>>,
+  AssertTrue<Equals<InducedTheme, Schema<"InducedTheme">>>,
+  AssertTrue<Equals<RankingProposal, Schema<"RankingProposal">>>,
+  AssertTrue<Equals<RankingMeasurement, Schema<"RankingMeasurement">>>,
+  AssertTrue<Equals<PrecisionAtK, Schema<"PrecisionAtK">>>,
   AssertTrue<Equals<ThresholdCriterion, Schema<"ThresholdCriterion">>>,
   AssertTrue<Equals<ProximityCriterion, Schema<"ProximityCriterion">>>,
   AssertTrue<Equals<WithinZoneCriterion, Schema<"WithinZoneCriterion">>>,
@@ -277,6 +283,85 @@ export interface CriterionProposal {
   rejection_reason: string | null;
 }
 
+/**
+ * 从反馈理由里归纳出的一条主题。**`occurrences` 是不同理由的条数** ——
+ * 由服务端数引文得到，不是模型自己报的数字。
+ */
+export interface InducedTheme {
+  /** 稳定标识，snake_case。忽略这条主题时用的是 `ThemeProposal.key`，不是它。 */
+  theme_key: string;
+  /** 人话版本，**英文** —— 它显示在卡片标题上，也是喂给解构器的那句话。 */
+  theme: string;
+  /** liked = 什么把你拉过来，skipped = 什么让它出局。两个方向问的是两个问题。 */
+  verdict: "liked" | "skipped";
+  /** 用户原话，**原文**（多半是中文）。一条理由最多出现一次。 */
+  quotes: string[];
+  /** `readonly` 与生成的 schema 对齐：它是服务端算出来的（computed field），
+      不是可以在前端改的字段。 */
+  readonly occurrences: number;
+}
+
+/**
+ * 一条主题 + 它能变成的准则。
+ *
+ * ⚠️ **`proposal` 为 null 与 `proposal.rejection_reason` 非空是两回事，卡片要分开画：**
+ * 前者是「说的次数不够，服务端根本没去问」，用户再写一条理由就能解锁；
+ * 后者是「问了，模型说这条判不了 / 你已经有一条在判它了」，那是一个结论。
+ */
+export interface ThemeProposal {
+  theme: InducedTheme;
+  proposal: CriterionProposal | null;
+  /** 忽略时回传的键。**服务端算好的**，前端不要自己拼（归一化规则会分家）。 */
+  readonly key: string;
+  /** 有没有一条可以点「加进准则」的准则。 */
+  readonly actionable: boolean;
+}
+
+/** precision@k 连同判断它可不可信所需的上下文。`degenerate` 为真时这个数与排序无关。 */
+export interface PrecisionAtK {
+  value: number;
+  k: number;
+  n: number;
+  relevant: number;
+  hits: number;
+  degenerate: boolean;
+  reason: string;
+}
+
+/** 一个准则顺序在这批标注上的表现。 */
+export interface RankingMeasurement {
+  /** 系统分数与人工 fit 的秩相关。**null = 算不出来**，不是 0。 */
+  spearman_fit: number | null;
+  precision: PrecisionAtK;
+  /** 真算出分数的房源数 —— 一条准则都判不出来的房源不进排名。 */
+  scored: number;
+}
+
+/**
+ * 「把 A 排到 B 前面」的提案。**这一条不花钱** —— 权重来自顺序，而顺序变了
+ * 不改变任何一条判定，所以整件事是拿库里已有的判定重算一遍。
+ */
+export interface RankingProposal {
+  moved_key: string;
+  moved_label: string;
+  over_key: string;
+  over_label: string;
+  /** 新的完整顺序（准则 key）。接受时按它重排草稿。 */
+  order: string[];
+  before: RankingMeasurement;
+  after: RankingMeasurement;
+}
+
+/** `GET /criteria/suggestions` 的全部产物。**没有任何一部分落库。** */
+export interface Suggestions {
+  themes: ThemeProposal[];
+  ranking: RankingProposal | null;
+  /** 这次读了多少条带理由的反馈。 */
+  considered: number;
+  /** 既标注过 fit、又有当前这版准则判定的房源数 —— 回测的样本量。 */
+  labelled: number;
+}
+
 /** 数据集里可选的区域名。用来把「手打学校名」换成「从名单里选」。 */
 export interface ZoneCatalog {
   dataset: string;
@@ -436,6 +521,25 @@ export const api = {
     });
     if (!res.ok) throw new Error(`${res.status} ${await res.text()}`);
     return res.json() as Promise<CriterionProposal>;
+  },
+
+  /**
+   * 反馈 → 主题 → 提案，外加一次免费的排序回测。
+   *
+   * ⚠️ **这个 GET 会花钱**（一次归纳 + 最多三次解构），所以它由用户显式触发，
+   * 不在页面加载时自动拉 —— 见 `Suggestions.tsx` 里那个按钮。
+   * 503 = API 进程没配 ANTHROPIC_API_KEY。
+   */
+  suggestions: () => get<Suggestions>("/criteria/suggestions"),
+
+  /** 「别再提这条」。**这是这条路上唯一的写入**，而它由人按下。 */
+  dismissSuggestion: async (themeKey: string) => {
+    const res = await authFetch(`${config.apiBaseUrl}/api/criteria/suggestions/dismiss`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ theme_key: themeKey }),
+    });
+    if (!res.ok) throw new Error(`${res.status} ${await res.text()}`);
   },
 
   updateCriteria: async (criteria: Criterion[]) => {

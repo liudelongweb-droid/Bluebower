@@ -16,9 +16,14 @@
     no_feedback_history   有/无检索式历史反馈上下文
     fixed_depth           Research 固定深度 vs 冲突驱动   ← 最能说明 agent 属性
 
-⚠️ **`no_feedback_history` 现在会直接报错。** §5.6 的检索还没实现（`listing_embedding`
-是 0 行），也就是说这一臂与 baseline **完全相同**。跑它会得到一对相同的数字并被
-写进消融表 —— 那正是这个模块开头那段话要防的事。等检索落地再放开。
+✅ **`no_feedback_history` 已经放开。** 它此前会直接报错，因为 §5.6 的检索还没实现，
+那时这一臂与 baseline 完全相同 —— 跑它会得到一对相同的数字并被写进消融表，
+正是这个模块开头那段话要防的事。
+
+现在 baseline 会检索历史反馈（`bluebower_contracts.history` 的全文检索基线），
+两臂于是真的不同了。⚠️ 但要注意这一臂现在测的是**那个基线**有没有用，不是
+「检索式反馈上下文」这个想法有没有用 —— 基线用的是词面重合，而中介文案套话很多。
+这组数字为负不等于 §5.6 的 embedding 版本也没用，只等于这个便宜的近似不够。
 """
 
 from __future__ import annotations
@@ -45,6 +50,14 @@ class Ablation:
     """一次运行的行为开关。默认值就是完整流水线。"""
 
     variant: Variant = Variant.BASELINE
+
+    feedback_history: bool = True
+    """False ⇒ 不检索这个人对相似房源写过的反馈，Valuation 的 prompt 里没有那一段。
+
+    ⚠️ **是「不查」而不是「查了不给」** —— 与 `market_baseline` 同一个道理：查了
+    再丢会让「没有历史反馈可用」与「我们选择不用它」在 trace 上看起来一样，
+    而这一臂的全部意义就是把前者模拟出来。
+    """
 
     market_baseline: bool = True
     """False ⇒ 不查 `market_baseline`，divergence 退化成只看挂牌时长。
@@ -82,11 +95,7 @@ class Ablation:
             raise ValueError(f"unknown ablation variant {name!r}; known: {known}") from None
 
         if variant is Variant.NO_FEEDBACK_HISTORY:
-            raise VariantNotImplementedError(
-                "no_feedback_history 与 baseline 目前完全相同 —— §5.6 的历史反馈检索"
-                "还没实现（listing_embedding 是 0 行）。跑它只会在消融表里留下一对"
-                "看起来像实验结果的相同数字。"
-            )
+            return cls(variant=variant, feedback_history=False)
         if variant is Variant.NO_MARKET_BASELINE:
             return cls(variant=variant, market_baseline=False)
         return cls(variant=variant, research_depth="fixed")

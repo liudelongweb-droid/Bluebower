@@ -11,10 +11,12 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Sequence
 from typing import Any, TypeVar, cast
 
 from anthropic import AsyncAnthropic
-from anthropic.types import Message, TextBlock
+from anthropic.lib._parse._transform import transform_schema
+from anthropic.types import JSONOutputFormatParam, Message, TextBlock
 from opentelemetry.trace import Status, StatusCode
 from pydantic import BaseModel, ValidationError
 
@@ -87,6 +89,7 @@ class InstrumentedAnthropic:
         system: list[dict[str, Any]] | str | None = None,
         span_name: str = "llm.messages",
         attempts: int = MAX_PARSE_ATTEMPTS,
+        omit_fields: Sequence[str] = (),
     ) -> T:
         """Triage / Valuation 用这个 —— 强制 JSON schema，禁止自由文本（§3.4）。
 
@@ -100,6 +103,31 @@ class InstrumentedAnthropic:
         共享此上限，见 pricing.py 的注释），必然撞线 —— 实测 6/6 候选全在这里失败。
         流式还顺带解决了长请求的空闲连接被中断问题，`get_final_message()` 拿到的
         是同样的完整 Message，不需要处理逐事件。
+
+        ## `omit_fields`：不要问模型那些代码本来就会覆盖的字段
+
+        **这个参数存在是因为一次 400。** `CriterionProposal` 里的 `Criterion` 是
+        五路判别联合，而强制结构化输出要把它编译成语法：
+
+            The compiled grammar is too large, which would cause performance
+            issues. Simplify your tool schemas or reduce the number of strict tools.
+
+        逐个试出来的结论不是「schema 太长」—— 带着全部 description 的 12.5 KB 版本
+        编译得动，而去掉 description 的 4.9 KB 版本编译不动。真正贵的是
+        `weight` / `weight_source` / `weight_rationale` 这三个字段乘以五路分支：
+        一个带上下界的 number、一个枚举、一个可空字符串，每一路都来一遍。
+
+        而这三个字段**本来就不该问**：权重由 `weights_from_ranking` 从优先级顺序
+        推导（ROC），`PUT /criteria` 保存时会把模型填的任何值覆盖掉。prompt 里
+        写着「weight: always 0 … anything you put there is overwritten on save」——
+        既然如此，让模型去填它就是纯浪费，只是此前那份浪费不要钱而已。
+
+        所以这个参数的语义是**「这些字段由代码定，别问」**，编译得动只是顺带的
+        结果。传进来的名字会从 schema 的每一层对象里摘掉（含 `required`），
+        而**校验仍然走契约模型本身** —— 摘掉的字段由它的默认值补齐。
+
+        ⚠️ 只能摘有默认值的字段。摘一个必填字段，模型不会返回它，接着每一次
+        `model_validate_json` 都会失败，重试三次之后抛 `OutputRejectedError`。
 
         ## 校验失败要重试，不是直接失败（§3.4）
 
@@ -117,11 +145,20 @@ class InstrumentedAnthropic:
             self._set_request_attrs(span, route, self._build_kwargs(route, history, system))
             span.set_attribute(A.PAYLOAD_INPUT, _truncate(json.dumps(messages, default=str)))
 
+            # 发给 SDK 的可能是一份摘过字段的 schema，但**校验用的永远是契约模型
+            # 本身**（`_extract` 拿的是 `output_format`）—— 摘掉的字段由默认值补齐，
+            # 其余约束一条都没松。
+            wire_format: type[T] | JSONOutputFormatParam = output_format
+            if omit_fields:
+                wire_format = JSONOutputFormatParam(
+                    type="json_schema", schema=_schema_without(output_format, omit_fields)
+                )
+
             for attempt in range(1, attempts + 1):
                 kwargs = self._build_kwargs(route, history, system)
                 try:
                     async with self._client.messages.stream(
-                        output_format=output_format, **kwargs
+                        output_format=wire_format, **kwargs
                     ) as stream:
                         response = await stream.get_final_message()
                 except Exception as exc:
@@ -475,6 +512,39 @@ def _text_of(response: Message) -> str:
     一次 `Cannot access attribute "text"`。运行时行为相同，但类型检查看得懂。
     """
     return "".join(block.text for block in response.content if isinstance(block, TextBlock))
+
+
+def _schema_without(output_format: type[BaseModel], omit: Sequence[str]) -> dict[str, Any]:
+    """契约模型 → 摘掉指定字段的严格 schema。见 `parse` 的 `omit_fields`。
+
+    转换本身借 SDK 的 `transform_schema`：严格模式对 schema 有一串要求（每个
+    object 都要显式 `additionalProperties: false`、字符串的 format 要在白名单里），
+    自己拼一份的话，每升一次 SDK 就要重新对一遍。这里只在它的产物上做一件事 ——
+    把该摘的字段从每一层对象里删掉。
+
+    **每一层都要删，不能只删顶层。** 判别联合的各个分支住在 `$defs` 里，而要摘的
+    正是它们共有的那几个字段 —— 只删顶层等于什么都没做。
+    """
+    dropped = set(omit)
+
+    def strip(node: Any) -> Any:
+        if isinstance(node, dict):
+            typed = cast("dict[str, Any]", node)
+            properties = typed.get("properties")
+            if isinstance(properties, dict):
+                for name in dropped:
+                    cast("dict[str, Any]", properties).pop(name, None)
+            required = typed.get("required")
+            if isinstance(required, list):
+                typed["required"] = [r for r in cast("list[Any]", required) if r not in dropped]
+            for value in typed.values():
+                strip(value)
+        elif isinstance(node, list):
+            for value in cast("list[Any]", node):
+                strip(value)
+        return node
+
+    return cast("dict[str, Any]", strip(transform_schema(output_format)))
 
 
 def _extract[M: BaseModel](response: Message, output_format: type[M], text: str) -> M | None:
