@@ -148,7 +148,7 @@ PAT=$(grep '^AZURE_DEVOPS_PAT=' .env | cut -d= -f2- | tr -d '
 ')
 export PERSONAL_ACCESS_TOKEN=$(printf ':%s' "$PAT" | base64 -w0)
 unset PAT
-cd "$SCRATCHPAD" && node create_pr.js "$SCRATCHPAD/pr_body.md"     feat/my-branch "My English title"
+cd "$SCRATCHPAD" && node create_pr.js "$SCRATCHPAD/pr_body.md"     feat/my-branch "feat: my english subject"
 ```
 
 `tr -d '
@@ -164,7 +164,7 @@ From PowerShell, if that is the shell you are in:
 $pat = (Select-String '^AZURE_DEVOPS_PAT=' .env).Line -replace '^AZURE_DEVOPS_PAT=',''
 $env:PERSONAL_ACCESS_TOKEN = [Convert]::ToBase64String(
     [Text.Encoding]::UTF8.GetBytes(":" + $pat.Trim()))
-node create_pr.js pr_body.md feat/my-branch "My English title"
+node create_pr.js pr_body.md feat/my-branch "feat: my english subject"
 ```
 
 Use the `-replace`, not `.Substring(17)` — an off-by-one silently eats the first

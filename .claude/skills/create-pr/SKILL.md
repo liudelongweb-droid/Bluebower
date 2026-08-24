@@ -25,11 +25,23 @@ failure — go straight to the PR flow below.
 | Default branch | `main` (protected) |
 | Merge style | **Squash** — see "After a merge" below |
 
-## Language rule
+## Title and language
+
+**The PR title is the commit subject, prefix and all** — `fix: a sold price is not
+an asking price`, not `A sold price is not an asking price`. Squash-merging puts it
+straight into `main` as `Merged PR 39: fix: …`, so dropping the prefix there is what
+makes `git log main` unscannable by change type while every branch commit carries
+one. Same vocabulary as the commits: `feat:` · `fix:` · `docs:` · `chore:` ·
+`refactor:` · `test:`.
+
+Keep it a sentence about the outcome, not a component name — `feat: the worker stays
+up and consumes` says what changed for the reader; `feat: worker improvements` does
+not.
 
 **PR titles, PR descriptions, and commit messages are English.** No CJK characters.
 See `CLAUDE.md` for the project-wide rule; a `commit-msg` hook and a CI job enforce
-the commit-message half mechanically.
+the commit-message half mechanically. **Nothing enforces the title** — the ADO API
+accepts anything, so this is a convention you have to hold yourself to.
 
 Write the description as prose that explains *why*, not a changelog of *what* — the
 diff already says what changed. Lead with the outcome. Call out anything a reviewer
@@ -108,7 +120,7 @@ git push -u origin <branch>
   "repositoryId": "BlueBower",
   "sourceRefName": "refs/heads/<branch>",
   "targetRefName": "refs/heads/main",
-  "title": "<english title>",
+  "title": "<type>: <english subject, same as the commit>",
   "description": "<english markdown, max 4000 chars>",
   "isDraft": false
 }
