@@ -1,0 +1,592 @@
+<title>四个候选功能</title>
+<style>
+  :root {
+    --ink: #1d1d1f;
+    --ink-soft: #6e6e73;
+    --canvas: #fbfbfd;
+    --surface: #ffffff;
+    --hairline: #d2d2d7;
+    --accent: #0071e3;
+    --live: #0f7b62;
+    --built: #9a6410;
+    --live-wash: rgba(15, 123, 98, 0.09);
+    --built-wash: rgba(154, 100, 16, 0.09);
+    --accent-wash: rgba(0, 113, 227, 0.08);
+    --ease-fluid: cubic-bezier(0.32, 0.72, 0, 1);
+    --radius-card: 18px;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+      "Hiragino Sans GB", "Microsoft YaHei", Roboto, Helvetica, Arial, sans-serif;
+    --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --ink: #f5f5f7; --ink-soft: #98989d; --canvas: #161617; --surface: #1d1d1f;
+      --hairline: #38383a; --accent: #2997ff; --live: #3ecf9a; --built: #e0a33a;
+      --live-wash: rgba(62,207,154,0.12); --built-wash: rgba(224,163,58,0.12);
+      --accent-wash: rgba(41,151,255,0.12);
+    }
+  }
+  :root[data-theme="dark"] {
+    --ink: #f5f5f7; --ink-soft: #98989d; --canvas: #161617; --surface: #1d1d1f;
+    --hairline: #38383a; --accent: #2997ff; --live: #3ecf9a; --built: #e0a33a;
+    --live-wash: rgba(62,207,154,0.12); --built-wash: rgba(224,163,58,0.12);
+    --accent-wash: rgba(41,151,255,0.12);
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--canvas); color: var(--ink);
+    font-family: var(--sans); font-size: 16px; line-height: 1.7;
+    -webkit-font-smoothing: antialiased;
+  }
+  .page { max-width: 1000px; margin: 0 auto; padding: 72px 28px 96px;
+          display: flex; flex-direction: column; gap: 60px; }
+  .prose { max-width: 68ch; }
+  h1 { font-size: clamp(30px,5vw,42px); line-height:1.15; letter-spacing:-0.02em;
+       font-weight:600; margin:0; text-wrap:balance; }
+  h2 { font-size:23px; letter-spacing:-0.015em; font-weight:600; margin:0 0 6px; text-wrap:balance; }
+  h3 { font-size:16px; font-weight:600; margin:0 0 4px; }
+  p { margin:0 0 14px; } p:last-child { margin-bottom:0; }
+  .lede { font-size:18px; color:var(--ink-soft); }
+  .eyebrow { font-size:11px; text-transform:uppercase; letter-spacing:0.1em;
+             color:var(--ink-soft); font-weight:500; }
+  code { font-family:var(--mono); font-size:0.88em;
+         background:color-mix(in srgb, var(--ink) 6%, transparent);
+         padding:1px 5px; border-radius:5px; }
+  strong { font-weight:600; }
+  .tnum { font-variant-numeric: tabular-nums; }
+
+  .evidence {
+    border-left: 3px solid var(--accent); background: var(--accent-wash);
+    padding: 12px 18px; border-radius: 0 12px 12px 0; font-size: 14.5px;
+    max-width: 68ch;
+  }
+  .evidence .eyebrow { display:block; margin-bottom:4px; }
+
+  figure { margin:0; }
+  .canvas-wrap { overflow-x:auto; border:1px solid var(--hairline);
+                 border-radius:var(--radius-card); background:var(--surface); padding:20px 22px; }
+  .canvas-wrap svg { display:block; min-width:760px; max-width:100%; height:auto; color:var(--ink); }
+  figcaption { font-size:13px; color:var(--ink-soft); margin-top:10px; max-width:68ch; }
+
+  .box { fill: var(--surface); stroke: var(--hairline); stroke-width:1.2; }
+  .box.live { fill: var(--live-wash); stroke: var(--live); }
+  .box.built { fill: var(--built-wash); stroke: var(--built); }
+  .box.absent { fill:none; stroke: var(--ink-soft); stroke-dasharray:5 4; opacity:0.75; }
+  .box.store { fill: var(--accent-wash); stroke: var(--accent); }
+  .box.sub { fill:none; stroke: var(--accent); stroke-dasharray:4 4; opacity:0.9; }
+  .lbl { fill: var(--ink); font-size:12.5px; font-family: var(--sans); }
+  .lbl.sm { font-size:11px; fill: var(--ink-soft); }
+  .lbl.num { font-size:11px; fill: var(--ink-soft); font-variant-numeric: tabular-nums;
+             font-family: var(--mono); }
+  .flow { stroke: var(--ink); stroke-width:1.4; fill:none; opacity:0.72; }
+  .flow.weak { stroke: var(--ink-soft); stroke-dasharray:5 4; opacity:0.8; }
+  .flow.hot { stroke: var(--accent); stroke-width:1.8; opacity:1; }
+  .edge-lbl { fill: var(--ink-soft); font-size:10.5px; font-family: var(--sans); }
+  .head { fill: var(--ink); opacity:0.72; }
+  .head.weak { fill: var(--ink-soft); }
+  .head.hot { fill: var(--accent); opacity:1; }
+  .divider { stroke: var(--hairline); stroke-width:1; stroke-dasharray:3 4; }
+
+  .table-wrap { overflow-x:auto; border:1px solid var(--hairline);
+                border-radius:var(--radius-card); background:var(--surface); }
+  table { border-collapse:collapse; width:100%; font-size:13.5px; min-width:620px; }
+  th, td { text-align:left; padding:10px 16px; border-bottom:1px solid var(--hairline); vertical-align:top; }
+  th { font-size:11px; text-transform:uppercase; letter-spacing:0.08em;
+       color:var(--ink-soft); font-weight:500; white-space:nowrap; }
+  tbody tr:last-child td { border-bottom:none; }
+  td.tnum { font-variant-numeric: tabular-nums; white-space:nowrap; }
+  .pill { display:inline-block; font-size:11px; padding:1px 8px; border-radius:999px;
+          border:1px solid currentColor; white-space:nowrap; }
+  .pill.hi { color: var(--live); }
+  .pill.mid { color: var(--built); }
+  .pill.lo { color: var(--ink-soft); opacity:0.8; }
+
+  footer { border-top:1px solid var(--hairline); padding-top:24px; font-size:13px;
+           color:var(--ink-soft); max-width:68ch; }
+  a { color:var(--accent); text-underline-offset:2px; }
+  a:focus-visible { outline:2px solid var(--accent); outline-offset:3px; border-radius:3px; }
+</style>
+
+<div class="page">
+
+  <header class="prose">
+    <div class="eyebrow">设计评估 · 2026-08-25</div>
+    <h1>四个候选功能</h1>
+    <p class="lede" style="margin-top:14px">
+      每一条都从今天量到的数字出发，而不是从「想用哪个原语」出发。
+      判断标准只有一个：<strong>去掉这个原语，这个需求还成不成立</strong>——
+      不成立的才留下。子图在三个层次上都有位置，最后一张图专门画它。
+    </p>
+  </header>
+
+  <div class="evidence">
+    <span class="eyebrow">今天量到的</span>
+    单候选串行 ≈ <span class="tnum">60 秒</span>（triage 4.9s + research 23.0s + valuation 31.4s）。
+    research 最长 <span class="tnum">60.3s</span>、墙钟上限 180s、<strong>超时整份降级</strong>，实测 2/17 候选降级。
+    工具调用全是本地查询（0.02–0.15s）——那 23 秒<strong>几乎全是 token 生成</strong>，不是 IO 等待。
+    全量 29 套 ≈ <span class="tnum">29 分钟</span>，消融两臂翻倍。
+  </div>
+
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th>功能</th><th>原语</th><th>解决什么</th><th>收益</th><th>代价</th><th>改动</th><th>优先级</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>C 分批并行</strong></td>
+          <td>fanout · 子图 · reducer</td>
+          <td>29 分钟一轮，池子一大就不可接受</td>
+          <td class="tnum">吞吐 ×8</td>
+          <td>熔断要重新设计</td>
+          <td><code>runner.py</code> 一个文件</td>
+          <td><span class="pill hi">先做</span></td>
+        </tr>
+        <tr>
+          <td><strong>A research 分轴</strong></td>
+          <td>fanout · 子图</td>
+          <td>降级是整份的，说不出降在哪一维</td>
+          <td>分轴降级 + 墙钟 ÷3</td>
+          <td class="tnum">成本 ×1.7</td>
+          <td><code>research.py</code> + 契约</td>
+          <td><span class="pill hi">先做</span></td>
+        </tr>
+        <tr>
+          <td><strong>B 深挖模式</strong></td>
+          <td>interrupt · 子图 · checkpoint</td>
+          <td>成交价无法自动回填，29 套里只有 3 套有</td>
+          <td>补上 value 轴的地面真相</td>
+          <td>要新 UI + 新端点</td>
+          <td>三处：图 / API / 前端</td>
+          <td><span class="pill mid">其次</span></td>
+        </tr>
+        <tr>
+          <td><strong>D 摘要审核闸</strong></td>
+          <td>interrupt</td>
+          <td>第一封信发错就再也不会被信任</td>
+          <td>可控的首发</td>
+          <td>等 ACS</td>
+          <td>投递做完再说</td>
+          <td><span class="pill lo">阻塞中</span></td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <!-- ═══════════ C ═══════════ -->
+  <section>
+    <div class="prose" style="margin-bottom:16px">
+      <h2>C · 分批并行评分</h2>
+      <p>
+        今天外层是一个串行 Python 循环，每个候选之间读一次累计花费。
+        并行化卡在一句话上：<strong>fanout 出去的分支看不到累计花费</strong>——
+        这是你们代码注释里已经写明的，也是当初把熔断放在图外面的原因。
+      </p>
+    </div>
+
+    <figure>
+      <div class="canvas-wrap">
+        <svg viewBox="0 0 960 400" role="img" aria-label="分批并行：今天是串行循环，改造后父图分批 fanout 到候选子图，join 时用 reducer 汇总花费再判断熔断">
+          <defs>
+            <marker id="p1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <polygon class="head" points="0,1 10,5 0,9" /></marker>
+            <marker id="p1h" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <polygon class="head hot" points="0,1 10,5 0,9" /></marker>
+          </defs>
+
+          <text class="lbl sm" x="16" y="20" style="letter-spacing:0.08em">今天 · 串行</text>
+          <line class="divider" x1="466" y1="10" x2="466" y2="390" />
+          <text class="lbl sm" x="500" y="20" style="letter-spacing:0.08em">改造后 · 分批 fanout</text>
+
+          <!-- 今天 -->
+          <rect class="box" x="16" y="34" width="430" height="330" rx="12" />
+          <text class="lbl sm" x="32" y="54">外层 Python 循环</text>
+
+          <rect class="box live" x="36" y="70" width="180" height="40" rx="8" />
+          <text class="lbl sm" x="126" y="95" text-anchor="middle">读累计花费 · 熔断判断</text>
+          <path class="flow" d="M126 112 V 132" marker-end="url(#p1)" />
+          <rect class="box store" x="36" y="134" width="180" height="40" rx="8" />
+          <text class="lbl sm" x="126" y="159" text-anchor="middle">候选 1 的图 · 60s</text>
+          <path class="flow" d="M126 176 V 196" marker-end="url(#p1)" />
+          <rect class="box live" x="36" y="198" width="180" height="40" rx="8" />
+          <text class="lbl sm" x="126" y="223" text-anchor="middle">读累计花费 · 熔断判断</text>
+          <path class="flow" d="M126 240 V 260" marker-end="url(#p1)" />
+          <rect class="box store" x="36" y="262" width="180" height="40" rx="8" />
+          <text class="lbl sm" x="126" y="287" text-anchor="middle">候选 2 的图 · 60s</text>
+          <text class="lbl num" x="126" y="326" text-anchor="middle">…… × 29</text>
+
+          <text class="lbl" x="248" y="100">熔断语义完整</text>
+          <text class="lbl sm" x="248" y="120">每个候选之前都重读一次</text>
+          <text class="lbl" x="248" y="160" style="fill:var(--built)">但吞吐 = 1</text>
+          <text class="lbl sm" x="248" y="180">29 套 ≈ 29 分钟</text>
+          <text class="lbl sm" x="248" y="196">消融两臂 ≈ 1 小时</text>
+          <text class="lbl sm" x="248" y="232">池子到 200 套</text>
+          <text class="lbl num" x="248" y="250">≈ 3.3 小时</text>
+
+          <!-- 改造后 -->
+          <rect class="box" x="486" y="34" width="458" height="330" rx="12" />
+          <text class="lbl sm" x="502" y="52">一个用户的一轮 · bind_user / run_id / 日额度 / 偏好</text>
+          <text class="lbl num" x="502" y="68" style="fill:var(--accent)">⚠ 批只在这个边界<tspan style="font-weight:600">里面</tspan> —— 跨用户靠 KEDA 多副本 + advisory lock，不是 fanout</text>
+
+          <rect class="box live" x="506" y="76" width="418" height="30" rx="8" />
+          <text class="lbl sm" x="715" y="96" text-anchor="middle">取一批 · 同一个用户的 8 个候选</text>
+
+          <path class="flow hot" d="M715 108 V 120" marker-end="url(#p1h)" />
+          <text class="edge-lbl" x="722" y="118" style="fill:var(--accent)">Send fanout</text>
+
+          <rect class="box sub" x="506" y="126" width="98" height="66" rx="9" />
+          <text class="lbl sm" x="555" y="150" text-anchor="middle">候选子图</text>
+          <text class="lbl num" x="555" y="168" text-anchor="middle">60s</text>
+          <text class="lbl num" x="555" y="184" text-anchor="middle">今天这张图</text>
+
+          <rect class="box sub" x="612" y="126" width="98" height="66" rx="9" />
+          <text class="lbl sm" x="661" y="150" text-anchor="middle">候选子图</text>
+          <text class="lbl num" x="661" y="168" text-anchor="middle">60s</text>
+
+          <rect class="box sub" x="718" y="126" width="98" height="66" rx="9" />
+          <text class="lbl sm" x="767" y="150" text-anchor="middle">候选子图</text>
+          <text class="lbl num" x="767" y="168" text-anchor="middle">60s</text>
+
+          <rect class="box sub" x="824" y="126" width="100" height="66" rx="9" />
+          <text class="lbl num" x="874" y="160" text-anchor="middle">…… × 8</text>
+
+          <path class="flow hot" d="M555 194 V 214" marker-end="url(#p1h)" />
+          <path class="flow hot" d="M661 194 V 214" marker-end="url(#p1h)" />
+          <path class="flow hot" d="M767 194 V 214" marker-end="url(#p1h)" />
+          <path class="flow hot" d="M874 194 V 214" marker-end="url(#p1h)" />
+          <text class="edge-lbl" x="506" y="210">各自把花费写进 reducer channel</text>
+
+          <rect class="box live" x="506" y="216" width="418" height="44" rx="8" />
+          <text class="lbl sm" x="715" y="236" text-anchor="middle">join · <tspan class="lbl num">spent: Annotated[float, operator.add]</tspan></text>
+          <text class="lbl num" x="715" y="252" text-anchor="middle">八个分支的花费在这里求和 —— 这是 fanout 唯一能汇总的时机</text>
+
+          <path class="flow hot" d="M715 262 V 278" marker-end="url(#p1h)" />
+          <rect class="box live" x="506" y="280" width="418" height="40" rx="8" />
+          <text class="lbl sm" x="715" y="304" text-anchor="middle">熔断判断 · 超了就停，剩下的记 deferred_budget</text>
+
+          <path class="flow hot" d="M924 300 H 936 V 88 H 924" marker-end="url(#p1h)" />
+          <text class="edge-lbl" x="880" y="338" text-anchor="end">没超 ⇒ 下一批</text>
+
+          <text class="lbl" x="506" y="352" style="fill:var(--live)">29 套 ≈ 4 批 ≈ 4 分钟</text>
+          <text class="lbl sm" x="700" y="352">熔断粒度从「每候选」变成「每批」</text>
+        </svg>
+      </div>
+      <figcaption>
+        <strong>批不跨用户。</strong>用户已经是最外层循环（`_users_with_work` → 每人一个
+        <code>run_id</code> 与 <code>bind_user</code>），fanout 严格活在一个人的一轮之内——
+        混批会让 reducer 把不同人的花费加在一起，而日额度是按人算的。
+        除此之外，差别只有一处：熔断从<strong>每个候选之前</strong>挪到<strong>每一批之后</strong>。
+        代价是最坏情况会超支一批（8 × $0.12 ≈ $1），换来八倍吞吐。
+        批大小就是这个取舍的旋钮——它应该是配置项，不是常量。
+      </figcaption>
+    </figure>
+
+    <div class="prose" style="margin-top:18px">
+      <h3>要评估的点</h3>
+      <p style="font-size:15px;color:var(--ink-soft)">
+        ⓪ <strong>用户边界不能动。</strong>混批会撞四样东西：<code>bind_user</code> 是一个 run 一个、
+        日额度按人算、偏好与准则在 <code>build_graph</code> 时按人绑定、
+        而 <code>Orchestrator.for_user</code> 的 docstring 明写「漏掉一处只会拿 A 的偏好评 B 的房子」。
+        跨用户并行走的是另一条路：KEDA 0→3 副本 + <code>pg_try_advisory_lock</code>，那条<strong>已经设计好了</strong>。<br />
+        ① 超支一批可接受吗？现在 <code>RUN_BUDGET_CAP_USD</code> 是硬上限，改成「软上限 + 一批容差」是语义变化，要写进文档。<br />
+        ② 八个候选并发打 Anthropic，会不会撞速率限制？这个要先测，别假设。<br />
+        ③ <strong>候选子图一个字都不用改</strong>——今天的 <code>build_graph</code> 产物直接当子图用。这是这条提案最省的地方。
+      </p>
+    </div>
+  </section>
+
+  <!-- ═══════════ A ═══════════ -->
+  <section>
+    <div class="prose" style="margin-bottom:16px">
+      <h2>A · research 拆成多路专项</h2>
+      <p>
+        今天 research 是一个 Sonnet 拿 6 个工具什么都查，一个 180 秒墙钟罩住全部。
+        超时 ⇒ 整份 <code>degraded=True</code>，看板上只能说「这份调研降级了」，
+        <strong>说不出降级在哪一维</strong>。
+      </p>
+    </div>
+
+    <figure>
+      <div class="canvas-wrap">
+        <svg viewBox="0 0 960 380" role="img" aria-label="research 分轴：今天一个节点一个超时整份降级，改造后四路专项子图各自超时各自降级">
+          <defs>
+            <marker id="p2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <polygon class="head" points="0,1 10,5 0,9" /></marker>
+            <marker id="p2h" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <polygon class="head hot" points="0,1 10,5 0,9" /></marker>
+          </defs>
+
+          <text class="lbl sm" x="16" y="20" style="letter-spacing:0.08em">今天</text>
+          <line class="divider" x1="16" y1="128" x2="944" y2="128" />
+          <text class="lbl sm" x="16" y="158" style="letter-spacing:0.08em">改造后</text>
+
+          <!-- 今天 -->
+          <rect class="box live" x="16" y="46" width="90" height="44" rx="8" />
+          <text class="lbl sm" x="61" y="72" text-anchor="middle">triage</text>
+          <line class="flow" x1="108" y1="68" x2="124" y2="68" marker-end="url(#p2)" />
+
+          <rect class="box built" x="126" y="34" width="330" height="68" rx="10" />
+          <text class="lbl" x="142" y="56">research · 一个 Sonnet</text>
+          <text class="lbl sm" x="142" y="74">6 个工具 · 墙钟 180s 罩住全部</text>
+          <text class="lbl num" x="142" y="92">超时 ⇒ 整份 degraded ⇒ 四维结论一起作废</text>
+
+          <line class="flow" x1="458" y1="68" x2="474" y2="68" marker-end="url(#p2)" />
+          <rect class="box live" x="476" y="46" width="104" height="44" rx="8" />
+          <text class="lbl sm" x="528" y="72" text-anchor="middle">constraints</text>
+
+          <text class="lbl num" x="606" y="58">平均 23.0s · 最长 60.3s</text>
+          <text class="lbl num" x="606" y="76">$0.073 / 次</text>
+          <text class="lbl num" x="606" y="94" style="fill:var(--built)">实测 2/17 候选降级</text>
+
+          <!-- 改造后 -->
+          <rect class="box live" x="16" y="196" width="90" height="44" rx="8" />
+          <text class="lbl sm" x="61" y="222" text-anchor="middle">triage</text>
+          <path class="flow hot" d="M108 218 H 128" marker-end="url(#p2h)" />
+          <text class="edge-lbl" x="112" y="210" style="fill:var(--accent)">fanout</text>
+
+          <rect class="box sub" x="132" y="168" width="150" height="42" rx="8" />
+          <text class="lbl sm" x="207" y="184" text-anchor="middle">规划叠加层</text>
+          <text class="lbl num" x="207" y="200" text-anchor="middle">自己的超时 · 自己的工具预算</text>
+
+          <rect class="box sub" x="132" y="216" width="150" height="42" rx="8" />
+          <text class="lbl sm" x="207" y="232" text-anchor="middle">交通与噪音</text>
+          <text class="lbl num" x="207" y="248" text-anchor="middle">60s · 2 次 web_search</text>
+
+          <rect class="box sub" x="132" y="264" width="150" height="42" rx="8" />
+          <text class="lbl sm" x="207" y="280" text-anchor="middle">学区与配套</text>
+          <text class="lbl num" x="207" y="296" text-anchor="middle">60s · 本地查表为主</text>
+
+          <rect class="box sub" x="132" y="312" width="150" height="42" rx="8" />
+          <text class="lbl sm" x="207" y="328" text-anchor="middle">可比成交</text>
+          <text class="lbl num" x="207" y="344" text-anchor="middle">60s · 最容易超时的一路</text>
+
+          <path class="flow hot" d="M284 189 H 320 V 252" marker-end="url(#p2h)" />
+          <path class="flow hot" d="M284 237 H 320" />
+          <path class="flow hot" d="M284 285 H 320 V 262" />
+          <path class="flow hot" d="M284 333 H 320 V 262" />
+
+          <rect class="box live" x="322" y="240" width="150" height="58" rx="9" />
+          <text class="lbl sm" x="397" y="262" text-anchor="middle">merge</text>
+          <text class="lbl num" x="397" y="280" text-anchor="middle">findings 合并</text>
+          <text class="lbl num" x="397" y="294" text-anchor="middle">逐维记 degraded</text>
+
+          <line class="flow" x1="474" y1="269" x2="490" y2="269" marker-end="url(#p2)" />
+          <rect class="box live" x="492" y="247" width="104" height="44" rx="8" />
+          <text class="lbl sm" x="544" y="273" text-anchor="middle">constraints</text>
+
+          <text class="lbl" x="622" y="196" style="fill:var(--live)">墙钟 23s → 8–10s</text>
+          <text class="lbl sm" x="622" y="216">四路并行，而那 23 秒是 token</text>
+          <text class="lbl sm" x="622" y="232">生成时间，不是 IO 等待</text>
+          <text class="lbl" x="622" y="266" style="fill:var(--built)">成本 $0.073 → ~$0.12</text>
+          <text class="lbl sm" x="622" y="286">四份 prompt，各自更短</text>
+          <text class="lbl sm" x="622" y="302">但前缀可以共享缓存</text>
+          <text class="lbl sm" x="622" y="336">⇒ 这个取舍<tspan style="fill:var(--accent)">可以用消融真的测</tspan></text>
+        </svg>
+      </div>
+      <figcaption>
+        四路共用<strong>同一份子图定义</strong>，只是参数不同（查什么、给几个工具、多长超时）。
+        真正的产品收益不是快，是<strong>降级有了粒度</strong>：可比成交那一路超时，学区结论照样可信，
+        而看板能说清哪一维没查到。
+      </figcaption>
+    </figure>
+  </section>
+
+  <!-- ═══════════ B ═══════════ -->
+  <section>
+    <div class="prose" style="margin-bottom:16px">
+      <h2>B · 深挖模式</h2>
+      <p>
+        29 套里只有 3 套有成交价，而 <code>value_score</code> 的地面真相就是它——
+        政府数据只发 suburb 中位价，<strong>无法自动回填</strong>。
+        今天靠你手动录，所以它永远补不齐。
+      </p>
+    </div>
+
+    <figure>
+      <div class="canvas-wrap">
+        <svg viewBox="0 0 960 300" role="img" aria-label="深挖模式：agent 遇到冲突时 interrupt，状态存进 Redis checkpoint，用户关掉页面数小时后回来仍能续上">
+          <defs>
+            <marker id="p3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <polygon class="head" points="0,1 10,5 0,9" /></marker>
+            <marker id="p3h" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <polygon class="head hot" points="0,1 10,5 0,9" /></marker>
+          </defs>
+
+          <rect class="box live" x="16" y="60" width="120" height="50" rx="9" />
+          <text class="lbl sm" x="76" y="82" text-anchor="middle">看板上点「深挖」</text>
+          <text class="lbl num" x="76" y="98" text-anchor="middle">用户在场</text>
+
+          <line class="flow" x1="138" y1="85" x2="156" y2="85" marker-end="url(#p3)" />
+
+          <rect class="box sub" x="158" y="52" width="150" height="66" rx="9" />
+          <text class="lbl sm" x="233" y="74" text-anchor="middle">深挖子图</text>
+          <text class="lbl num" x="233" y="92" text-anchor="middle">复用「可比成交」那一路</text>
+          <text class="lbl num" x="233" y="108" text-anchor="middle">调查子图（见 A）</text>
+
+          <line class="flow" x1="310" y1="85" x2="328" y2="85" marker-end="url(#p3)" />
+
+          <rect class="box built" x="330" y="52" width="170" height="66" rx="9" />
+          <text class="lbl sm" x="415" y="74" text-anchor="middle">发现冲突</text>
+          <text class="lbl num" x="415" y="92" text-anchor="middle">两条成交记录对不上</text>
+          <text class="lbl num" x="415" y="108" text-anchor="middle">$1.78M / $1.72M</text>
+
+          <path class="flow hot" d="M502 85 H 520" marker-end="url(#p3h)" />
+          <text class="edge-lbl" x="506" y="76" style="fill:var(--accent)">interrupt()</text>
+
+          <rect class="box store" x="522" y="52" width="150" height="66" rx="9" />
+          <text class="lbl sm" x="597" y="74" text-anchor="middle">状态落 Redis</text>
+          <text class="lbl num" x="597" y="92" text-anchor="middle">checkpoint · TTL 48h</text>
+          <text class="lbl num" x="597" y="108" text-anchor="middle">线程 = 这次深挖</text>
+
+          <!-- 时间断裂 -->
+          <line class="divider" x1="700" y1="30" x2="700" y2="200" />
+          <text class="lbl sm" x="708" y="44">⟵ 用户关掉页面</text>
+          <text class="lbl num" x="708" y="62">几小时过去</text>
+
+          <path class="flow hot" d="M674 85 H 744" marker-end="url(#p3h)" />
+
+          <rect class="box live" x="746" y="52" width="198" height="66" rx="9" />
+          <text class="lbl sm" x="845" y="74" text-anchor="middle">回来 · 看到那个问题</text>
+          <text class="lbl num" x="845" y="92" text-anchor="middle">「哪条是这套房？」</text>
+          <text class="lbl num" x="845" y="108" text-anchor="middle">回答 ⇒ resume，不重跑</text>
+
+          <path class="flow hot" d="M845 120 V 160 H 400 V 186" marker-end="url(#p3h)" />
+          <text class="edge-lbl" x="600" y="154" style="fill:var(--accent)">带着答案从中断点继续 —— 不重新花那次调研的钱</text>
+
+          <rect class="box store" x="300" y="188" width="200" height="46" rx="9" />
+          <text class="lbl sm" x="400" y="208" text-anchor="middle">listing_label.sold_price</text>
+          <text class="lbl num" x="400" y="224" text-anchor="middle">value 轴的地面真相 · 今天 3/29</text>
+
+          <text class="lbl sm" x="16" y="268">为什么必须是 durable interrupt，而不是「存个待办再说」：深挖要几分钟，用户一定会切走；</text>
+          <text class="lbl sm" x="16" y="286">回来重跑一遍等于再花一次调研的钱。而这恰好是 checkpoint 唯一<tspan style="fill:var(--accent)">用户能亲眼看见</tspan>的价值。</text>
+        </svg>
+      </div>
+      <figcaption>
+        判断一个功能该不该用 interrupt，三个条件要同时成立：<strong>用户在场</strong>、
+        <strong>决定权在人</strong>、<strong>等待时间长到会切走</strong>。深挖三条都满足；
+        而准则编辑（用户同步等着、秒级返回）一条都不满足——所以那里不该用。
+      </figcaption>
+    </figure>
+  </section>
+
+  <!-- ═══════════ 子图 ═══════════ -->
+  <section>
+    <div class="prose" style="margin-bottom:16px">
+      <h2>子图用在哪：三层，外加一次复用</h2>
+      <p>
+        这是你问的那个问题的正面回答。子图的价值不是「把图画小」，是
+        <strong>一份定义、多个实例、各自 checkpoint</strong>。按这个标准筛，
+        这套系统里有三个位置成立，一个位置是复用。
+      </p>
+    </div>
+
+    <figure>
+      <div class="canvas-wrap">
+        <svg viewBox="0 0 960 440" role="img" aria-label="子图的三个层次：批图包候选子图，候选子图包调查子图，批准备是独立子图；深挖图复用调查子图">
+          <defs>
+            <marker id="p4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <polygon class="head" points="0,1 10,5 0,9" /></marker>
+            <marker id="p4h" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <polygon class="head hot" points="0,1 10,5 0,9" /></marker>
+          </defs>
+
+          <!-- 层 1 -->
+          <rect class="box" x="16" y="40" width="600" height="330" rx="14" />
+          <text class="lbl" x="32" y="64">① 批图</text>
+          <text class="lbl num" x="90" y="64">一轮一个 · fanout + 熔断汇总</text>
+
+          <rect class="box built" x="36" y="80" width="270" height="44" rx="9" />
+          <text class="lbl sm" x="171" y="100" text-anchor="middle">③ 批准备子图</text>
+          <text class="lbl num" x="171" y="116" text-anchor="middle">地理编码 · 学区点查 · 路由矩阵 · 补地块面积</text>
+
+          <text class="lbl num" x="316" y="98">路由 API <tspan style="fill:var(--built)">按元素计费</tspan></text>
+          <text class="lbl num" x="316" y="114">崩溃后重跑 = 重复付钱 ⇒ 值得 checkpoint</text>
+
+          <path class="flow" d="M171 126 V 142" marker-end="url(#p4)" />
+
+          <!-- 层 2 -->
+          <rect class="box sub" x="36" y="146" width="560" height="204" rx="12" />
+          <text class="lbl" x="52" y="168" style="fill:var(--accent)">② 候选子图 × 8（并行）</text>
+          <text class="lbl num" x="212" y="168">= 今天那张图，一个字不用改</text>
+
+          <rect class="box live" x="52" y="182" width="86" height="36" rx="7" />
+          <text class="lbl sm" x="95" y="204" text-anchor="middle">divergence</text>
+          <line class="flow" x1="140" y1="200" x2="150" y2="200" marker-end="url(#p4)" />
+          <rect class="box live" x="152" y="182" width="76" height="36" rx="7" />
+          <text class="lbl sm" x="190" y="204" text-anchor="middle">triage</text>
+          <line class="flow" x1="230" y1="200" x2="240" y2="200" marker-end="url(#p4)" />
+
+          <!-- 层 3 -->
+          <rect class="box sub" x="242" y="176" width="230" height="120" rx="10" />
+          <text class="lbl sm" x="256" y="194" style="fill:var(--accent)">③ 调查子图 × 4（并行）</text>
+          <rect class="box built" x="256" y="200" width="98" height="30" rx="6" />
+          <text class="lbl num" x="305" y="219" text-anchor="middle">规划</text>
+          <rect class="box built" x="360" y="200" width="98" height="30" rx="6" />
+          <text class="lbl num" x="409" y="219" text-anchor="middle">交通</text>
+          <rect class="box built" x="256" y="236" width="98" height="30" rx="6" />
+          <text class="lbl num" x="305" y="255" text-anchor="middle">学区</text>
+          <rect class="box built" x="360" y="236" width="98" height="30" rx="6" />
+          <text class="lbl num" x="409" y="255" text-anchor="middle">可比成交</text>
+          <text class="lbl num" x="256" y="286">一份定义，四个实例，参数不同</text>
+
+          <line class="flow" x1="474" y1="236" x2="486" y2="236" marker-end="url(#p4)" />
+          <rect class="box live" x="488" y="218" width="96" height="36" rx="7" />
+          <text class="lbl sm" x="536" y="240" text-anchor="middle">valuation</text>
+
+          <line class="flow" x1="536" y1="256" x2="536" y2="272" marker-end="url(#p4)" />
+          <rect class="box store" x="488" y="274" width="96" height="34" rx="7" />
+          <text class="lbl sm" x="536" y="296" text-anchor="middle">persist</text>
+
+          <text class="lbl num" x="52" y="322">每个候选一个 thread —— 这一层的 checkpoint 就是今天已有的那个</text>
+          <text class="lbl num" x="52" y="340">崩溃损失上界仍然是「一个候选」，粒度没变粗</text>
+
+          <!-- 复用：深挖 -->
+          <rect class="box built" x="640" y="146" width="304" height="204" rx="12" />
+          <text class="lbl" x="656" y="168">④ 深挖图（用户触发）</text>
+          <text class="lbl num" x="656" y="186">不属于任何一轮，thread = 这次深挖</text>
+
+          <rect class="box sub" x="656" y="200" width="272" height="52" rx="9" />
+          <text class="lbl sm" x="792" y="220" text-anchor="middle">复用「可比成交」调查子图</text>
+          <text class="lbl num" x="792" y="238" text-anchor="middle">同一份定义 · 换一组参数（更深、更多工具）</text>
+
+          <path class="flow hot" d="M472 236 H 500 V 130 H 792 V 196" marker-end="url(#p4h)" />
+          <text class="edge-lbl" x="560" y="124" style="fill:var(--accent)">同一份子图定义，被两张父图各自实例化 —— 这才是子图的价值</text>
+
+          <rect class="box built" x="656" y="262" width="272" height="44" rx="9" />
+          <text class="lbl sm" x="792" y="282" text-anchor="middle">interrupt · 问人</text>
+          <text class="lbl num" x="792" y="298" text-anchor="middle">批处理那条路上没有这个节点</text>
+
+          <text class="lbl num" x="656" y="330">同样的调查能力，两种终止条件：批量里查不准就降级，</text>
+          <text class="lbl num" x="656" y="346">深挖里查不准就问你 —— 差别只在多挂一个节点</text>
+
+          <text class="lbl sm" x="16" y="400">不该用子图的地方：divergence / triage / persist 都是单步纯函数，套子图只增加序列化开销；</text>
+          <text class="lbl sm" x="16" y="420">eval 是纯算术，套图会破坏它「不花钱、可随时重跑」的性质。</text>
+        </svg>
+      </div>
+      <figcaption>
+        三层嵌套里最值钱的是<strong>第三层的复用</strong>：同一份调查子图，
+        批处理里查不准就降级，深挖里查不准就 <code>interrupt</code> 问你——
+        差别只是多挂一个节点，而不是写两套调查逻辑。
+        <strong>批准备子图</strong>（第三个位置）的理由完全不同：路由 API 按元素计费，
+        崩溃后重跑等于重复付钱。
+      </figcaption>
+    </figure>
+  </section>
+
+  <footer>
+    <p>
+      <strong>数字来自</strong> Azure 库，2026-08-25 现查：31 次 valuation、26 次 research、
+      34 次 triage 的真实延迟与成本；research 降级比例来自 <code>research_report.degraded</code>。
+    </p>
+    <p>
+      <strong>没有验证过的：</strong>八路并发对 Anthropic 速率限制的影响、
+      四路 prompt 拆分后的实际 token 增量、以及 Redis checkpoint 在 pod 驱逐下的真实恢复表现——
+      这三条都要先测再定。
+    </p>
+    <p>
+      <strong>判断标准：</strong>去掉那个原语，需求还成不成立。C 去掉 fanout 就退回 29 分钟；
+      A 去掉子图就没法分轴降级；B 去掉 interrupt 就要重跑一次调研。D 目前被 ACS 阻塞。
+    </p>
+  </footer>
+
+</div>

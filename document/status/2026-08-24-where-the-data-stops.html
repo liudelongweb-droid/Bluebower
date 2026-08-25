@@ -1,0 +1,1510 @@
+<title>数据在哪里停下</title>
+<style>
+  :root {
+    --ink: #1d1d1f;
+    --ink-soft: #6e6e73;
+    --canvas: #fbfbfd;
+    --surface: #ffffff;
+    --hairline: #d2d2d7;
+    --accent: #0071e3;
+    --live: #0f7b62;
+    --built: #9a6410;
+    --live-wash: rgba(15, 123, 98, 0.09);
+    --built-wash: rgba(154, 100, 16, 0.09);
+    --accent-wash: rgba(0, 113, 227, 0.08);
+    --ease-fluid: cubic-bezier(0.32, 0.72, 0, 1);
+    --radius-card: 18px;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+      "Hiragino Sans GB", "Microsoft YaHei", Roboto, Helvetica, Arial, sans-serif;
+    --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --ink: #f5f5f7;
+      --ink-soft: #98989d;
+      --canvas: #161617;
+      --surface: #1d1d1f;
+      --hairline: #38383a;
+      --accent: #2997ff;
+      --live: #3ecf9a;
+      --built: #e0a33a;
+      --live-wash: rgba(62, 207, 154, 0.12);
+      --built-wash: rgba(224, 163, 58, 0.12);
+      --accent-wash: rgba(41, 151, 255, 0.12);
+    }
+  }
+
+  :root[data-theme="dark"] {
+    --ink: #f5f5f7;
+    --ink-soft: #98989d;
+    --canvas: #161617;
+    --surface: #1d1d1f;
+    --hairline: #38383a;
+    --accent: #2997ff;
+    --live: #3ecf9a;
+    --built: #e0a33a;
+    --live-wash: rgba(62, 207, 154, 0.12);
+    --built-wash: rgba(224, 163, 58, 0.12);
+    --accent-wash: rgba(41, 151, 255, 0.12);
+  }
+
+  * { box-sizing: border-box; }
+
+  body {
+    margin: 0;
+    background: var(--canvas);
+    color: var(--ink);
+    font-family: var(--sans);
+    font-size: 16px;
+    line-height: 1.7;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .page {
+    max-width: 1000px;
+    margin: 0 auto;
+    padding: 72px 28px 96px;
+    display: flex;
+    flex-direction: column;
+    gap: 64px;
+  }
+
+  .prose { max-width: 68ch; }
+
+  h1 {
+    font-size: clamp(30px, 5vw, 42px);
+    line-height: 1.15;
+    letter-spacing: -0.02em;
+    font-weight: 600;
+    margin: 0;
+    text-wrap: balance;
+  }
+
+  h2 {
+    font-size: 23px;
+    letter-spacing: -0.015em;
+    font-weight: 600;
+    margin: 0 0 6px;
+    text-wrap: balance;
+  }
+
+  h3 {
+    font-size: 16px;
+    font-weight: 600;
+    margin: 0 0 4px;
+    letter-spacing: -0.01em;
+  }
+
+  p { margin: 0 0 14px; }
+  p:last-child { margin-bottom: 0; }
+
+  .lede { font-size: 18px; color: var(--ink-soft); }
+
+  .eyebrow {
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.1em;
+    color: var(--ink-soft);
+    font-weight: 500;
+  }
+
+  code {
+    font-family: var(--mono);
+    font-size: 0.88em;
+    background: color-mix(in srgb, var(--ink) 6%, transparent);
+    padding: 1px 5px;
+    border-radius: 5px;
+  }
+
+  strong { font-weight: 600; }
+
+  .tnum { font-variant-numeric: tabular-nums; }
+
+  /* ── 数字条 ───────────────────────────────────────────── */
+  .figures {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(148px, 1fr));
+    gap: 1px;
+    background: var(--hairline);
+    border: 1px solid var(--hairline);
+    border-radius: var(--radius-card);
+    overflow: hidden;
+  }
+
+  .figure {
+    background: var(--surface);
+    padding: 16px 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .figure .n {
+    font-size: 26px;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.2;
+  }
+
+  .figure .k { font-size: 12px; color: var(--ink-soft); }
+  .figure .note { font-size: 11px; color: var(--ink-soft); opacity: 0.85; }
+  .figure.zero .n { color: var(--ink-soft); }
+
+  /* ── 图例 ─────────────────────────────────────────────── */
+  .legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 20px;
+    font-size: 12.5px;
+    color: var(--ink-soft);
+    padding: 12px 16px;
+    border: 1px solid var(--hairline);
+    border-radius: 12px;
+    background: var(--surface);
+  }
+
+  .legend span { display: inline-flex; align-items: center; gap: 7px; }
+
+  .dot {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    flex: none;
+  }
+
+  .dot.live { background: var(--live); }
+  .dot.built { background: var(--built); }
+  .dot.absent { background: transparent; border: 1.5px dashed var(--ink-soft); }
+
+  /* ── 图 ───────────────────────────────────────────────── */
+  figure { margin: 0; }
+
+  .canvas-wrap {
+    overflow-x: auto;
+    border: 1px solid var(--hairline);
+    border-radius: var(--radius-card);
+    background: var(--surface);
+    padding: 20px 22px;
+  }
+
+  .canvas-wrap svg {
+    display: block;
+    min-width: 720px;
+    max-width: 100%;
+    height: auto;
+    color: var(--ink);
+  }
+
+  figcaption {
+    font-size: 13px;
+    color: var(--ink-soft);
+    margin-top: 10px;
+    max-width: 68ch;
+  }
+
+  /* SVG 的状态样式住在页面里，于是它跟着主题走 */
+  .box { fill: var(--surface); stroke: var(--hairline); stroke-width: 1.2; }
+  .box.live { fill: var(--live-wash); stroke: var(--live); }
+  .box.built { fill: var(--built-wash); stroke: var(--built); }
+  .box.absent { fill: none; stroke: var(--ink-soft); stroke-dasharray: 5 4; opacity: 0.75; }
+  .box.store { fill: var(--accent-wash); stroke: var(--accent); }
+
+  .lbl { fill: var(--ink); font-size: 12.5px; font-family: var(--sans); }
+  .lbl.sm { font-size: 11px; fill: var(--ink-soft); }
+  .lbl.num {
+    font-size: 11px;
+    fill: var(--ink-soft);
+    font-variant-numeric: tabular-nums;
+    font-family: var(--mono);
+  }
+
+  .flow { stroke: var(--ink); stroke-width: 1.4; fill: none; opacity: 0.72; }
+  .flow.weak { stroke: var(--ink-soft); stroke-dasharray: 5 4; opacity: 0.8; }
+  .flow.hot { stroke: var(--accent); stroke-width: 1.8; opacity: 1; }
+  .edge-lbl { fill: var(--ink-soft); font-size: 10.5px; font-family: var(--sans); }
+  .head { fill: var(--ink); opacity: 0.72; }
+  .head.weak { fill: var(--ink-soft); }
+  .head.hot { fill: var(--accent); opacity: 1; }
+
+  /* ── 阻塞分组 ─────────────────────────────────────────── */
+  .blockers { display: flex; flex-direction: column; gap: 18px; }
+
+  .group {
+    border: 1px solid var(--hairline);
+    border-radius: var(--radius-card);
+    background: var(--surface);
+    overflow: hidden;
+  }
+
+  .group > header {
+    padding: 13px 20px;
+    border-bottom: 1px solid var(--hairline);
+    display: flex;
+    align-items: baseline;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+
+  .group > header h3 { margin: 0; }
+  .group > header .cost { font-size: 12px; color: var(--ink-soft); }
+
+  .item {
+    padding: 15px 20px;
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 4px;
+  }
+
+  .item + .item { border-top: 1px solid var(--hairline); }
+  .item .what { font-weight: 550; }
+  .item .why { font-size: 14px; color: var(--ink-soft); }
+  .item .unlocks { font-size: 13px; }
+  .item .unlocks::before {
+    content: "解锁 ";
+    color: var(--ink-soft);
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+  }
+
+  /* ── 表 ───────────────────────────────────────────────── */
+  .table-wrap {
+    overflow-x: auto;
+    border: 1px solid var(--hairline);
+    border-radius: var(--radius-card);
+    background: var(--surface);
+  }
+
+  table {
+    border-collapse: collapse;
+    width: 100%;
+    font-size: 13.5px;
+    min-width: 560px;
+  }
+
+  th, td {
+    text-align: left;
+    padding: 9px 16px;
+    border-bottom: 1px solid var(--hairline);
+    vertical-align: top;
+  }
+
+  th {
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--ink-soft);
+    font-weight: 500;
+    white-space: nowrap;
+  }
+
+  tbody tr:last-child td { border-bottom: none; }
+  td.mono { font-family: var(--mono); font-size: 12.5px; white-space: nowrap; }
+  td.tnum { font-variant-numeric: tabular-nums; }
+
+  .pill {
+    display: inline-block;
+    font-size: 11px;
+    padding: 1px 8px;
+    border-radius: 999px;
+    border: 1px solid currentColor;
+    white-space: nowrap;
+  }
+
+  .pill.yes { color: var(--live); }
+  .pill.no { color: var(--ink-soft); opacity: 0.75; }
+
+  footer {
+    border-top: 1px solid var(--hairline);
+    padding-top: 24px;
+    font-size: 13px;
+    color: var(--ink-soft);
+    max-width: 68ch;
+  }
+
+  footer p { margin-bottom: 10px; }
+
+  a { color: var(--accent); text-decoration-thickness: 1px; text-underline-offset: 2px; }
+  a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 3px; }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .page > * { animation: rise 0.6s var(--ease-fluid) both; }
+    .page > *:nth-child(2) { animation-delay: 0.05s; }
+    .page > *:nth-child(3) { animation-delay: 0.1s; }
+    @keyframes rise {
+      from { opacity: 0; transform: translateY(8px); }
+      to { opacity: 1; transform: none; }
+    }
+  }
+</style>
+
+<div class="page">
+
+  <header class="prose">
+    <div class="eyebrow">现状 · 2026-08-24</div>
+    <h1>数据在哪里停下</h1>
+    <p class="lede" style="margin-top:14px">
+      先看系统由哪些进程组成、十个 agent 各自跑在谁身上；再看一页房源存下来之后
+      依次经过什么。其中大部分环节今天真的会走一遍；有几处是写完了代码但从没在
+      真数据上跑过；还有两处，数据到了就停在那里，因为下一段根本不存在。
+      这份报告把这三种情况分开。
+    </p>
+  </header>
+
+  <section class="prose" style="max-width:none">
+    <div class="eyebrow" style="margin-bottom:12px">Azure 库里现在有什么</div>
+    <div class="figures">
+      <div class="figure"><span class="n">29</span><span class="k">房源</span><span class="note">37 份快照</span></div>
+      <div class="figure"><span class="n">10</span><span class="k">评过分</span><span class="note">17 个候选跑到终态</span></div>
+      <div class="figure"><span class="n">10</span><span class="k">fit 标注</span><span class="note">刚够 MIN_SAMPLE</span></div>
+      <div class="figure"><span class="n">96</span><span class="k">准则判定</span><span class="note">6 条准则 × 16 套</span></div>
+      <div class="figure"><span class="n">16</span><span class="k">调研报告</span><span class="note">复用率是成本关键</span></div>
+      <div class="figure"><span class="n">3 859</span><span class="k">市场基线</span><span class="note">真数据，手动加载</span></div>
+      <div class="figure"><span class="n">425</span><span class="k">span</span><span class="note">$3.78 累计</span></div>
+      <div class="figure"><span class="n">10</span><span class="k">反馈</span><span class="note">5 条带理由</span></div>
+      <div class="figure zero"><span class="n">0</span><span class="k">通知状态</span><span class="note">一封都没发过</span></div>
+      <div class="figure zero"><span class="n">0</span><span class="k">向量</span><span class="note">§5.6 未实现</span></div>
+      <div class="figure zero"><span class="n">0</span><span class="k">关注列表</span><span class="note">没有界面入口</span></div>
+      <div class="figure zero"><span class="n">0</span><span class="k">ADO 流水线</span><span class="note">YAML 有，管道没建</span></div>
+    </div>
+  </section>
+
+  <div class="legend" aria-label="三张流程图共用的状态图例">
+    <span><i class="dot live"></i>在真实数据上跑过</span>
+    <span><i class="dot built"></i>代码写完，没在真数据上跑过</span>
+    <span><i class="dot absent"></i>没实现</span>
+    <span>实线 = 今天真的会走 &nbsp;·&nbsp; 虚线 = 设计里有，现在不走</span>
+  </div>
+
+  <!-- ═══════════════════ 图 0：组件架构 ═══════════════════ -->
+  <section>
+    <div class="prose" style="margin-bottom:16px">
+      <h2>一、系统由哪些进程组成</h2>
+      <p>
+        三个可部署单元、两类客户端、一个数据库。值得注意的是 <strong>agent 不是一层</strong>——
+        十个模型调用分散在三个进程里，而它们<strong>为什么在那个进程</strong>是有原因的：
+        用户在等的放 API，批量离线的放 worker，事后分析的放脚本。
+      </p>
+    </div>
+
+    <figure>
+      <div class="canvas-wrap">
+        <svg viewBox="0 0 1000 620" role="img" aria-label="组件架构：两类客户端、三类进程（API、worker、脚本），共用一个 Postgres 与一组外部服务">
+          <defs>
+            <marker id="c1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <polygon class="head" points="0,1 10,5 0,9" />
+            </marker>
+            <marker id="c1w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <polygon class="head weak" points="0,1 10,5 0,9" />
+            </marker>
+            <marker id="c1h" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <polygon class="head hot" points="0,1 10,5 0,9" />
+            </marker>
+          </defs>
+
+          <text class="lbl sm" x="40" y="20" style="letter-spacing:0.08em">客户端</text>
+          <rect class="box live" x="40" y="30" width="290" height="58" rx="10" />
+          <text class="lbl" x="56" y="52">浏览器扩展</text>
+          <text class="lbl sm" x="56" y="68">Chrome MV3 · 你打开 REA 页面时顺手记下</text>
+          <text class="lbl num" x="56" y="82">37 浏览 · 14 收藏</text>
+
+          <rect class="box live" x="350" y="30" width="290" height="58" rx="10" />
+          <text class="lbl" x="366" y="52">看板 SPA</text>
+          <text class="lbl sm" x="366" y="68">React + Vite（生产由 nginx 托管静态产物）</text>
+          <text class="lbl num" x="366" y="82">5 个页面</text>
+
+          <path class="flow" d="M185 88 V 108" marker-end="url(#c1)" />
+          <text class="edge-lbl" x="192" y="102">POST /api/ingest</text>
+          <path class="flow" d="M495 88 V 108" marker-end="url(#c1)" />
+          <text class="edge-lbl" x="502" y="102">/api/* 同源</text>
+
+          <text class="lbl sm" x="40" y="106" style="letter-spacing:0.08em">服务</text>
+          <rect class="box live" x="40" y="112" width="600" height="104" rx="12" />
+          <text class="lbl" x="56" y="134">apps/api · FastAPI</text>
+          <text class="lbl sm" x="56" y="150">7 个路由 · auth / ingest / listings / evals / runs / preferences / zones</text>
+          <text class="lbl num" x="56" y="166">交互式：用户在输入框前等着，失败要当场看见</text>
+          <rect class="box built" x="56" y="174" width="278" height="34" rx="8" />
+          <text class="lbl sm" x="195" y="195" text-anchor="middle">criterion_proposal · Sonnet</text>
+          <rect class="box built" x="346" y="174" width="278" height="34" rx="8" />
+          <text class="lbl sm" x="485" y="195" text-anchor="middle">theme_induction · Sonnet</text>
+
+          <path class="flow hot" d="M495 216 V 228" marker-end="url(#c1h)" />
+          <text class="edge-lbl" x="502" y="228" style="fill:var(--accent)">入队</text>
+          <rect class="box store" x="350" y="232" width="290" height="46" rx="10" />
+          <text class="lbl" x="366" y="252">work_queue</text>
+          <text class="lbl sm" x="366" y="268">Postgres 实现 · Service Bus 未配则自动回落到它</text>
+          <path class="flow hot" d="M495 278 V 290" marker-end="url(#c1h)" />
+          <text class="edge-lbl" x="502" y="292" style="fill:var(--accent)">消费</text>
+
+          <rect class="box live" x="40" y="292" width="600" height="104" rx="12" />
+          <text class="lbl" x="56" y="314">apps/worker · 外层调度 + LangGraph</text>
+          <text class="lbl sm" x="56" y="330">每候选一个 thread · 预算熔断在图外面</text>
+          <text class="lbl num" x="56" y="346">批量离线：失败就把候选标降级，下一轮再说</text>
+          <rect class="box live" x="56" y="354" width="138" height="34" rx="8" />
+          <text class="lbl sm" x="125" y="375" text-anchor="middle">triage · Haiku</text>
+          <rect class="box live" x="200" y="354" width="138" height="34" rx="8" />
+          <text class="lbl sm" x="269" y="375" text-anchor="middle">research · Sonnet</text>
+          <rect class="box live" x="344" y="354" width="138" height="34" rx="8" />
+          <text class="lbl sm" x="413" y="375" text-anchor="middle">valuation · Opus</text>
+          <rect class="box live" x="488" y="354" width="136" height="34" rx="8" />
+          <text class="lbl sm" x="556" y="375" text-anchor="middle">constraint · Haiku</text>
+
+          <text class="lbl sm" x="40" y="412" style="letter-spacing:0.08em">一次性任务</text>
+          <rect class="box built" x="40" y="418" width="520" height="66" rx="12" />
+          <text class="lbl" x="56" y="440">scripts/ 与 eval/ · 你手动跑</text>
+          <text class="lbl sm" x="56" y="456">quality_agent · cost_agent · acquisition_repair</text>
+          <text class="lbl num" x="56" y="472">eval 一次模型都不调 —— 它只度量已有的分数</text>
+
+          <path class="flow" d="M40 170 H 24" />
+          <text class="edge-lbl" x="46" y="186">bluebower_app · 受 RLS 约束</text>
+          <path class="flow" d="M40 340 H 24" />
+          <text class="edge-lbl" x="46" y="332">owner · 跨用户</text>
+          <path class="flow" d="M40 466 H 24" />
+          <text class="edge-lbl" x="46" y="500">owner · 跨用户</text>
+          <path class="flow" d="M24 170 V 542 H 130 V 552" marker-end="url(#c1)" />
+
+          <text class="lbl sm" x="150" y="540" style="letter-spacing:0.08em">存储</text>
+          <rect class="box store" x="40" y="554" width="330" height="54" rx="10" />
+          <text class="lbl" x="56" y="575">Azure Postgres · 25 张表</text>
+          <text class="lbl sm" x="56" y="591">owner（迁移 / 脚本 / worker）· bluebower_app（API）</text>
+
+          <path class="flow weak" d="M620 396 V 548" marker-end="url(#c1w)" />
+          <text class="edge-lbl" x="628" y="470">未配</text>
+          <rect class="box absent" x="390" y="554" width="250" height="54" rx="10" />
+          <text class="lbl sm" x="406" y="575">Redis · 未配置</text>
+          <text class="lbl sm" x="406" y="591">SSE 关闭 · checkpointer 退化成进程内</text>
+
+          <text class="lbl sm" x="660" y="20" style="letter-spacing:0.08em">外部依赖</text>
+
+          <rect class="box live" x="660" y="112" width="324" height="56" rx="9" />
+          <text class="lbl sm" x="676" y="134">Google OAuth</text>
+          <text class="lbl num" x="676" y="152">登录 · API 换码后签会话 JWT</text>
+
+          <rect class="box live" x="660" y="180" width="324" height="56" rx="9" />
+          <text class="lbl sm" x="676" y="202">Anthropic API</text>
+          <text class="lbl num" x="676" y="220">三个进程都调 · 累计 $3.78</text>
+
+          <rect class="box live" x="660" y="248" width="324" height="56" rx="9" />
+          <text class="lbl sm" x="676" y="270">Google Routes</text>
+          <text class="lbl num" x="676" y="288">通勤准则 · worker 批量查（按元素计费）</text>
+
+          <rect class="box absent" x="660" y="320" width="324" height="44" rx="9" />
+          <text class="lbl sm" x="676" y="340">Domain API · 未配</text>
+          <text class="lbl num" x="676" y="356">AVM 估值整列为空</text>
+
+          <rect class="box absent" x="660" y="376" width="324" height="44" rx="9" />
+          <text class="lbl sm" x="676" y="396">Azure OpenAI · 未配</text>
+          <text class="lbl num" x="676" y="412">§5.6 embedding 检索做不了</text>
+
+          <rect class="box absent" x="660" y="432" width="324" height="44" rx="9" />
+          <text class="lbl sm" x="676" y="452">ACS 邮件 · 未配</text>
+          <text class="lbl num" x="676" y="468">而且仓库里一行发信代码都没有</text>
+
+          <path class="flow" d="M640 140 H 656" marker-end="url(#c1)" />
+          <path class="flow" d="M640 200 H 656" marker-end="url(#c1)" />
+
+          <path class="flow" d="M640 320 H 648" />
+          <path class="flow" d="M560 450 H 648" />
+          <path class="flow" d="M648 450 V 214 H 656" marker-end="url(#c1)" />
+
+          <path class="flow" d="M640 366 H 652 V 280 H 656" marker-end="url(#c1)" />
+
+          <rect class="box absent" x="660" y="496" width="324" height="112" rx="10" />
+          <text class="lbl sm" x="676" y="518">部署 · 从未发生过</text>
+          <text class="lbl num" x="676" y="538">三个镜像：api / worker / web</text>
+          <text class="lbl num" x="676" y="554">AKS 清单：config · ingress · keda · workloads</text>
+          <text class="lbl num" x="676" y="570">ADO 上流水线数：0</text>
+          <text class="lbl num" x="676" y="590">今天这三个进程只在你这台机器上跑</text>
+        </svg>
+      </div>
+      <figcaption>
+        三类进程，一个数据库，一组外部服务。<strong>agent 不是一层</strong>，是分散在这三类
+        进程里的十次模型调用，而分法有意义：API 里那两个是用户在等的（失败要当场看见），
+        worker 里那四个是批量的（失败就把候选标降级），脚本里那三个是事后分析的。
+        左边那条竖线是三个进程共用同一个 Postgres——<strong>但连库角色不同</strong>，
+        API 走受 RLS 约束的 <code>bluebower_app</code>，另外两类走 owner。
+        队列画在 API 与 worker 中间，因为它就在那个位置。
+      </figcaption>
+    </figure>
+
+    <div class="table-wrap" style="margin-top:20px">
+      <table>
+        <thead>
+          <tr><th>进程</th><th>职责</th><th>连库角色</th><th>跑哪些 agent</th><th>状态</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td class="mono">apps/extension</td>
+            <td>在你打开 REA 页面时记下浏览与收藏</td>
+            <td>—（带会话 token 调 API）</td>
+            <td>无</td>
+            <td><span class="pill yes">跑过真数据</span></td>
+          </tr>
+          <tr>
+            <td class="mono">apps/web</td>
+            <td>看板、准则编辑器、评估页、运行页</td>
+            <td>—</td>
+            <td>无</td>
+            <td><span class="pill yes">跑过真数据</span></td>
+          </tr>
+          <tr>
+            <td class="mono">apps/api</td>
+            <td>7 个路由 + 交互式解构与归纳</td>
+            <td class="mono">bluebower_app</td>
+            <td><code>criterion_proposal</code>、<code>theme_induction</code></td>
+            <td><span class="pill yes">跑过真数据</span></td>
+          </tr>
+          <tr>
+            <td class="mono">apps/worker</td>
+            <td>外层调度 + 每候选一张 LangGraph</td>
+            <td class="mono">owner</td>
+            <td><code>triage</code>、<code>research</code>、<code>valuation</code>、<code>constraint_check</code>、<code>acquisition_normalize</code></td>
+            <td><span class="pill yes">跑过真数据</span></td>
+          </tr>
+          <tr>
+            <td class="mono">scripts/</td>
+            <td>加载、修复、质量复盘、成本复盘</td>
+            <td class="mono">owner</td>
+            <td><code>quality_agent</code>、<code>cost_agent</code>、<code>acquisition_repair</code></td>
+            <td><span class="pill no">部分跑过</span></td>
+          </tr>
+          <tr>
+            <td class="mono">eval/</td>
+            <td>度量已有分数，与上一次比</td>
+            <td class="mono">owner</td>
+            <td>无——纯算术，这是刻意的</td>
+            <td><span class="pill no">指标停在 08-18</span></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="prose" style="margin-top:34px;margin-bottom:16px">
+      <h3 style="font-size:19px">worker 内部：两层，六条回路</h3>
+      <p style="font-size:15px;color:var(--ink-soft)">
+        worker 不是一张图，是<strong>一张图套在一个循环里</strong>。外层是确定性的 Python
+        调度（找候选、排序、检索、预算），内层才是 LangGraph。
+        六条反馈回路分别闭合在不同的层上——这张图想说的就是「哪条闭在哪一层」。
+      </p>
+    </div>
+
+    <figure>
+      <div class="canvas-wrap">
+        <svg viewBox="0 0 1000 560" role="img" aria-label="worker 内部结构：外层确定性调度循环包着内层 LangGraph，六条反馈回路分别闭合在不同层上">
+          <defs>
+            <marker id="w1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <polygon class="head" points="0,1 10,5 0,9" />
+            </marker>
+            <marker id="w1h" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <polygon class="head hot" points="0,1 10,5 0,9" />
+            </marker>
+            <marker id="w1w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <polygon class="head weak" points="0,1 10,5 0,9" />
+            </marker>
+          </defs>
+
+          <!-- ══ 外层 ══ -->
+          <text class="lbl sm" x="16" y="38" style="letter-spacing:0.08em">外层：确定性调度（普通 Python 循环，不是图）</text>
+          <rect class="box" x="16" y="48" width="800" height="442" rx="14" />
+
+          <rect class="box live" x="40" y="90" width="170" height="52" rx="9" />
+          <text class="lbl sm" x="125" y="112" text-anchor="middle">找 stale 候选</text>
+          <text class="lbl num" x="125" y="128" text-anchor="middle">失效检测 + 队列</text>
+
+          <line class="flow" x1="212" y1="116" x2="220" y2="116" marker-end="url(#w1)" />
+
+          <rect class="box live" x="222" y="90" width="130" height="52" rx="9" />
+          <text class="lbl sm" x="287" y="112" text-anchor="middle">排序</text>
+          <text class="lbl num" x="287" y="128" text-anchor="middle">先便宜后贵</text>
+
+          <line class="flow" x1="354" y1="116" x2="362" y2="116" marker-end="url(#w1)" />
+
+          <rect class="box built" x="364" y="90" width="190" height="52" rx="9" />
+          <text class="lbl sm" x="459" y="112" text-anchor="middle">⑤ 检索历史反馈</text>
+          <text class="lbl num" x="459" y="128" text-anchor="middle">纯 SQL · 零模型成本</text>
+
+          <line class="flow" x1="556" y1="116" x2="564" y2="116" marker-end="url(#w1)" />
+
+          <rect class="box live" x="566" y="90" width="170" height="52" rx="9" />
+          <text class="lbl sm" x="651" y="112" text-anchor="middle">④ 预算检查</text>
+          <text class="lbl num" x="651" y="128" text-anchor="middle">读累计花费 · 超了就停</text>
+
+          <!-- ④ 每候选回读 -->
+          <path class="flow" d="M760 320 H 796 V 164 H 651 V 148" marker-end="url(#w1)" />
+          <text class="edge-lbl" x="792" y="240" text-anchor="end">④ 每个候选之前重读一次</text>
+
+          <!-- 进入图 -->
+          <path class="flow" d="M651 142 V 162 H 30 V 316 H 46" marker-end="url(#w1)" />
+          <text class="edge-lbl" x="36" y="230">下一个候选</text>
+
+          <!-- ══ 内层 ══ -->
+          <text class="lbl sm" x="40" y="192" style="letter-spacing:0.08em">内层：LangGraph · 每候选一个 thread · checkpoint 48h</text>
+          <rect class="box" x="40" y="200" width="744" height="270" rx="12" style="stroke-dasharray:4 4" />
+
+          <rect class="box live" x="46" y="296" width="112" height="48" rx="9" />
+          <text class="lbl sm" x="102" y="316" text-anchor="middle">divergence</text>
+          <text class="lbl num" x="102" y="332" text-anchor="middle">代码</text>
+
+          <line class="flow" x1="160" y1="320" x2="178" y2="320" marker-end="url(#w1)" />
+
+          <rect class="box live" x="180" y="296" width="96" height="48" rx="9" />
+          <text class="lbl sm" x="228" y="316" text-anchor="middle">triage</text>
+          <text class="lbl num" x="228" y="332" text-anchor="middle">Haiku</text>
+
+          <line class="flow" x1="278" y1="320" x2="286" y2="320" marker-end="url(#w1)" />
+
+          <rect class="box live" x="288" y="296" width="112" height="48" rx="9" />
+          <text class="lbl sm" x="344" y="316" text-anchor="middle">research</text>
+          <text class="lbl num" x="344" y="332" text-anchor="middle">Sonnet + 6 工具</text>
+
+          <line class="flow" x1="402" y1="320" x2="410" y2="320" marker-end="url(#w1)" />
+
+          <rect class="box live" x="412" y="296" width="112" height="48" rx="9" />
+          <text class="lbl sm" x="468" y="316" text-anchor="middle">constraints</text>
+          <text class="lbl num" x="468" y="332" text-anchor="middle">Haiku</text>
+
+          <line class="flow" x1="526" y1="320" x2="534" y2="320" marker-end="url(#w1)" />
+
+          <rect class="box live" x="536" y="296" width="112" height="48" rx="9" />
+          <text class="lbl sm" x="592" y="316" text-anchor="middle">valuation</text>
+          <text class="lbl num" x="592" y="332" text-anchor="middle">Opus</text>
+
+          <line class="flow" x1="650" y1="320" x2="658" y2="320" marker-end="url(#w1)" />
+
+          <rect class="box store" x="660" y="296" width="100" height="48" rx="9" />
+          <text class="lbl sm" x="710" y="316" text-anchor="middle">persist</text>
+          <text class="lbl num" x="710" y="332" text-anchor="middle">唯一提交点</text>
+
+          <!-- 三条跳过边（router A / B / C）——省钱的那三条 -->
+          <path class="flow hot" d="M56 294 V 236 H 580 V 292" marker-end="url(#w1h)" />
+          <text class="edge-lbl" x="62" y="230" style="fill:var(--accent)">A 复用 divergence ⇒ 直接评分</text>
+
+          <path class="flow hot" d="M158 294 V 258 H 570 V 292" marker-end="url(#w1h)" />
+          <text class="edge-lbl" x="164" y="252" style="fill:var(--accent)">B 复用调研</text>
+
+          <path class="flow hot" d="M276 294 V 278 H 560 V 292" marker-end="url(#w1h)" />
+          <text class="edge-lbl" x="282" y="272" style="fill:var(--accent)">C triage 判「不必调研」</text>
+
+          <!-- ② 红线重路由 -->
+          <path class="flow" d="M468 346 V 378 H 700 V 348" marker-end="url(#w1)" />
+          <text class="edge-lbl" x="484" y="372">② E 调研查出踩红线 ⇒ 不进 Opus，直接落终态</text>
+
+          <!-- ① 回调 -->
+          <path class="flow" d="M592 346 V 410 H 330 V 348" marker-end="url(#w1)" />
+          <text class="edge-lbl" x="360" y="404">① D 证据不足 ⇒ 回头补一次调研（每候选上限一次）</text>
+
+          <!-- ③ 覆盖率 -->
+          <path class="flow" d="M616 346 V 438 H 660" marker-end="url(#w1)" />
+          <text class="edge-lbl" x="666" y="442">③ 覆盖率 &lt; 70% ⇒ 代码强制压低置信度</text>
+
+          <!-- ⑤ 进 valuation -->
+          <path class="flow weak" d="M459 144 V 176 H 604 V 292" marker-end="url(#w1w)" />
+          <text class="edge-lbl" x="610" y="180">⑤ 进 state ⇒ 拼进 valuation 的 prompt</text>
+
+          <!-- ══ ⑥ 走出这个进程的那条 ══ -->
+          <path class="flow hot" d="M710 346 V 466 H 830" marker-end="url(#w1h)" />
+
+          <rect class="box built" x="836" y="200" width="148" height="290" rx="12" />
+          <text class="lbl sm" x="852" y="224">⑥ 天级回路</text>
+          <text class="lbl num" x="852" y="246">唯一一条走出</text>
+          <text class="lbl num" x="852" y="262">worker 的反馈</text>
+
+          <text class="lbl num" x="852" y="294">看板卡片</text>
+          <text class="lbl num" x="852" y="312">↓ 你写下理由</text>
+          <text class="lbl num" x="852" y="330">feedback</text>
+          <text class="lbl num" x="852" y="348">↓ API 归纳主题</text>
+          <text class="lbl num" x="852" y="366">提案卡（≥3 次）</text>
+          <text class="lbl num" x="852" y="384">↓ 你接受</text>
+          <text class="lbl num" x="852" y="402">criterion_set v+1</text>
+          <text class="lbl num" x="852" y="420">↓ 失效检测</text>
+          <text class="lbl num" x="852" y="438">重新入队</text>
+          <text class="lbl num" x="852" y="466">归纳跑在 API 里</text>
+
+          <path class="flow hot" d="M910 198 V 70 H 125 V 84" marker-end="url(#w1h)" />
+          <text class="edge-lbl" x="300" y="64" style="fill:var(--accent)">⑥ 下一轮这套房的分数就变了</text>
+
+          <!-- 说明 -->
+          <text class="lbl sm" x="16" y="516">①②③ 闭合在一次评分内 · ④ 闭合在一轮内 · ⑤ 在图外算好再进 state · ⑥ 要经过你和 API 才回得来</text>
+          <text class="lbl sm" x="16" y="538">蓝色 = 省钱或改变路径的边。A / B / C 三条跳过边决定一套房花不花钱，D / E 决定花到哪一步为止。</text>
+        </svg>
+      </div>
+      <figcaption>
+        外层那个循环不是图的一部分，这是刻意的：预算熔断要读「到目前为止花了多少」，
+        而 LangGraph 一次 fanout 之后各分支只看得到 fanout 之前的状态快照，累计花费对它们不可见。
+        ⑥ 是唯一一条走出 worker 的回路——它要经过看板、你的一句话、和 API 里的归纳才回得来。
+      </figcaption>
+    </figure>
+
+    <div class="prose" style="margin-top:34px;margin-bottom:14px">
+      <h3 style="font-size:19px">节点明细</h3>
+      <p style="font-size:15px;color:var(--ink-soft)">
+        上图里每个盒子的上限与失效方式。<strong>divergence 与 persist 是代码节点</strong>，
+        但它们是这条链的两端——漏掉就看不懂为什么模型不负责算数字。
+      </p>
+    </div>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>节点</th><th>谁在判</th><th>做什么</th><th>失败 / 上限</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td class="mono">divergence</td>
+            <td><span class="pill no">代码</span></td>
+            <td>A+B 阶段：硬过滤 + 信号对账。把「要价 vs 中位价、四季度趋势、挂牌时长」算成一个 <code>divergence_score</code>，交给后面的模型去<strong>解释</strong>，不让模型自己算</td>
+            <td>零模型成本。缺市场基线时退化成只看挂牌时长，<strong>不</strong>当成偏离为 0</td>
+          </tr>
+          <tr>
+            <td class="mono">triage</td>
+            <td>Haiku</td>
+            <td>结构化分类，不是 agent：只回答「这套要不要调研」</td>
+            <td><code>max_tokens 2 000</code>。它挡在 Sonnet 前面，一次误判的代价是一次多余的调研</td>
+          </tr>
+          <tr>
+            <td class="mono">research</td>
+            <td>Sonnet + 工具</td>
+            <td><strong>真正的 agent</strong>——深度可变、终止条件归模型。工具：<code>web_search</code>、<code>web_fetch</code>（各 5 次上限）、<code>get_suburb_medians</code>、<code>get_school_zones</code>、<code>get_planning_data</code>、<code>get_transport_access</code></td>
+            <td>墙钟 <span class="tnum">180 s</span>。超时不算失败——返回 <code>degraded=True</code> 的报告继续走，看板上标「用部分数据评的分」</td>
+          </tr>
+          <tr>
+            <td class="mono">constraints</td>
+            <td>Haiku</td>
+            <td>调研之后的硬约束复核：这段调研有没有踩到用户写死的红线</td>
+            <td><code>max_tokens 1 500</code>。没有约束或调研为空时<strong>不调模型</strong>。它挡在 Opus 前面，一次拦截省下的钱是这次调用的一百倍以上</td>
+          </tr>
+          <tr>
+            <td class="mono">valuation</td>
+            <td>Opus</td>
+            <td>C 阶段：判 semantic 准则、解释矛盾、给 <code>value_score</code>。<strong>fit_score 不归它</strong>——那个由 <code>aggregate_fit</code> 用权重算，模型只写理由</td>
+            <td><code>max_tokens 32 000</code>（thinking 与正文共享）。必须流式，否则 SDK 在发请求前就拒绝。占总成本 <span class="tnum">$2.37 / $3.78</span></td>
+          </tr>
+          <tr>
+            <td class="mono">persist</td>
+            <td><span class="pill no">代码</span></td>
+            <td><strong>唯一提交点</strong>：分数、判定、终态一起落库</td>
+            <td>与 span 刻意不同事务——写 span 失败不该回滚一次真实的评分</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="prose" style="margin-top:30px;margin-bottom:14px">
+      <h3 style="font-size:19px">六条回路明细</h3>
+      <p style="font-size:15px;color:var(--ink-soft)">
+        上图那六条弧线各自的触发条件与护栏。混在一起谈会得出「反馈回路已经做完了」
+        这种结论，而实际上最长的那条（⑥）上周才接上，⑤ 更是还没在真数据上跑过。
+      </p>
+    </div>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>回路</th><th>尺度</th><th>触发条件</th><th>改变了什么</th><th>护栏</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>① valuation → research</strong><br /><span class="lbl sm" style="font-size:12px;color:var(--ink-soft)">router D</span></td>
+            <td>一次评分内</td>
+            <td>模型自己说 <code>needs_more_research</code>——证据不足以解释矛盾</td>
+            <td>agent 主动要求补证据，是这套系统里唯一一处<strong>agent 间协作</strong></td>
+            <td><strong>每候选最多一轮。</strong>第二次仍不确定就以现有证据评分并标低置信度——否则「拿到调研仍不确定 → 再要一次」会成环</td>
+          </tr>
+          <tr>
+            <td><strong>② 调研 → 重路由</strong><br /><span style="font-size:12px;color:var(--ink-soft)">router E</span></td>
+            <td>一次评分内</td>
+            <td>调研查出的事实踩到硬约束</td>
+            <td><strong>业务级重路由</strong>：不再进 Opus，直接落终态 <code>DISQUALIFIED_BY_RESEARCH</code>。查出的事实能改变<em>路径</em>，不只是改变分数</td>
+            <td>与 A 阶段硬过滤分开记终态，否则「调研到底带来了什么」无法回答</td>
+          </tr>
+          <tr>
+            <td><strong>③ 覆盖率 → 置信度</strong></td>
+            <td>一次评分内</td>
+            <td>判得出来的准则不足七成权重</td>
+            <td>无论模型说什么，<strong>代码</strong>把 confidence 压到 low，并把缺口写进 rationale</td>
+            <td>模型看不到覆盖率，所以这个降级<strong>只能</strong>由代码做</td>
+          </tr>
+          <tr>
+            <td><strong>④ 预算熔断</strong></td>
+            <td>一轮内</td>
+            <td>每个候选 dispatch 之前读一次累计花费</td>
+            <td>超过 <code>RUN_BUDGET_CAP_USD</code> 或当日额度就停下这一轮，剩下的候选记 <code>deferred_budget</code></td>
+            <td>在<strong>图外面</strong>——LangGraph 的 fanout 里各分支只看得到 fanout 之前的快照，累计花费对它们不可见。读之前必须 <code>flush()</code> span，否则读到的是陈旧花费</td>
+          </tr>
+          <tr>
+            <td><strong>⑤ 历史反馈 → prompt</strong><br /><span style="font-size:12px;color:var(--ink-soft)">§5.6 · 本周新增</span></td>
+            <td>跨候选</td>
+            <td>每个候选 dispatch 前检索一次（纯 SQL，零模型成本）</td>
+            <td>把「你对很像的房子说过什么」拼进 valuation 的 prompt，带着相似度一起给</td>
+            <td>词面重合是<strong>弱信号</strong>（实测 0.006–0.03，排名近乎平），prompt 里明说了。消融臂 <code>no_feedback_history</code> 就是用来测它到底有没有用的</td>
+          </tr>
+          <tr>
+            <td><strong>⑥ 你的理由 → 准则</strong><br /><span style="font-size:12px;color:var(--ink-soft)">§5.5 · 上周接通</span></td>
+            <td>天级</td>
+            <td>你在看板上写下喜欢/跳过的理由，然后在准则页点「找规律」</td>
+            <td><strong>最长的那条</strong>：理由 → 主题归纳 → 提案卡 → 你接受 → 新准则集版本 → 失效检测 → 重新入队 → 下一轮分数就变了</td>
+            <td>同一件事说过 <strong>3 次</strong>才配得上提案；引文必须逐字来自原话；一条理由只数一次。<strong>归纳模块拿不到 <code>Repo</code>，它写不了库</strong>——写入是另一条由人触发的路</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="prose" style="margin-top:22px">
+      <p style="font-size:15px;color:var(--ink-soft)">
+        ①②③④ 在 worker 里，⑤ 的检索在 worker 里而<strong>归纳在 API 里</strong>，⑥ 整条都在 API 里。
+        这不是随意分的：前四条必须跟着一次评分走，后两条要么是纯 SQL、要么是用户在等着的交互。
+        <br /><br />
+        ⚠️ 状态上也要分开看：①②③④ 都在真实数据上跑过（17 个候选、425 条 span），
+        ⑤ 只干跑验证过 prompt 拼装，⑥ 跑通过一次完整的真实链路（真反馈、真模型调用），
+        但还没有一条主题够格给出可点的按钮。
+      </p>
+    </div>
+  </section>
+
+  <!-- ═══════════════════ 图 1 ═══════════════════ -->
+  <section>
+    <div class="prose" style="margin-bottom:16px">
+      <h2>二、房源怎么进来</h2>
+      <p>三条入口，只有第一条是自动的。另外两条都要人先动手，而这正是候选池长不大的原因。</p>
+    </div>
+
+    <figure>
+      <div class="canvas-wrap">
+        <svg viewBox="0 0 900 320" role="img" aria-label="三条采集入口：浏览器扩展自动写入，手存页面与政府数据要人工触发，Domain API 未接">
+          <defs>
+            <marker id="a1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <polygon class="head" points="0,1 10,5 0,9" />
+            </marker>
+            <marker id="a1w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <polygon class="head weak" points="0,1 10,5 0,9" />
+            </marker>
+          </defs>
+
+          <!-- 行 1：扩展 -->
+          <rect class="box live" x="16" y="30" width="132" height="46" rx="9" />
+          <text class="lbl" x="82" y="50" text-anchor="middle">REA 房源页</text>
+          <text class="lbl sm" x="82" y="66" text-anchor="middle">你在浏览器里打开</text>
+
+          <line class="flow" x1="150" y1="53" x2="204" y2="53" marker-end="url(#a1)" />
+          <text class="edge-lbl" x="177" y="45" text-anchor="middle">DOM</text>
+
+          <rect class="box live" x="206" y="30" width="128" height="46" rx="9" />
+          <text class="lbl" x="270" y="50" text-anchor="middle">扩展 content.js</text>
+          <text class="lbl sm" x="270" y="66" text-anchor="middle">37 次浏览 · 14 收藏</text>
+
+          <line class="flow" x1="336" y1="53" x2="392" y2="53" marker-end="url(#a1)" />
+          <text class="edge-lbl" x="364" y="45" text-anchor="middle">POST</text>
+
+          <rect class="box live" x="394" y="30" width="126" height="46" rx="9" />
+          <text class="lbl" x="457" y="50" text-anchor="middle">/api/ingest</text>
+          <text class="lbl sm" x="457" y="66" text-anchor="middle">会话 token 鉴权</text>
+
+          <!-- 行 2：手存 -->
+          <rect class="box built" x="16" y="112" width="132" height="46" rx="9" />
+          <text class="lbl" x="82" y="132" text-anchor="middle">手存的 HTML</text>
+          <text class="lbl sm" x="82" y="148" text-anchor="middle">data/rea-raw/</text>
+
+          <line class="flow weak" x1="150" y1="135" x2="204" y2="135" marker-end="url(#a1w)" />
+
+          <rect class="box built" x="206" y="112" width="128" height="46" rx="9" />
+          <text class="lbl" x="270" y="132" text-anchor="middle">parse_rea_saved</text>
+          <text class="lbl sm" x="270" y="148" text-anchor="middle">只读本地文件</text>
+
+          <path class="flow weak" d="M336 135 H 366 V 90" marker-end="url(#a1w)" />
+
+          <!-- normalize -->
+          <line class="flow" x1="522" y1="53" x2="578" y2="53" marker-end="url(#a1)" />
+
+          <rect class="box live" x="580" y="18" width="142" height="70" rx="9" />
+          <text class="lbl" x="651" y="42" text-anchor="middle">normalize</text>
+          <text class="lbl sm" x="651" y="58" text-anchor="middle">Haiku · 三条守卫</text>
+          <text class="lbl num" x="651" y="76" text-anchor="middle">$0 记账（无 span）</text>
+
+          <line class="flow" x1="724" y1="53" x2="778" y2="53" marker-end="url(#a1)" />
+
+          <rect class="box store" x="780" y="18" width="104" height="70" rx="9" />
+          <text class="lbl" x="832" y="42" text-anchor="middle">listing</text>
+          <text class="lbl sm" x="832" y="58" text-anchor="middle">+ snapshot</text>
+          <text class="lbl num" x="832" y="76" text-anchor="middle">29 / 37</text>
+
+          <!-- 行 3：VPSR -->
+          <rect class="box built" x="16" y="196" width="132" height="46" rx="9" />
+          <text class="lbl" x="82" y="216" text-anchor="middle">VPSR .xls</text>
+          <text class="lbl sm" x="82" y="232" text-anchor="middle">维州政府季度报</text>
+
+          <line class="flow weak" x1="150" y1="219" x2="204" y2="219" marker-end="url(#a1w)" />
+          <text class="edge-lbl" x="177" y="211" text-anchor="middle">手动</text>
+
+          <rect class="box built" x="206" y="196" width="128" height="46" rx="9" />
+          <text class="lbl" x="270" y="216" text-anchor="middle">load_vpsr.py</text>
+          <text class="lbl sm" x="270" y="232" text-anchor="middle">调用点：脚本本身</text>
+
+          <line class="flow" x1="336" y1="219" x2="778" y2="219" marker-end="url(#a1)" />
+          <text class="edge-lbl" x="557" y="211" text-anchor="middle">数据是真的，加载过程不可重现</text>
+
+          <rect class="box store" x="780" y="196" width="104" height="46" rx="9" />
+          <text class="lbl" x="832" y="216" text-anchor="middle">market_baseline</text>
+          <text class="lbl num" x="832" y="232" text-anchor="middle">3 859</text>
+
+          <!-- Domain API 未接 -->
+          <rect class="box absent" x="394" y="112" width="126" height="46" rx="9" />
+          <text class="lbl sm" x="457" y="132" text-anchor="middle">Domain API</text>
+          <text class="lbl sm" x="457" y="148" text-anchor="middle">key 未配</text>
+          <path class="flow weak" d="M457 160 V 190" marker-end="url(#a1w)" />
+          <text class="edge-lbl" x="466" y="180">AVM 估值</text>
+
+          <text class="lbl sm" x="16" y="286">realestate.com.au 永不程序化抓取（ToS + Kasada + REA 诉讼史）——</text>
+          <text class="lbl sm" x="16" y="302">所以自动那条路是「你打开页面时扩展顺手记下」，不是爬虫。</text>
+        </svg>
+      </div>
+      <figcaption>
+        扩展这条路真的在跑（37 条浏览、14 条收藏都是真事件）。另外两条都需要人先动手，
+        而候选池只有 29 套的原因就在这里。
+      </figcaption>
+    </figure>
+  </section>
+
+  <!-- ═══════════════════ 图 2 ═══════════════════ -->
+  <section>
+    <div class="prose" style="margin-bottom:16px">
+      <h2>三、一个候选怎么走完一轮</h2>
+      <p>
+        这张图值得看的不是那条主链，是四条<strong>条件边</strong>——它们决定一套房子花不花钱、花多少。
+        17 个候选走到终态，其中 7 个被硬过滤在 A 阶段挡掉，一次模型调用都没发生。
+      </p>
+    </div>
+
+    <figure>
+      <div class="canvas-wrap">
+        <svg viewBox="0 0 900 400" role="img" aria-label="候选编排图：队列到评分的主链，以及四条改变路径的条件边">
+          <defs>
+            <marker id="a2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <polygon class="head" points="0,1 10,5 0,9" />
+            </marker>
+            <marker id="a2h" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <polygon class="head hot" points="0,1 10,5 0,9" />
+            </marker>
+            <marker id="a2w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <polygon class="head weak" points="0,1 10,5 0,9" />
+            </marker>
+          </defs>
+
+          <!-- 主链 -->
+          <rect class="box store" x="12" y="150" width="96" height="44" rx="9" />
+          <text class="lbl" x="60" y="170" text-anchor="middle">work_queue</text>
+          <text class="lbl sm" x="60" y="186" text-anchor="middle">Postgres</text>
+
+          <line class="flow" x1="110" y1="172" x2="146" y2="172" marker-end="url(#a2)" />
+
+          <rect class="box live" x="148" y="150" width="104" height="44" rx="9" />
+          <text class="lbl" x="200" y="170" text-anchor="middle">divergence</text>
+          <text class="lbl sm" x="200" y="186" text-anchor="middle">代码 · 零成本</text>
+
+          <line class="flow" x1="254" y1="172" x2="290" y2="172" marker-end="url(#a2)" />
+
+          <rect class="box live" x="292" y="150" width="96" height="44" rx="9" />
+          <text class="lbl" x="340" y="170" text-anchor="middle">triage</text>
+          <text class="lbl num" x="340" y="186" text-anchor="middle">Haiku $0.09</text>
+
+          <line class="flow" x1="390" y1="172" x2="426" y2="172" marker-end="url(#a2)" />
+
+          <rect class="box live" x="428" y="150" width="104" height="44" rx="9" />
+          <text class="lbl" x="480" y="170" text-anchor="middle">research</text>
+          <text class="lbl num" x="480" y="186" text-anchor="middle">Sonnet $1.31</text>
+
+          <line class="flow" x1="534" y1="172" x2="566" y2="172" marker-end="url(#a2)" />
+
+          <rect class="box live" x="568" y="150" width="96" height="44" rx="9" />
+          <text class="lbl" x="616" y="170" text-anchor="middle">constraints</text>
+          <text class="lbl num" x="616" y="186" text-anchor="middle">Haiku $0.01</text>
+
+          <line class="flow" x1="666" y1="172" x2="700" y2="172" marker-end="url(#a2)" />
+
+          <rect class="box live" x="702" y="150" width="100" height="44" rx="9" />
+          <text class="lbl" x="752" y="170" text-anchor="middle">valuation</text>
+          <text class="lbl num" x="752" y="186" text-anchor="middle">Opus $2.37</text>
+
+          <line class="flow" x1="804" y1="172" x2="836" y2="172" marker-end="url(#a2)" />
+          <rect class="box store" x="838" y="150" width="54" height="44" rx="9" />
+          <text class="lbl sm" x="865" y="170" text-anchor="middle">persist</text>
+          <text class="lbl num" x="865" y="186" text-anchor="middle">10</text>
+
+          <!-- 条件边 1：硬过滤 -->
+          <path class="flow hot" d="M200 148 V 96 H 752 V 144" marker-end="url(#a2h)" />
+          <text class="edge-lbl" x="330" y="88" style="fill:var(--accent)">① 复用既有调研 ⇒ 直接评分，跳过 divergence 与 triage</text>
+
+          <!-- 条件边 2：triage 说不需要 -->
+          <path class="flow" d="M340 148 V 122 H 700" marker-end="url(#a2)" />
+          <text class="edge-lbl" x="430" y="116">② triage 判「不必调研」⇒ 省下 Sonnet 那一次</text>
+
+          <!-- 条件边 3：breach -->
+          <path class="flow" d="M616 196 V 232 H 862 V 196" marker-end="url(#a2)" />
+          <text class="edge-lbl" x="700" y="248">③ 调研查出踩红线 ⇒ 不进 Opus，直接落终态</text>
+
+          <!-- 条件边 4：回调 -->
+          <path class="flow" d="M752 196 V 214 H 480 V 196" marker-end="url(#a2)" />
+          <text class="edge-lbl" x="560" y="210">④ 证据不足 ⇒ 回头补一次调研（每候选上限一次）</text>
+
+          <!-- 硬过滤 -->
+          <path class="flow" d="M60 148 V 116 H 130" marker-end="url(#a2)" />
+          <rect class="box live" x="132" y="42" width="0" height="0" />
+          <text class="edge-lbl" x="64" y="110">A 阶段硬过滤：7 / 17 在这里出局，零模型成本</text>
+
+          <!-- 侧输入 -->
+          <rect class="box live" x="606" y="286" width="122" height="44" rx="9" />
+          <text class="lbl sm" x="667" y="306" text-anchor="middle">准则判定（代码）</text>
+          <text class="lbl num" x="667" y="322" text-anchor="middle">96 条</text>
+          <path class="flow" d="M667 284 V 200 H 720 V 196" marker-end="url(#a2)" />
+
+          <rect class="box built" x="744" y="286" width="140" height="44" rx="9" />
+          <text class="lbl sm" x="814" y="306" text-anchor="middle">历史反馈检索</text>
+          <text class="lbl sm" x="814" y="322" text-anchor="middle">全文检索 · 本周新增</text>
+          <path class="flow weak" d="M790 284 V 200 H 776 V 196" marker-end="url(#a2w)" />
+
+          <text class="lbl sm" x="12" y="306">预算熔断在图外面：每个候选之间读一次累计花费，</text>
+          <text class="lbl sm" x="12" y="322">超过 RUN_BUDGET_CAP_USD 就停下这一轮。</text>
+          <text class="lbl sm" x="12" y="352">⚠ 编排本身跑过真数据（425 条 span、$3.78），</text>
+          <text class="lbl sm" x="12" y="368">但历史反馈那条侧输入只有干跑验证过 prompt。</text>
+        </svg>
+      </div>
+      <figcaption>
+        四条条件边就是这套系统「挑剔」的全部含义：①②③ 各自省掉一次调用，④ 是唯一一处
+        agent 主动要求补证据。成本分布也印证了它——Opus 一家占了 $2.37 / $3.78。
+      </figcaption>
+    </figure>
+  </section>
+
+  <!-- ═══════════════════ 图 3 ═══════════════════ -->
+  <section>
+    <div class="prose" style="margin-bottom:16px">
+      <h2>四、分数出来之后</h2>
+      <p>
+        这里有一条闭环和两个断口。闭环上周才接上：你写的理由现在会变成准则提案。
+        两个断口是——摘要组装完没有投递，评估指标停在四条标注的那一天。
+      </p>
+    </div>
+
+    <figure>
+      <div class="canvas-wrap">
+        <svg viewBox="0 0 900 420" role="img" aria-label="产出与学习：反馈闭环已接通，摘要投递与评估两处断开">
+          <defs>
+            <marker id="a3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <polygon class="head" points="0,1 10,5 0,9" />
+            </marker>
+            <marker id="a3h" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <polygon class="head hot" points="0,1 10,5 0,9" />
+            </marker>
+            <marker id="a3w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <polygon class="head weak" points="0,1 10,5 0,9" />
+            </marker>
+          </defs>
+
+          <rect class="box store" x="14" y="30" width="118" height="48" rx="9" />
+          <text class="lbl" x="73" y="52" text-anchor="middle">listing_valuation</text>
+          <text class="lbl num" x="73" y="68" text-anchor="middle">10 套</text>
+
+          <!-- 看板 -->
+          <line class="flow" x1="134" y1="54" x2="176" y2="54" marker-end="url(#a3)" />
+          <rect class="box live" x="178" y="30" width="112" height="48" rx="9" />
+          <text class="lbl" x="234" y="52" text-anchor="middle">看板卡片</text>
+          <text class="lbl sm" x="234" y="68" text-anchor="middle">分数 + 理由 + 证据</text>
+
+          <!-- 反馈闭环 -->
+          <line class="flow hot" x1="292" y1="54" x2="336" y2="54" marker-end="url(#a3h)" />
+          <text class="edge-lbl" x="314" y="46" text-anchor="middle" style="fill:var(--accent)">你写</text>
+
+          <rect class="box live" x="338" y="30" width="106" height="48" rx="9" />
+          <text class="lbl" x="391" y="52" text-anchor="middle">feedback</text>
+          <text class="lbl num" x="391" y="68" text-anchor="middle">10（5 带理由）</text>
+
+          <line class="flow hot" x1="446" y1="54" x2="490" y2="54" marker-end="url(#a3h)" />
+
+          <rect class="box built" x="492" y="30" width="118" height="48" rx="9" />
+          <text class="lbl" x="551" y="52" text-anchor="middle">主题归纳</text>
+          <text class="lbl sm" x="551" y="68" text-anchor="middle">Sonnet · 一次调用</text>
+
+          <line class="flow hot" x1="612" y1="54" x2="656" y2="54" marker-end="url(#a3h)" />
+
+          <rect class="box built" x="658" y="30" width="112" height="48" rx="9" />
+          <text class="lbl" x="714" y="52" text-anchor="middle">提案卡</text>
+          <text class="lbl sm" x="714" y="68" text-anchor="middle">≥3 次才给按钮</text>
+
+          <path class="flow hot" d="M770 54 H 812 V 116" marker-end="url(#a3h)" />
+          <text class="edge-lbl" x="818" y="88">你接受</text>
+
+          <rect class="box store" x="742" y="118" width="140" height="48" rx="9" />
+          <text class="lbl" x="812" y="140" text-anchor="middle">criterion_set v+1</text>
+          <text class="lbl num" x="812" y="156" text-anchor="middle">当前 v2</text>
+
+          <path class="flow hot" d="M742 142 H 640" marker-end="url(#a3h)" />
+          <rect class="box live" x="514" y="118" width="124" height="48" rx="9" />
+          <text class="lbl" x="576" y="140" text-anchor="middle">失效检测</text>
+          <text class="lbl sm" x="576" y="156" text-anchor="middle">10 分钟 debounce</text>
+
+          <path class="flow hot" d="M514 142 H 80 V 84" marker-end="url(#a3h)" />
+          <text class="edge-lbl" x="200" y="134" style="fill:var(--accent)">重新入队 ⇒ 下一轮分数就变了（闭环）</text>
+
+          <!-- 断口 1：摘要投递 -->
+          <path class="flow" d="M234 82 V 214" marker-end="url(#a3)" />
+          <rect class="box built" x="150" y="216" width="168" height="48" rx="9" />
+          <text class="lbl" x="234" y="238" text-anchor="middle">摘要组装 + 去重判据</text>
+          <text class="lbl sm" x="234" y="254" text-anchor="middle">只有 preview 脚本会调</text>
+
+          <path class="flow weak" d="M318 240 H 400" marker-end="url(#a3w)" />
+          <rect class="box absent" x="402" y="216" width="128" height="48" rx="9" />
+          <text class="lbl sm" x="466" y="234" text-anchor="middle">邮件投递</text>
+          <text class="lbl sm" x="466" y="250" text-anchor="middle">零代码 · ACS 未配</text>
+
+          <path class="flow weak" d="M234 266 V 300" marker-end="url(#a3w)" />
+          <rect class="box absent" x="150" y="302" width="168" height="42" rx="9" />
+          <text class="lbl sm" x="234" y="322" text-anchor="middle">notification_state</text>
+          <text class="lbl sm" x="234" y="336" text-anchor="middle">0 行 —— 去重判据没开始积累</text>
+
+          <!-- 断口 2：评估 -->
+          <path class="flow" d="M73 82 V 214" marker-end="url(#a3)" />
+          <rect class="box store" x="14" y="216" width="118" height="48" rx="9" />
+          <text class="lbl sm" x="73" y="236" text-anchor="middle">listing_label</text>
+          <text class="lbl num" x="73" y="252" text-anchor="middle">10 fit · 4 成交价</text>
+
+          <path class="flow" d="M73 266 V 300" marker-end="url(#a3)" />
+          <rect class="box built" x="14" y="302" width="118" height="42" rx="9" />
+          <text class="lbl sm" x="73" y="320" text-anchor="middle">eval.run（免费）</text>
+          <text class="lbl sm" x="73" y="334" text-anchor="middle">上次跑：08-18</text>
+
+          <path class="flow weak" d="M134 322 H 190" marker-end="url(#a3w)" />
+          <rect class="box built" x="192" y="366" width="0" height="0" />
+          <text class="lbl sm" x="196" y="318">指标还是那天的 n=4：</text>
+          <text class="lbl sm" x="196" y="334">spearman_fit −0.95、precision@10 退化。</text>
+          <text class="lbl sm" x="196" y="350">现在有 10 条标注了，重跑一次就能换掉，且不花钱。</text>
+
+          <!-- 消融 -->
+          <rect class="box built" x="596" y="216" width="180" height="48" rx="9" />
+          <text class="lbl sm" x="686" y="236" text-anchor="middle">消融臂 no_feedback_history</text>
+          <text class="lbl sm" x="686" y="252" text-anchor="middle">本周放开，还没跑过</text>
+          <path class="flow weak" d="M686 214 V 172" marker-end="url(#a3w)" />
+        </svg>
+      </div>
+      <figcaption>
+        蓝色那条是上周接通的闭环：写理由 → 归纳主题 → 提案 → 存准则 → 重新入队。
+        左下和中下两条通向虚线的路是断口——数据到了就停在那里。
+      </figcaption>
+    </figure>
+  </section>
+
+  <!-- ═══════════════════ 图 4 ═══════════════════ -->
+  <section>
+    <div class="prose" style="margin-bottom:16px">
+      <h2>五、数据库长什么样</h2>
+      <p>
+        25 张表，但它们只围着<strong>两个中心</strong>转：<code>listing</code> 是关于房子的事实，
+        所有人共享；<code>app_user</code> 是关于人的判断，每个人一份。
+        一张表挂在哪个中心上，就决定了它要不要行级安全——这是这张图唯一想说的事。
+      </p>
+    </div>
+
+    <figure>
+      <div class="canvas-wrap">
+        <svg viewBox="0 0 900 470" role="img" aria-label="数据库两个中心：listing 共享无 RLS，app_user 按人分且全部挂 RLS 策略">
+          <defs>
+            <marker id="a4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <polygon class="head" points="0,1 10,5 0,9" />
+            </marker>
+          </defs>
+
+          <!-- 左：共享 -->
+          <text class="eyebrow" x="16" y="26" style="fill:var(--ink-soft);font-size:11px;letter-spacing:0.1em">关于房子的事实 · 所有人共享 · 无 RLS</text>
+
+          <rect class="box store" x="120" y="176" width="130" height="56" rx="10" />
+          <text class="lbl" x="185" y="200" text-anchor="middle">listing</text>
+          <text class="lbl num" x="185" y="218" text-anchor="middle">29 行</text>
+
+          <rect class="box" x="16" y="52" width="150" height="42" rx="9" />
+          <text class="lbl sm" x="91" y="70" text-anchor="middle">listing_snapshot</text>
+          <text class="lbl num" x="91" y="85" text-anchor="middle">37 · 追加式</text>
+          <path class="flow" d="M120 94 L 160 172" marker-end="url(#a4)" />
+
+          <rect class="box" x="16" y="106" width="150" height="42" rx="9" />
+          <text class="lbl sm" x="91" y="124" text-anchor="middle">research_report</text>
+          <text class="lbl num" x="91" y="139" text-anchor="middle">16 · 跨人复用</text>
+          <path class="flow" d="M140 148 L 165 172" marker-end="url(#a4)" />
+
+          <rect class="box" x="16" y="264" width="150" height="42" rx="9" />
+          <text class="lbl sm" x="91" y="282" text-anchor="middle">market_baseline</text>
+          <text class="lbl num" x="91" y="297" text-anchor="middle">3 859 · 无外键</text>
+
+          <rect class="box absent" x="16" y="318" width="150" height="42" rx="9" />
+          <text class="lbl sm" x="91" y="336" text-anchor="middle">listing_embedding</text>
+          <text class="lbl num" x="91" y="351" text-anchor="middle">0 · §5.6 未实现</text>
+          <path class="flow" d="M140 318 L 168 236" marker-end="url(#a4)" />
+
+          <rect class="box absent" x="16" y="372" width="150" height="42" rx="9" />
+          <text class="lbl sm" x="91" y="390" text-anchor="middle">suburb_adjacency</text>
+          <text class="lbl num" x="91" y="405" text-anchor="middle">0 · 无外键</text>
+
+          <!-- 右：按人分 -->
+          <text class="eyebrow" x="560" y="26" style="fill:var(--ink-soft);font-size:11px;letter-spacing:0.1em">关于人的判断 · 每人一份 · 全部挂 RLS</text>
+
+          <rect class="box store" x="640" y="176" width="130" height="56" rx="10" />
+          <text class="lbl" x="705" y="200" text-anchor="middle">app_user</text>
+          <text class="lbl num" x="705" y="218" text-anchor="middle">3 人 · 删号级联</text>
+
+          <rect class="box live" x="782" y="52" width="106" height="34" rx="8" />
+          <text class="lbl sm" x="835" y="73" text-anchor="middle">user_preference 6</text>
+          <path class="flow" d="M782 76 L 742 172" marker-end="url(#a4)" />
+
+          <rect class="box live" x="782" y="94" width="106" height="34" rx="8" />
+          <text class="lbl sm" x="835" y="115" text-anchor="middle">criterion_set 2</text>
+          <path class="flow" d="M782 116 L 748 172" marker-end="url(#a4)" />
+
+          <rect class="box live" x="782" y="136" width="106" height="34" rx="8" />
+          <text class="lbl sm" x="835" y="157" text-anchor="middle">favorite 14</text>
+          <path class="flow" d="M782 156 L 756 176" marker-end="url(#a4)" />
+
+          <rect class="box live" x="782" y="238" width="106" height="34" rx="8" />
+          <text class="lbl sm" x="835" y="259" text-anchor="middle">feedback 10</text>
+          <path class="flow" d="M782 252 L 756 232" marker-end="url(#a4)" />
+
+          <rect class="box live" x="782" y="280" width="106" height="34" rx="8" />
+          <text class="lbl sm" x="835" y="301" text-anchor="middle">trace_span 425</text>
+          <path class="flow" d="M782 296 L 748 236" marker-end="url(#a4)" />
+
+          <rect class="box live" x="782" y="322" width="106" height="34" rx="8" />
+          <text class="lbl sm" x="835" y="343" text-anchor="middle">browse_event 37</text>
+          <path class="flow" d="M782 336 L 742 238" marker-end="url(#a4)" />
+
+          <rect class="box built" x="782" y="364" width="106" height="34" rx="8" />
+          <text class="lbl sm" x="835" y="385" text-anchor="middle">dismissed_theme 0</text>
+          <path class="flow" d="M782 378 L 736 238" marker-end="url(#a4)" />
+
+          <rect class="box absent" x="782" y="406" width="106" height="34" rx="8" />
+          <text class="lbl sm" x="835" y="427" text-anchor="middle">watchlist 0</text>
+
+          <!-- 中间：两个中心都挂 -->
+          <text class="eyebrow" x="330" y="26" style="fill:var(--ink-soft);font-size:11px;letter-spacing:0.1em">两个都挂 · 「这个人对这套房的判断」</text>
+
+          <rect class="box live" x="330" y="52" width="230" height="34" rx="8" />
+          <text class="lbl sm" x="445" y="73" text-anchor="middle">listing_valuation 10 —— 分数</text>
+          <path class="flow" d="M330 76 L 254 176" marker-end="url(#a4)" />
+          <path class="flow" d="M560 76 L 636 176" marker-end="url(#a4)" />
+
+          <rect class="box live" x="330" y="94" width="230" height="34" rx="8" />
+          <text class="lbl sm" x="445" y="115" text-anchor="middle">criterion_assessment 96 —— 逐条判定</text>
+
+          <rect class="box live" x="330" y="136" width="230" height="34" rx="8" />
+          <text class="lbl sm" x="445" y="157" text-anchor="middle">listing_label 10 —— 人工标注（eval 的真相）</text>
+
+          <rect class="box live" x="330" y="238" width="230" height="34" rx="8" />
+          <text class="lbl sm" x="445" y="259" text-anchor="middle">candidate_state 17 —— 终态与重试</text>
+          <path class="flow" d="M330 254 L 256 226" marker-end="url(#a4)" />
+          <path class="flow" d="M560 254 L 634 226" marker-end="url(#a4)" />
+
+          <rect class="box absent" x="330" y="280" width="230" height="34" rx="8" />
+          <text class="lbl sm" x="445" y="301" text-anchor="middle">notification_state 0 —— 通知去重</text>
+
+          <rect class="box live" x="330" y="322" width="230" height="34" rx="8" />
+          <text class="lbl sm" x="445" y="343" text-anchor="middle">work_queue —— 队列（不在 ORM 里）</text>
+
+          <!-- 系统表 -->
+          <rect class="box" x="330" y="380" width="230" height="52" rx="8" />
+          <text class="lbl sm" x="445" y="400" text-anchor="middle">eval_run 4 → eval_metric 24</text>
+          <text class="lbl sm" x="445" y="418" text-anchor="middle">系统表：跨用户，刻意不挂 RLS</text>
+        </svg>
+      </div>
+      <figcaption>
+        规则一句话：<strong>带 <code>user_id</code> 的表全部挂 RLS 策略，不带的全部不挂</strong>。
+        一条测试把这两份清单对起来，所以「新加一张表忘了挂策略」会变成一次失败的测试，
+        而不是一个没人察觉的越权读。
+      </figcaption>
+    </figure>
+
+    <div class="table-wrap" style="margin-top:20px">
+      <table>
+        <caption class="visually-hidden" style="text-align:left;padding:12px 16px;font-size:12px;color:var(--ink-soft)">
+          25 张表的归属与保护状态（今日从库里读出）
+        </caption>
+        <thead>
+          <tr>
+            <th>表</th><th>行数</th><th>属于谁</th><th>RLS</th><th>说明</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr><td class="mono">listing</td><td class="tnum">29</td><td>共享</td><td><span class="pill no">否</span></td><td>房子的事实，两个人收藏同一套只存一份</td></tr>
+          <tr><td class="mono">listing_snapshot</td><td class="tnum">37</td><td>共享</td><td><span class="pill no">否</span></td><td>追加式；文案、价格、图都在这里</td></tr>
+          <tr><td class="mono">research_report</td><td class="tnum">16</td><td>共享</td><td><span class="pill no">否</span></td><td>占单套成本约四成，跨人复用是刻意的</td></tr>
+          <tr><td class="mono">market_baseline</td><td class="tnum">3 859</td><td>共享</td><td><span class="pill no">否</span></td><td>772 suburb × 5 季度，真 VPSR 数据</td></tr>
+          <tr><td class="mono">listing_embedding</td><td class="tnum">0</td><td>共享</td><td><span class="pill no">否</span></td><td>§5.6 向量检索未实现</td></tr>
+          <tr><td class="mono">suburb_adjacency</td><td class="tnum">0</td><td>共享</td><td><span class="pill no">否</span></td><td>手工邻接表，还没整理</td></tr>
+          <tr><td class="mono">valuation_rubric</td><td class="tnum">1</td><td>共享</td><td><span class="pill no">否</span></td><td>评分标尺，版本化</td></tr>
+          <tr><td class="mono">app_user</td><td class="tnum">3</td><td>本人</td><td><span class="pill yes">是</span></td><td>锚点是 google_sub，不是 email</td></tr>
+          <tr><td class="mono">user_preference</td><td class="tnum">6</td><td>按人</td><td><span class="pill yes">是</span></td><td>追加式版本</td></tr>
+          <tr><td class="mono">criterion_set</td><td class="tnum">2</td><td>按人</td><td><span class="pill yes">是</span></td><td>顺序即优先级，权重由它推导</td></tr>
+          <tr><td class="mono">criterion_assessment</td><td class="tnum">96</td><td>按人</td><td><span class="pill yes">是</span></td><td>回测直接拿它重算，不调模型</td></tr>
+          <tr><td class="mono">listing_valuation</td><td class="tnum">10</td><td>按人</td><td><span class="pill yes">是</span></td><td>一人一房一行</td></tr>
+          <tr><td class="mono">listing_label</td><td class="tnum">10</td><td>按人</td><td><span class="pill yes">是</span></td><td>fit 10 条、成交价 4 条</td></tr>
+          <tr><td class="mono">candidate_state</td><td class="tnum">17</td><td>按人</td><td><span class="pill yes">是</span></td><td>SCORED 8 / 硬过滤 7 / 降级 2</td></tr>
+          <tr><td class="mono">feedback</td><td class="tnum">10</td><td>按人</td><td><span class="pill yes">是</span></td><td>追加式，同一套可以先跳过后喜欢</td></tr>
+          <tr><td class="mono">dismissed_theme</td><td class="tnum">0</td><td>按人</td><td><span class="pill yes">是</span></td><td>本周新增；「别再提这条」</td></tr>
+          <tr><td class="mono">favorite</td><td class="tnum">14</td><td>按人</td><td><span class="pill yes">是</span></td><td>取消收藏不删行，改状态</td></tr>
+          <tr><td class="mono">browse_event</td><td class="tnum">37</td><td>按人</td><td><span class="pill yes">是</span></td><td>扩展写入</td></tr>
+          <tr><td class="mono">watchlist</td><td class="tnum">0</td><td>按人</td><td><span class="pill yes">是</span></td><td>表和接口都有，界面没有入口</td></tr>
+          <tr><td class="mono">notification_state</td><td class="tnum">0</td><td>按人</td><td><span class="pill yes">是</span></td><td>没发过通知，判据无从积累</td></tr>
+          <tr><td class="mono">trace_span</td><td class="tnum">425</td><td>按人</td><td><span class="pill yes">是</span></td><td>成本核算与预算熔断读它</td></tr>
+          <tr><td class="mono">work_queue</td><td class="tnum">—</td><td>按人</td><td><span class="pill yes">是</span></td><td>DDL 在 queue.py，不在 ORM 里</td></tr>
+          <tr><td class="mono">eval_run / eval_metric</td><td class="tnum">4 / 24</td><td>系统</td><td><span class="pill no">否</span></td><td>跨用户聚合，刻意不挂策略</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- ═══════════════════ 还剩什么 ═══════════════════ -->
+  <section>
+    <div class="prose" style="margin-bottom:18px">
+      <h2>还剩什么</h2>
+      <p>按<strong>卡在什么上</strong>分组，不按模块——模块分组给出的是一份你已经有的清单。</p>
+    </div>
+
+    <div class="blockers">
+
+      <div class="group">
+        <header>
+          <h3>你的操作</h3>
+          <span class="cost">不花钱，今天就能做</span>
+        </header>
+
+        <div class="item">
+          <span class="what">重跑一次 <code>eval.run</code></span>
+          <span class="why">
+            指标停在 08-18 那次：<span class="tnum">spearman_fit −0.95</span>、n=4——
+            那是四个点上的噪音，而契约层自己的门槛是 10。现在标注有 10 条了，
+            而 eval 只读库里已有的分数做算术，不调模型。
+          </span>
+          <span class="unlocks">质量 agent 第一次不再拒绝解释指标</span>
+        </div>
+
+        <div class="item">
+          <span class="what">在 ADO 建 pipeline，再加 Build Validation 策略</span>
+          <span class="why">
+            实测 <code>definitions</code> 返回 <span class="tnum">count = 0</span>——
+            比 CLAUDE.md 警告的还靠前一步：YAML 在仓库里，但<strong>流水线一条都没建</strong>，
+            所以 CI 从来没跑过，连合并之后都没跑过。<code>main</code> 上现有的两条策略是
+            仓库设置和合并方式，都不是门禁。
+          </span>
+          <span class="unlocks">合并前真的有人跑 ruff / pyright / pytest / 前端构建</span>
+        </div>
+
+        <div class="item">
+          <span class="what">再存 10+ 套房源页并标注</span>
+          <span class="why">
+            precision@10 在 n ≤ 10 时完全不看排序（top-10 就是全部候选），
+            现在正好卡在 n=10 上，两边都算 0.40。
+          </span>
+          <span class="unlocks">precision@10 脱离退化，排序质量第一次可测</span>
+        </div>
+
+        <div class="item">
+          <span class="what">再写 2 条同主题的跳过理由</span>
+          <span class="why">
+            五张主题卡现在一张可点的都没有：「装修」够 3 次但被判已由 <code>condition</code> 覆盖，
+            其余四条都只说过 1–2 次。<code>building_age</code> 没有任何准则覆盖，凑够三次就会出一张真能加的卡。
+          </span>
+          <span class="unlocks">提案卡上的 Add as criterion 第一次真的可点</span>
+        </div>
+      </div>
+
+      <div class="group">
+        <header>
+          <h3>要花钱</h3>
+          <span class="cost">真外部调用</span>
+        </header>
+
+        <div class="item">
+          <span class="what">跑出第一组消融数字</span>
+          <span class="why">
+            <code>no_feedback_history</code> 本周才放开（此前它拒绝运行，因为那时与 baseline 完全相同）。
+            两臂各重评 10 套，估 <span class="tnum">$2–6</span>。代码路径已经干跑验证过：
+            两臂的 prompt 实测差 705 个字符。
+          </span>
+          <span class="unlocks">「检索式反馈上下文到底有没有用」第一次有数字</span>
+        </div>
+
+        <div class="item">
+          <span class="what">重评存量房源</span>
+          <span class="why">准则或偏好一改，10 分钟 debounce 之后存量分数就失效了。</span>
+          <span class="unlocks">看板上的分数与当前准则一致</span>
+        </div>
+      </div>
+
+      <div class="group">
+        <header>
+          <h3>外部依赖</h3>
+          <span class="cost">要先拿到凭据或建资源</span>
+        </header>
+
+        <div class="item">
+          <span class="what">摘要投递：ACS 凭据 <em>以及</em>投递代码</span>
+          <span class="why">
+            <strong>这一条不只是缺凭据。</strong>组装、去重判据、渲染都写好了，
+            但仓库里<strong>一行发信代码都没有</strong>，而且 <code>build_digest</code> 的唯一调用点是
+            预览脚本——worker 从不组装摘要。<code>notification_state</code> 的 0 行就是这件事的读数。
+          </span>
+          <span class="unlocks">§5.2 那封摘要，也是这套系统面向用户的最终产物</span>
+        </div>
+
+        <div class="item">
+          <span class="what">Redis</span>
+          <span class="why">
+            <code>REDIS_URL</code> 空：SSE 进度流关着，checkpointer 退化成进程内。
+            span 仍然写 Postgres，所以成本核算与熔断不受影响。上 AKS 前必须配。
+          </span>
+          <span class="unlocks">看板上的实时进度、崩溃后可恢复的编排</span>
+        </div>
+
+        <div class="item">
+          <span class="what">Azure OpenAI</span>
+          <span class="why">
+            §5.6 的 embedding 版检索要它（<code>listing_embedding</code> 0 行）。
+            按计划它应当排在消融数字<strong>之后</strong>——先证明这条路有用，再为它付凭据。
+          </span>
+          <span class="unlocks">比词面重合更强的历史反馈检索</span>
+        </div>
+
+        <div class="item">
+          <span class="what">Domain API key</span>
+          <span class="why">AVM 估值现在整列为空，divergence 只能靠政府中位价与挂牌时长。</span>
+          <span class="unlocks">第三个独立价格信号</span>
+        </div>
+
+        <div class="item">
+          <span class="what">ADO service connection + <code>bluebower-deploy</code> 变量组</span>
+          <span class="why">
+            部署流水线要它们才能跑，而 <code>infra/</code> 下的清单<strong>从未 apply 过</strong>。
+            要走 Workload Identity 联邦，不要退回服务主体密钥。
+          </span>
+          <span class="unlocks">第一次真正的部署</span>
+        </div>
+      </div>
+
+    </div>
+  </section>
+
+  <footer>
+    <p>
+      <strong>数字来自</strong> <code>bluebower.postgres.database.azure.com</code>，
+      2026-08-24 当天现查；schema 关系由 <code>pg_constraint</code> 读出，不是照抄模型定义。
+      迁移到 <code>0018_dismissed_theme</code>。
+    </p>
+    <p>
+      <strong>代码状态对应</strong> PR 46 合入之后的 <code>main</code>（<code>41496a1</code>）。
+      PR 47（API 的 span 记不上账）<strong>还开着</strong>——它一合，交互式调用就开始计入日额度。
+    </p>
+    <p>
+      <strong>「跑过真实数据」在这份报告里的意思是</strong>：在这个库的真房源、真 span 上实际执行过。
+      单元测试通过<strong>不算</strong>。按这个口径，主编排链跑过，
+      主题归纳与提案跑过（真反馈、真模型调用），
+      历史反馈检索只干跑验证过 prompt 拼装，消融两臂一次都没跑。
+    </p>
+  </footer>
+
+</div>
