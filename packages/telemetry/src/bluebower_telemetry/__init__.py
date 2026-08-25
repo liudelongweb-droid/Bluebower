@@ -29,7 +29,7 @@ from .cost import (
     waste_signals,
 )
 from .pricing import ROUTES, ModelRoute, UnitPrice, compute_cost_usd, unit_price
-from .processor import PostgresRedisSpanProcessor
+from .processor import PostgresRedisSpanProcessor, ResetConnection, ScopeConnection
 from .setup import init_tracing, traced, tracer
 from .spans import candidate_span, node_span, tool_span
 
@@ -43,6 +43,8 @@ __all__ = [
     "NodeCost",
     "OutputRejectedError",
     "PostgresRedisSpanProcessor",
+    "ResetConnection",
+    "ScopeConnection",
     "StructuredOutputError",
     "UnitPrice",
     "aggregate_spans",

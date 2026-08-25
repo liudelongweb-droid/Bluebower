@@ -20,10 +20,18 @@ from bluebower_memory import (
     reset_scope,
     scope_to_user,
 )
-from bluebower_telemetry import InstrumentedAnthropic
+from bluebower_telemetry import (
+    InstrumentedAnthropic,
+    PostgresRedisSpanProcessor,
+    bind_user,
+    init_tracing,
+)
 from fastapi import Depends, FastAPI, Request
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from redis.asyncio import Redis
+
+# auth 不 import deps（它只从 `request.app.state` 取配置），所以这个方向没有环。
+from .auth import CurrentUser
 
 log = logging.getLogger("bluebower.api")
 
@@ -97,6 +105,18 @@ class AppState:
     repo: Repo
     queue: Queue
     settings: ApiSettings
+    spans: PostgresRedisSpanProcessor
+    """把这个进程的 span 写进 `trace_span`。
+
+    ⚠️ **在此之前 API 根本没初始化过 tracing**，于是它发出的每一次模型调用都落在
+    OTel 的 no-op tracer 上：`InstrumentedAnthropic` 照常算了成本、设了 attribute，
+    然后那条 span 消失。实测 423 行 `trace_span` 里 `llm.criterion_proposal` 一条
+    都没有 —— 而那个端点已经上线很久了。
+
+    后果不只是「报表少一块」：§3.6 的预算熔断和按人日额度读的都是这张表，
+    交互式调用于是完全不受任何额度约束。
+    """
+
     anthropic: InstrumentedAnthropic | None
     """None = 没配 ANTHROPIC_API_KEY。
 
@@ -138,17 +158,33 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
         else None
     )
 
+    # ⚠️ `scope` / `reset` 不能省。API 以 `bluebower_app` 登录（迁移 0016），而
+    # `trace_span` 挂着 RLS 策略 —— 裸连接写属于某个人的 span 会吃
+    # `InsufficientPrivilegeError`。worker 与脚本是 owner，不需要传。
+    spans = await init_tracing(
+        pool,
+        redis,
+        service_name="bluebower-api",
+        scope=scope_to_user,
+        reset=reset_scope,
+    )
+
     app.state.bb = AppState(
         pool=pool,
         redis=redis,
         repo=Repo(pool),
         queue=queue,
         settings=settings,
+        spans=spans,
         anthropic=anthropic,
     )
     try:
         yield
     finally:
+        # 顺序不能反：先排空队列再停 drain 任务，否则关服务时在途的 span 直接丢 ——
+        # 而最后那几条往往正是刚花过钱的那几条（见 `traced` 的 docstring）。
+        await spans.flush()
+        spans.shutdown()
         if redis is not None:
             await redis.aclose()
         await pool.close()
@@ -200,8 +236,26 @@ def get_redis(state: Annotated[AppState, Depends(_state)]) -> Redis | None:
     return state.redis
 
 
-def get_anthropic(state: Annotated[AppState, Depends(_state)]) -> InstrumentedAnthropic | None:
-    return state.anthropic
+async def get_anthropic(
+    state: Annotated[AppState, Depends(_state)], user: CurrentUser
+) -> AsyncGenerator[InstrumentedAnthropic | None]:
+    """模型客户端，**并且把这次调用的花费绑到人身上**。
+
+    ## 为什么绑定发生在这里，而不是各个端点里
+
+    `bind_user` 设的 contextvar 是 span 归属的唯一来源（`ambient_user`），而没有
+    归属的 span 在 API 里**根本写不进去**（`trace_span` 的 RLS 策略）。也就是说
+    「忘了绑」的后果不是漏记一条，是那次调用彻底不留痕迹 —— 花了钱，账上没有。
+
+    把它挂在客户端这个依赖上，这件事就不需要记得了：**拿不到客户端就发不出调用，
+    而拿客户端的路径上一定绑好了人**。写在每个端点里则是另一类要求 —— 漏掉一处
+    不报错，只是那个端点从此免费。
+
+    异步生成器而不是普通 `def`：FastAPI 把同步依赖丢进线程池，contextvar 设在那边
+    的线程里，端点所在的协程读不到 —— 症状与压根没绑一模一样。
+    """
+    with bind_user(user.id):
+        yield state.anthropic
 
 
 RepoDep = Annotated[Repo, Depends(get_repo)]

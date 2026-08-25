@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
@@ -29,6 +30,12 @@ if TYPE_CHECKING:
     from redis.asyncio import Redis
 
 log = logging.getLogger(__name__)
+
+ScopeConnection = Callable[[Any, str], Awaitable[None]]
+"""把一条连接限制到某个用户 —— `bluebower_memory.scope_to_user` 的形状。"""
+
+ResetConnection = Callable[[Any], Awaitable[None]]
+"""还原上面那一步 —— `bluebower_memory.reset_scope` 的形状。"""
 
 _INSERT = """
 INSERT INTO trace_span (
@@ -87,15 +94,37 @@ class PostgresRedisSpanProcessor(SpanProcessor):
         *,
         channel: str = "bluebower:progress",
         queue_size: int = 2048,
+        scope: ScopeConnection | None = None,
+        reset: ResetConnection | None = None,
     ) -> None:
         """`redis=None` = 开发期无 Redis：只写 Postgres，跳过进度流 publish。
 
         不这么做的话每条 span 都会刷一个 `ConnectionRefusedError` 堆栈 ——
         而 span 写入本身是成功的（publish 在 INSERT 之后），于是噪音会淹没真实错误。
+
+        ## `scope` / `reset`：给**没有 owner 凭据的进程**用
+
+        默认 `None` = 裸 acquire，也就是至今为止的行为。worker、脚本、eval 都以
+        owner 身份连库，RLS 对 owner 不生效，带 user_id 的 span 照样写得进去。
+
+        API 不一样：迁移 0016 之后它以 `bluebower_app` 登录，而 `trace_span` 挂着
+        策略。实测四种写法只有一种能过：
+
+            裸 acquire + user_id=None        InsufficientPrivilegeError
+            裸 acquire + user_id=<某人>       InsufficientPrivilegeError
+            scope_to_user + user_id=<某人>    ✅
+            scope_to_user + user_id=None     InsufficientPrivilegeError
+
+        所以属于某个人的 span 要在**那个人的作用域里**写。两个回调由调用方注入
+        （API 传 `bluebower_memory` 的 `scope_to_user` / `reset_scope`），而不是让
+        telemetry 去 import memory —— 角色名与 `app.user_id` 这套知识属于数据库层，
+        它只有一份，就在那里。
         """
         self._pool = pool
         self._redis = redis
         self._channel = channel
+        self._scope = scope
+        self._reset = reset
         self._queue: asyncio.Queue[
             tuple[ReadableSpan, tuple[str | None, str | None], str | None]
         ] = asyncio.Queue(maxsize=queue_size)
@@ -142,6 +171,32 @@ class PostgresRedisSpanProcessor(SpanProcessor):
     async def flush(self) -> None:
         """等队列排空。预算熔断读 run_cost 之前必须调用。"""
         await self._queue.join()
+
+    async def write_span(self, row: tuple[Any, ...], *, owner: str | None) -> None:
+        """写一条 span。**属于某个人的那些，在那个人的作用域里写。**
+
+        公开（没有前导下划线）是因为它保证的那个顺序 —— scope → insert → reset ——
+        本身是一条契约，值得单独钉住：不还原作用域的话，那条连接会带着别人的
+        `app.user_id` 回到池子里去服务下一个请求。
+
+        `scope` 没注入（worker / 脚本 / eval，都是 owner 身份）时退化成裸 acquire ——
+        与这个类此前的行为逐字相同。理由见 `__init__` 里那段。
+
+        归属为空的 span（系统路径：迁移、队列、跨用户统计）永远走裸 acquire：
+        它们不属于任何人，`app.user_id` 无从设起。⚠️ 在 API 里这意味着**没有绑定
+        用户的模型调用写不进去** —— 那是刻意的，见 `get_anthropic`：拿不到客户端
+        就发不出调用，于是「花了钱但没记账」这个状态不存在。
+        """
+        async with self._pool.acquire() as conn:
+            if owner is None or self._scope is None:
+                await conn.execute(_INSERT, *row)
+                return
+            await self._scope(conn, owner)
+            try:
+                await conn.execute(_INSERT, *row)
+            finally:
+                if self._reset is not None:
+                    await self._reset(conn)
 
     # ------------------------------------------------------------ 内部
     async def _drain(self) -> None:
@@ -199,8 +254,7 @@ class PostgresRedisSpanProcessor(SpanProcessor):
             attrs.get("bluebower.user_id") or user_id,
         )
 
-        async with self._pool.acquire() as conn:
-            await conn.execute(_INSERT, *row)
+        await self.write_span(row, owner=row[-1])
 
         # publish 只给「运行进度流」用（§9 的一行状态流），不是完整轨迹树 ——
         # 轨迹树由 Langfuse 承担（§6.4 双 sink）。所以这里只发轻量摘要。

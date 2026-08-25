@@ -21,7 +21,7 @@ from opentelemetry import trace
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import TracerProvider
 
-from .processor import PostgresRedisSpanProcessor
+from .processor import PostgresRedisSpanProcessor, ResetConnection, ScopeConnection
 
 if TYPE_CHECKING:
     import asyncpg
@@ -38,6 +38,8 @@ async def init_tracing(
     *,
     service_name: str = "bluebower",
     otlp_endpoint: str | None = None,
+    scope: ScopeConnection | None = None,
+    reset: ResetConnection | None = None,
 ) -> PostgresRedisSpanProcessor:
     """返回主 processor —— 调用方需要它的 `flush()`（预算熔断前必调）。
 
@@ -46,6 +48,9 @@ async def init_tracing(
 
     `otlp_endpoint` 非空时注册第二个 sink（开发期 Phoenix / 生产 Langfuse）。
     双 sink 是同一份 span 数据两个出口，不需要 ETL。
+
+    `scope` / `reset` 只有 API 需要传 —— 它是唯一一个不持 owner 凭据的进程，
+    属于某个人的 span 得在那个人的作用域里写。见 `PostgresRedisSpanProcessor`。
     """
     provider = TracerProvider(
         resource=Resource.create(
@@ -56,7 +61,7 @@ async def init_tracing(
         )
     )
 
-    primary = PostgresRedisSpanProcessor(pool, redis)
+    primary = PostgresRedisSpanProcessor(pool, redis, scope=scope, reset=reset)
     provider.add_span_processor(primary)
 
     if otlp_endpoint:
