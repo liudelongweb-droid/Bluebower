@@ -31,6 +31,7 @@ from bluebower_curator import build_research_tools
 from bluebower_memory import (
     APP_ROLE,
     DB_PUBSUB,
+    LOCK_CLASS_USER,
     PostgresQueue,
     Queue,
     Repo,
@@ -295,9 +296,8 @@ async def _sleep_unless_stopped(stop: asyncio.Event, seconds: float) -> None:
         await asyncio.wait_for(stop.wait(), timeout=seconds)
 
 
-_LOCK_CLASS = 0x424C
-"""advisory lock 的命名空间（'BL'）。两参数形式，第二个参数是 user_id 的 hash ——
-换成单参数形式就会和数据库里任何别的 advisory lock 抢同一个键空间。"""
+# 命名空间常量住在 `bluebower_memory.db`，和调研那把锁并排 —— 两者**不能相等**，
+# 而「不能相等」这件事需要一个能看见的地方。见那里的 docstring。
 
 
 @asynccontextmanager
@@ -315,7 +315,7 @@ async def _user_lock(pool: asyncpg.Pool, user_id: str) -> AsyncGenerator[bool]:
     async with pool.acquire() as conn:
         acquired = bool(
             await conn.fetchval(
-                "SELECT pg_try_advisory_lock($1, hashtext($2))", _LOCK_CLASS, user_id
+                "SELECT pg_try_advisory_lock($1, hashtext($2))", LOCK_CLASS_USER, user_id
             )
         )
         try:
@@ -323,7 +323,7 @@ async def _user_lock(pool: asyncpg.Pool, user_id: str) -> AsyncGenerator[bool]:
         finally:
             if acquired:
                 await conn.fetchval(
-                    "SELECT pg_advisory_unlock($1, hashtext($2))", _LOCK_CLASS, user_id
+                    "SELECT pg_advisory_unlock($1, hashtext($2))", LOCK_CLASS_USER, user_id
                 )
 
 

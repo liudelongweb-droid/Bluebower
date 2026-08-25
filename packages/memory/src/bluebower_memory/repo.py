@@ -28,7 +28,7 @@ from bluebower_contracts import (
     ValuationRubric,
 )
 
-from .db import reset_scope, scope_to_user
+from .db import LOCK_CLASS_RESEARCH, reset_scope, scope_to_user
 
 if TYPE_CHECKING:
     import asyncpg
@@ -770,8 +770,80 @@ class Repo:
         return [(r["id"], dict(r)) for r in rows]
 
     # ══════════════════════════════════════════════ 复用（§5.1.4）
+    async def research_for_snapshot(self, listing_snapshot_id: int) -> ResearchReport | None:
+        """**这一版文案**有没有调研过。防重的第一层。
+
+        ## 为什么按快照查，而不是按房源
+
+        调研的语义是「关于这套房子**这一版文案**的客观事实」。快照没变，事实就没变 ——
+        `latest_research` 的说法（改预算不会改变「这套房临主干道」这个事实）正是这个
+        意思，只是它按 listing 查，会把**上一版文案**的调研也认成可用。
+
+        按快照查则两件事同时成立：同一版文案不重复调研，换了文案一定重新调研。
+
+        ## 它挡掉的是顺序重复，不是并发竞态
+
+        `ReusePlan.reuse_research` 只在 `baseline_stale` 那一条分支为真；
+        never_scored / listing_stale / ttl_expired / forced 全都会重新调研 ——
+        哪怕这个快照昨天刚调研过。实测库里 16 份报告只覆盖 9 个快照，
+        7 份是重复的，相隔从 27 分钟到 3 天。**那不是竞态，是复用条件太窄。**
+
+        并发那一半由 `research_lock` 挡（第二层）。
+        """
+        async with self._acquire() as conn:
+            row = await conn.fetchrow(
+                "SELECT payload FROM research_report WHERE listing_snapshot_id = $1 "
+                "ORDER BY created_at DESC LIMIT 1",
+                listing_snapshot_id,
+            )
+        return ResearchReport.model_validate(row["payload"]) if row else None
+
+    @asynccontextmanager
+    async def research_lock(self, listing_id: str) -> AsyncGenerator[bool]:
+        """「这套房源现在有没有人在调研」。防重的第二层。
+
+        产出 `True` = 拿到了，可以跑；`False` = 别人正在跑，**这条连接已经还回池子**，
+        调用方该去等结果而不是硬跑（策略在 `graph.py` 的 `_research` 里）。
+
+        ## 为什么是 try 而不是阻塞等
+
+        `pg_advisory_lock` 是**会话级**的：一旦拿到，那条连接就必须一直握在手里直到
+        解锁 —— 还回池子并不会释放锁，只会让一条带着锁的连接去服务下一个请求。
+        所以只有**赢的那一个**长期占一条连接（调研实测 23s，最坏 180s），
+        输的那些立刻把连接还回去，靠轮询查报告来结束等待。
+
+        反过来写（阻塞 `pg_advisory_lock`）的话，八个等待者会同时占住八条连接，
+        而池子只有 10 条 —— 图里其它查询会拿不到连接，表现为整个 worker 卡死。
+
+        ## 崩溃怎么办
+
+        advisory lock 随连接断开自动释放，不留僵尸锁 —— 与 `_user_lock` 同一个理由。
+        """
+        async with self._pool.acquire() as conn:
+            acquired = bool(
+                await conn.fetchval(
+                    "SELECT pg_try_advisory_lock($1, hashtext($2))",
+                    LOCK_CLASS_RESEARCH,
+                    listing_id,
+                )
+            )
+            try:
+                yield acquired
+            finally:
+                if acquired:
+                    await conn.fetchval(
+                        "SELECT pg_advisory_unlock($1, hashtext($2))",
+                        LOCK_CLASS_RESEARCH,
+                        listing_id,
+                    )
+
     async def latest_research(self, listing_id: str) -> ResearchReport | None:
-        """存量重评复用已有调研 —— 改预算不会改变「这套房临主干道」这个事实。"""
+        """存量重评复用已有调研 —— 改预算不会改变「这套房临主干道」这个事实。
+
+        ⚠️ **按 listing 查，会把上一版文案的调研也算进来。** 这是 `ReusePlan`
+        判定可复用时的语义（`baseline_stale`：房源事实未变）。跑之前的幂等检查
+        要用 `research_for_snapshot`，两者不能互换。
+        """
         async with self._acquire() as conn:
             row = await conn.fetchrow(
                 "SELECT payload FROM research_report WHERE listing_id = $1 "

@@ -22,8 +22,11 @@ trace 的可读性靠在 candidate span 上打 `reuse.reason` 属性解决 —�
 
 from __future__ import annotations
 
+import asyncio
 import functools
-from typing import TYPE_CHECKING, Any, Literal
+import logging
+import time
+from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 from bluebower_contracts import (
     Ablation,
@@ -47,6 +50,19 @@ from bluebower_curator import (
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
+
+log = logging.getLogger(__name__)
+
+RESEARCH_WAIT_S = 240.0
+"""等别人跑完调研最多等这么久。
+
+调研自己的墙钟上限是 180s（`research.WALL_CLOCK_TIMEOUT_S`），留 60s 余量给
+落库与调度抖动。**超了就自己跑** —— 见 `_research` 里那段。
+"""
+
+RESEARCH_POLL_S = 3.0
+"""轮询间隔。调研实测平均 23s，3 秒一次意味着最多多等 3 秒，
+而八个等待者的轮询加起来也只是每秒几次单行查询。"""
 
 if TYPE_CHECKING:
     from bluebower_memory import Repo
@@ -114,6 +130,77 @@ def route_after_constraints(state: CandidateState) -> Literal["valuation", "pers
 
 
 # ══════════════════════════════════════════════════════════ 装配
+class _CandidateNode(Protocol):
+    """LangGraph 节点的形状。**形参必须叫 `state`** —— `add_node` 接的是
+    `(state: S) -> Any` 这个协议，而 `Callable[[S], ...]` 的参数是位置-only 的，
+    名字对不上就不满足。写成 Protocol 而不是 Callable 别名，就是为了带上这个名字。
+    """
+
+    async def __call__(self, state: CandidateState) -> CandidateState: ...
+
+
+def make_research_node(
+    *,
+    repo: Repo,
+    client: InstrumentedAnthropic,
+    tools: list[Any],
+    fixed_depth: bool,
+    listing_snapshot_id: int,
+) -> _CandidateNode:
+    """调研节点，**外面裹了一层防重**。
+
+    做成工厂而不是 `build_graph` 里的闭包，是为了留一个能单独测的接缝 ——
+    这一层的三条分支（幂等命中 / 抢到锁 / 等别人）都是花钱与不花钱的分水岭，
+    而从编译好的图里把节点掏出来测要依赖 LangGraph 的内部属性名。
+
+    ## 为什么需要这一层
+
+    实测教训：库里 16 份报告只覆盖 9 个快照，7 份是重复的（相隔 27 分钟到 3 天）。
+    重复不是并发造成的 —— `ReusePlan.reuse_research` 只在季度基线变化那一条分支
+    为真，其余四种失效原因都会重新调研，哪怕这个快照昨天刚查过。按 $0.073/次算，
+    $1.31 的调研花费里约 $0.51 是重复付的。
+
+    两层，各挡一半：
+
+        幂等   跑之前查这个 **snapshot** 有没有报告 —— 挡顺序重复（今天就在漏）
+        单飞   拿不到锁说明有人正在跑 —— 挡并发竞态（多副本 + 多用户之后才会出现）
+
+    ⚠️ **等待失败时照跑不误。** 等不到的原因可能是对方卡住或崩了，而一个候选拿不到
+    调研就只能降级评分 —— 宁可偶尔多花 $0.073，也不要让一次锁等待把分数质量拉下来。
+    """
+
+    async def _research(state: CandidateState) -> CandidateState:
+        existing = await repo.research_for_snapshot(listing_snapshot_id)
+        if existing is not None:
+            log.info("research reused for snapshot=%s (idempotent)", listing_snapshot_id)
+            return {"research": existing}  # type: ignore[return-value]
+
+        listing_id = state["listing_id"]
+        async with repo.research_lock(listing_id) as acquired:
+            if acquired:
+                return await research_node(
+                    state, client=client, tools=tools, fixed_depth=fixed_depth
+                )
+
+        log.info("research in flight elsewhere for %s, waiting", listing_id)
+        deadline = time.monotonic() + RESEARCH_WAIT_S
+        while time.monotonic() < deadline:
+            await asyncio.sleep(RESEARCH_POLL_S)
+            done = await repo.research_for_snapshot(listing_snapshot_id)
+            if done is not None:
+                log.info("research picked up from the other worker for %s", listing_id)
+                return {"research": done}  # type: ignore[return-value]
+
+        log.warning(
+            "waited %.0fs for research on %s and it never landed — researching anyway",
+            RESEARCH_WAIT_S,
+            listing_id,
+        )
+        return await research_node(state, client=client, tools=tools, fixed_depth=fixed_depth)
+
+    return _research
+
+
 def build_graph(
     *,
     client: InstrumentedAnthropic,
@@ -154,10 +241,15 @@ def build_graph(
     g.add_node("divergence", divergence_node)
     g.add_node("triage", functools.partial(triage_node, client=client, preference=preference))
     ablation = ablation or Ablation()
+
     g.add_node(
         "research",
-        functools.partial(
-            research_node, client=client, tools=tools, fixed_depth=ablation.fixed_depth
+        make_research_node(
+            repo=repo,
+            client=client,
+            tools=tools,
+            fixed_depth=ablation.fixed_depth,
+            listing_snapshot_id=listing_snapshot_id,
         ),
     )
     g.add_node(

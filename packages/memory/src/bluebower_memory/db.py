@@ -122,6 +122,25 @@ async def create_pool(dsn: str, *, min_size: int = 2, max_size: int = 10) -> asy
     )
 
 
+LOCK_CLASS_USER = 0x424C
+"""advisory lock 的命名空间之一（'BL'）——「同一个用户同时只有一个 worker」。
+
+两参数形式的第一个参数就是它。**换成单参数形式会和数据库里任何别的 advisory
+lock 抢同一个键空间**，所以两个用途各占一个 class。
+"""
+
+LOCK_CLASS_RESEARCH = 0x424D
+"""advisory lock 的命名空间之二（'BM'）——「同一套房源同时只有一次调研在跑」。
+
+⚠️ **必须与 `LOCK_CLASS_USER` 不同。** 两者的第二个参数分别是
+`hashtext(user_id)` 与 `hashtext(listing_id)`，落在同一个 class 里就会有
+一个用户和一套房源哈希相同、于是互相阻塞的可能 —— 而那种阻塞看起来像是
+「worker 卡住了」，没有任何线索指向哈希碰撞。
+
+两个常量并排放在这里，就是为了让「它们不能相等」这件事有一个能看见的地方。
+"""
+
+
 APP_ROLE = "bluebower_app"
 """运行时角色（迁移 0015）。**RLS 不作用于表的 owner**，而应用连库用的就是建表的
 那个账号 —— 不切到这个角色，策略一行都不生效。"""
