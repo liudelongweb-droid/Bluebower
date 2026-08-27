@@ -1,0 +1,418 @@
+<title>Context 是怎么装出来的</title>
+<style>
+  :root {
+    --ink:#1d1d1f; --ink-soft:#6e6e73; --canvas:#fbfbfd; --surface:#ffffff;
+    --hairline:#d2d2d7; --accent:#0071e3; --live:#0f7b62; --built:#9a6410;
+    --live-wash:rgba(15,123,98,.09); --built-wash:rgba(154,100,16,.09);
+    --accent-wash:rgba(0,113,227,.08); --radius-card:18px;
+    --ease-fluid:cubic-bezier(.32,.72,0,1);
+    --sans:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",Roboto,Helvetica,Arial,sans-serif;
+    --mono:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,monospace;
+  }
+  @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+    --ink:#f5f5f7; --ink-soft:#98989d; --canvas:#161617; --surface:#1d1d1f;
+    --hairline:#38383a; --accent:#2997ff; --live:#3ecf9a; --built:#e0a33a;
+    --live-wash:rgba(62,207,154,.12); --built-wash:rgba(224,163,58,.12);
+    --accent-wash:rgba(41,151,255,.12);}}
+  :root[data-theme="dark"]{
+    --ink:#f5f5f7; --ink-soft:#98989d; --canvas:#161617; --surface:#1d1d1f;
+    --hairline:#38383a; --accent:#2997ff; --live:#3ecf9a; --built:#e0a33a;
+    --live-wash:rgba(62,207,154,.12); --built-wash:rgba(224,163,58,.12);
+    --accent-wash:rgba(41,151,255,.12);}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--canvas);color:var(--ink);font-family:var(--sans);
+       font-size:16px;line-height:1.7;-webkit-font-smoothing:antialiased}
+  .page{max-width:1000px;margin:0 auto;padding:72px 28px 96px;display:flex;flex-direction:column;gap:60px}
+  .prose{max-width:68ch}
+  h1{font-size:clamp(30px,5vw,42px);line-height:1.15;letter-spacing:-.02em;font-weight:600;margin:0;text-wrap:balance}
+  h2{font-size:23px;letter-spacing:-.015em;font-weight:600;margin:0 0 6px;text-wrap:balance}
+  h3{font-size:16px;font-weight:600;margin:0 0 4px}
+  p{margin:0 0 14px}p:last-child{margin-bottom:0}
+  .lede{font-size:18px;color:var(--ink-soft)}
+  .eyebrow{font-size:11px;text-transform:uppercase;letter-spacing:.1em;color:var(--ink-soft);font-weight:500}
+  code{font-family:var(--mono);font-size:.88em;background:color-mix(in srgb,var(--ink) 6%,transparent);padding:1px 5px;border-radius:5px}
+  strong{font-weight:600}
+  .tnum{font-variant-numeric:tabular-nums}
+  .evidence{border-left:3px solid var(--accent);background:var(--accent-wash);padding:12px 18px;
+            border-radius:0 12px 12px 0;font-size:14.5px;max-width:68ch}
+  .evidence .eyebrow{display:block;margin-bottom:4px}
+  figure{margin:0}
+  .canvas-wrap{overflow-x:auto;border:1px solid var(--hairline);border-radius:var(--radius-card);
+               background:var(--surface);padding:20px 22px}
+  .canvas-wrap svg{display:block;min-width:760px;max-width:100%;height:auto;color:var(--ink)}
+  figcaption{font-size:13px;color:var(--ink-soft);margin-top:10px;max-width:68ch}
+  .box{fill:var(--surface);stroke:var(--hairline);stroke-width:1.2}
+  .box.live{fill:var(--live-wash);stroke:var(--live)}
+  .box.built{fill:var(--built-wash);stroke:var(--built)}
+  .box.store{fill:var(--accent-wash);stroke:var(--accent)}
+  .box.absent{fill:none;stroke:var(--ink-soft);stroke-dasharray:5 4;opacity:.75}
+  .lbl{fill:var(--ink);font-size:12.5px;font-family:var(--sans)}
+  .lbl.sm{font-size:11px;fill:var(--ink-soft)}
+  .lbl.num{font-size:11px;fill:var(--ink-soft);font-variant-numeric:tabular-nums;font-family:var(--mono)}
+  .flow{stroke:var(--ink);stroke-width:1.4;fill:none;opacity:.72}
+  .flow.weak{stroke:var(--ink-soft);stroke-dasharray:5 4;opacity:.8}
+  .flow.hot{stroke:var(--accent);stroke-width:1.8;opacity:1}
+  .cut{stroke:var(--accent);stroke-width:2;stroke-dasharray:6 3}
+  .edge-lbl{fill:var(--ink-soft);font-size:10.5px;font-family:var(--sans)}
+  .head{fill:var(--ink);opacity:.72}
+  .head.hot{fill:var(--accent);opacity:1}
+  .table-wrap{overflow-x:auto;border:1px solid var(--hairline);border-radius:var(--radius-card);background:var(--surface)}
+  table{border-collapse:collapse;width:100%;font-size:13.5px;min-width:600px}
+  th,td{text-align:left;padding:10px 16px;border-bottom:1px solid var(--hairline);vertical-align:top}
+  th{font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--ink-soft);font-weight:500;white-space:nowrap}
+  tbody tr:last-child td{border-bottom:none}
+  td.tnum{font-variant-numeric:tabular-nums;white-space:nowrap}
+  .say{border:1px solid var(--hairline);border-radius:var(--radius-card);background:var(--surface);padding:18px 22px}
+  .say + .say{margin-top:12px}
+  .say .q{font-size:13px;color:var(--ink-soft);margin-bottom:8px}
+  .say .a{font-size:15px}
+  footer{border-top:1px solid var(--hairline);padding-top:24px;font-size:13px;color:var(--ink-soft);max-width:68ch}
+</style>
+
+<div class="page">
+
+  <header class="prose">
+    <div class="eyebrow">面试材料 · 2026-08-25</div>
+    <h1>Context 是怎么装出来的</h1>
+    <p class="lede" style="margin-top:14px">
+      一次 valuation 调用的上下文由四段拼成，而<strong>拼的顺序不是按内容分类，是按变化频率</strong>。
+      这份文档解释那个顺序、两个缓存断点、以及 agent 之间那道压缩边界。
+    </p>
+  </header>
+
+  <div class="evidence">
+    <span class="eyebrow">一句话版本</span>
+    <strong>缓存的失效边界，应当与业务的重算边界重合。</strong>
+    准则改了 → 缓存失效，而所有房源本来就要重评；suburb 换了 → 只有市场基线那一块该失效，
+    而不该连用户画像一起丢掉。这不是巧合，是同一个语义。
+  </div>
+
+  <!-- ═══ 图 1：四层 ═══ -->
+  <section>
+    <div class="prose" style="margin-bottom:16px">
+      <h2>一、四段，按变化频率排</h2>
+      <p>
+        排序的规则很单纯：<strong>越少变的越靠前</strong>。因为前缀缓存按「最长匹配的前缀」查找，
+        把易变的东西放前面，等于让后面所有稳定内容跟着它一起失效。
+      </p>
+    </div>
+
+    <figure>
+      <div class="canvas-wrap">
+        <svg viewBox="0 0 940 470" role="img" aria-label="valuation 调用的上下文分四段，按变化频率排序，两个缓存断点分别切在跟着人变和跟着 suburb 变的边界上">
+          <defs>
+            <marker id="x1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <polygon class="head" points="0,1 10,5 0,9"/></marker>
+            <marker id="x1h" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <polygon class="head hot" points="0,1 10,5 0,9"/></marker>
+          </defs>
+
+          <text class="lbl sm" x="16" y="20" style="letter-spacing:.08em">越往下越易变 · 一次请求从上往下拼</text>
+
+          <!-- tools -->
+          <rect class="box store" x="16" y="32" width="600" height="40" rx="9"/>
+          <text class="lbl" x="32" y="50">tools</text>
+          <text class="lbl sm" x="90" y="50">6 个调研工具的定义</text>
+          <text class="lbl num" x="32" y="65">渲染顺序 tools → system → messages，所以它在最前面</text>
+          <text class="lbl num" x="632" y="56" style="fill:var(--live)">几乎不变</text>
+
+          <!-- 1 -->
+          <rect class="box live" x="16" y="80" width="600" height="52" rx="9"/>
+          <text class="lbl" x="32" y="100">[1] 用户画像</text>
+          <text class="lbl sm" x="140" y="100">预算 · 卧室 · 目标 suburb · 权重 · 负向约束</text>
+          <text class="lbl num" x="32" y="118">preference v{n} —— 你改偏好时才变</text>
+          <text class="lbl num" x="632" y="104" style="fill:var(--live)">跟着「人」变</text>
+
+          <!-- 2 -->
+          <rect class="box live" x="16" y="140" width="600" height="52" rx="9"/>
+          <text class="lbl" x="32" y="160">[2] 评分 rubric</text>
+          <text class="lbl sm" x="140" y="160">prompt + 分数锚点（10 / 8 / 6 / 4 / 2 各是什么）</text>
+          <text class="lbl num" x="32" y="178">version_hash —— 改了它，eval 曲线上要能归因</text>
+          <text class="lbl num" x="632" y="164" style="fill:var(--live)">跟着「人」变</text>
+
+          <!-- 3 -->
+          <rect class="box live" x="16" y="200" width="600" height="60" rx="9"/>
+          <text class="lbl" x="32" y="220">[3] 准则集</text>
+          <text class="lbl sm" x="140" y="220">每条准则的定义 + 权重 + 谁来判</text>
+          <text class="lbl num" x="32" y="238">criteria v{n} —— 改一条准则，整批缓存失效</text>
+          <text class="lbl num" x="32" y="254" style="fill:var(--accent)">而那正是该发生的：准则变了，所有房源本来就要重评</text>
+          <text class="lbl num" x="632" y="230" style="fill:var(--live)">跟着「人」变</text>
+
+          <!-- 断点一 -->
+          <line class="cut" x1="16" y1="268" x2="700" y2="268"/>
+          <text class="edge-lbl" x="16" y="282" style="fill:var(--accent);font-weight:600">断点一 · 跟着人走的那一段到此为止</text>
+          <text class="edge-lbl" x="290" y="282" style="fill:var(--accent)">一批候选里逐字相同 —— suburb 换了它也不该丢</text>
+
+          <!-- 4 -->
+          <rect class="box built" x="16" y="292" width="600" height="52" rx="9"/>
+          <text class="lbl" x="32" y="312">[4] suburb 市场基线</text>
+          <text class="lbl sm" x="170" y="312">政府中位价 · 四季度趋势 · AVM</text>
+          <text class="lbl num" x="32" y="330">一批候选里会变好几次 —— 实测十套横跨六个 suburb</text>
+          <text class="lbl num" x="632" y="316" style="fill:var(--built)">跟着「房子在哪」变</text>
+
+          <!-- 断点二 -->
+          <line class="cut" x1="16" y1="352" x2="700" y2="352"/>
+          <text class="edge-lbl" x="16" y="366" style="fill:var(--accent);font-weight:600">断点二 · 同 suburb 的下一套房命中它</text>
+          <text class="edge-lbl" x="290" y="366" style="fill:var(--accent)">它把 tools + 全部 system 块一起缓存</text>
+
+          <!-- 易变部分 -->
+          <rect class="box" x="16" y="376" width="600" height="76" rx="9" style="stroke-dasharray:4 4"/>
+          <text class="lbl" x="32" y="396">每套房（user 消息，不缓存）</text>
+          <text class="lbl num" x="32" y="414">房源事实 · divergence 量化矛盾 · 调研结论 · 准则判定 + evidence</text>
+          <text class="lbl num" x="32" y="430">历史反馈回声（带相似度）· 中介文案原文</text>
+          <text class="lbl num" x="32" y="446" style="fill:var(--built)">每套都不同 —— 它本来就该在断点之后</text>
+          <text class="lbl num" x="632" y="410" style="fill:var(--built)">跟着「哪套房」变</text>
+
+          <!-- 右侧：TTL -->
+          <rect class="box" x="716" y="80" width="208" height="120" rx="10"/>
+          <text class="lbl sm" x="732" y="102">两个 TTL 档</text>
+          <text class="lbl num" x="732" y="124">1h · valuation 前缀</text>
+          <text class="lbl num" x="732" y="140">写 2× · 20 个候选共享</text>
+          <text class="lbl num" x="732" y="164">5m · 工具循环内滚动</text>
+          <text class="lbl num" x="732" y="180">写 1.25× · 两轮即回本</text>
+
+          <rect class="box" x="716" y="212" width="208" height="132" rx="10"/>
+          <text class="lbl sm" x="732" y="234">最小可缓存长度</text>
+          <text class="lbl num" x="732" y="256">Opus 5 ····· 512</text>
+          <text class="lbl num" x="732" y="272">Sonnet 5 ··· 1024</text>
+          <text class="lbl num" x="732" y="288">Haiku 4.5 ·· 4096</text>
+          <text class="lbl num" x="732" y="310" style="fill:var(--built)">不随代次单调 ——</text>
+          <text class="lbl num" x="732" y="326" style="fill:var(--built)">写死阈值造过一次误报</text>
+        </svg>
+      </div>
+      <figcaption>
+        右下角那张表是个真实教训：告警把最小可缓存长度写死成 1024，于是每次 Triage
+        （Haiku 4.5，前缀 1200–1600 token）都报「前缀被污染」。但 Haiku 4.5 的最小值是
+        <strong>4096</strong>，那个前缀本来就不可能被缓存——<strong>告警报的是一个不存在的问题</strong>，
+        而那种噪音会淹没真的污染。
+      </figcaption>
+    </figure>
+  </section>
+
+  <!-- ═══ 图 2：断点数量 ═══ -->
+  <section>
+    <div class="prose" style="margin-bottom:16px">
+      <h2>二、为什么是两个断点，不是一个</h2>
+      <p>
+        原来只有一个断点，打在 [4] 上。这一节是那个改动的前后对比——它是我在这份代码里
+        找到的一处<strong>静默的浪费</strong>：不报错，分数照出，只是缓存读数变小。
+      </p>
+    </div>
+
+    <figure>
+      <div class="canvas-wrap">
+        <svg viewBox="0 0 940 300" role="img" aria-label="一个断点时换 suburb 整段前缀失效，两个断点时前三块仍然命中">
+          <defs>
+            <marker id="x2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <polygon class="head" points="0,1 10,5 0,9"/></marker>
+          </defs>
+
+          <text class="lbl sm" x="16" y="20" style="letter-spacing:.08em">改之前 · 一个断点</text>
+          <text class="lbl sm" x="490" y="20" style="letter-spacing:.08em">改之后 · 两个断点</text>
+          <line class="flow weak" x1="466" y1="10" x2="466" y2="290"/>
+
+          <!-- before -->
+          <text class="lbl num" x="16" y="44">第 1 套 · Ashwood</text>
+          <rect class="box live" x="16" y="52" width="300" height="26" rx="6"/>
+          <text class="lbl num" x="28" y="69">[1][2][3] 画像 · rubric · 准则</text>
+          <rect class="box built" x="320" y="52" width="120" height="26" rx="6"/>
+          <text class="lbl num" x="332" y="69">[4] Ashwood</text>
+          <line class="cut" x1="440" y1="46" x2="440" y2="84"/>
+          <text class="edge-lbl" x="16" y="96">写入缓存：整段（tools + 1–4）</text>
+
+          <text class="lbl num" x="16" y="132">第 2 套 · Camberwell</text>
+          <rect class="box absent" x="16" y="140" width="300" height="26" rx="6"/>
+          <text class="lbl num" x="28" y="157" style="fill:var(--built)">[1][2][3] 一个字没变……也 miss</text>
+          <rect class="box built" x="320" y="140" width="120" height="26" rx="6"/>
+          <text class="lbl num" x="332" y="157">[4] Camberwell</text>
+          <text class="edge-lbl" x="16" y="184" style="fill:var(--built)">查找按「最长匹配前缀」走 —— 唯一的条目要求 [4] 也相同</text>
+          <text class="edge-lbl" x="16" y="200" style="fill:var(--built)">[4] 一变，整条查不中 ⇒ 全部重写</text>
+          <text class="lbl" x="16" y="232" style="fill:var(--built)">十套横跨六个 suburb</text>
+          <text class="lbl sm" x="16" y="252">而 sort_for_dispatch 按 lane → 陈旧时长排序，</text>
+          <text class="lbl sm" x="16" y="268">不按 suburb 分组（那是对的，调度不该为缓存让路）</text>
+
+          <!-- after -->
+          <text class="lbl num" x="490" y="44">第 1 套 · Ashwood</text>
+          <rect class="box live" x="490" y="52" width="290" height="26" rx="6"/>
+          <text class="lbl num" x="502" y="69">[1][2][3] 画像 · rubric · 准则</text>
+          <line class="cut" x1="784" y1="46" x2="784" y2="84"/>
+          <rect class="box built" x="790" y="52" width="120" height="26" rx="6"/>
+          <text class="lbl num" x="802" y="69">[4] Ashwood</text>
+          <line class="cut" x1="912" y1="46" x2="912" y2="84"/>
+
+          <text class="lbl num" x="490" y="132">第 2 套 · Camberwell</text>
+          <rect class="box live" x="490" y="140" width="290" height="26" rx="6"/>
+          <text class="lbl num" x="502" y="157" style="fill:var(--live)">[1][2][3] 命中断点一 ✓</text>
+          <rect class="box built" x="790" y="140" width="120" height="26" rx="6"/>
+          <text class="lbl num" x="802" y="157">[4] 重写</text>
+          <text class="edge-lbl" x="490" y="184" style="fill:var(--live)">只有跟着 suburb 变的那一块需要重写</text>
+
+          <text class="lbl" x="490" y="232" style="fill:var(--accent)">不依赖调度顺序</text>
+          <text class="lbl sm" x="490" y="252">另一条路是按 suburb 二次排序 —— 但那把缓存效率</text>
+          <text class="lbl sm" x="490" y="268">和调度优先级耦合在了一起，而它们不该互相牵制</text>
+        </svg>
+      </div>
+      <figcaption>
+        ⚠️ <strong>净收益要实测，不要假设。</strong>多一个断点意味着多一个缓存条目。
+        数据库恢复之后，比对前后的 <code>cache_read_input_tokens</code> 与
+        <code>cache_creation_input_tokens</code> 才知道省了多少——这个仓库里
+        所有关于成本的说法都该是量出来的。
+      </figcaption>
+    </figure>
+  </section>
+
+  <!-- ═══ 图 3：压缩边界 ═══ -->
+  <section>
+    <div class="prose" style="margin-bottom:16px">
+      <h2>三、Context 管理不只是缓存：agent 之间是压缩的</h2>
+      <p>
+        最容易被忽略的一层。调研 agent 的工具循环里单次 <code>web_fetch</code> 可以吃两万 token，
+        但流到 valuation 的<strong>不是那些原文</strong>。
+      </p>
+    </div>
+
+    <figure>
+      <div class="canvas-wrap">
+        <svg viewBox="0 0 940 260" role="img" aria-label="调研工具循环的原始内容被压缩成结构化报告后才进入下一个 agent 的上下文">
+          <defs>
+            <marker id="x3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <polygon class="head" points="0,1 10,5 0,9"/></marker>
+            <marker id="x3h" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <polygon class="head hot" points="0,1 10,5 0,9"/></marker>
+          </defs>
+
+          <rect class="box" x="16" y="40" width="300" height="150" rx="12"/>
+          <text class="lbl" x="32" y="62">research 的工具循环</text>
+          <text class="lbl num" x="32" y="80">滚动断点 5m · 跨轮次复用</text>
+
+          <rect class="box built" x="32" y="92" width="128" height="34" rx="7"/>
+          <text class="lbl num" x="96" y="113" text-anchor="middle">web_fetch × 5</text>
+          <rect class="box built" x="168" y="92" width="132" height="34" rx="7"/>
+          <text class="lbl num" x="234" y="113" text-anchor="middle">web_search × 5</text>
+          <rect class="box live" x="32" y="134" width="268" height="34" rx="7"/>
+          <text class="lbl num" x="166" y="155" text-anchor="middle">4 个本地查询工具（0.02–0.15s）</text>
+
+          <text class="lbl num" x="32" y="184" style="fill:var(--built)">单次可达 20 000 token</text>
+
+          <path class="flow hot" d="M318 115 H 372" marker-end="url(#x3h)"/>
+          <text class="edge-lbl" x="322" y="106" style="fill:var(--accent)">压缩</text>
+
+          <rect class="box store" x="376" y="52" width="250" height="126" rx="12"/>
+          <text class="lbl" x="392" y="74">ResearchReport（契约）</text>
+          <text class="lbl num" x="392" y="94">findings[] —— 每条必须带来源</text>
+          <text class="lbl num" x="392" y="110">premium_attribution[]</text>
+          <text class="lbl num" x="392" y="126">red_flags[]</text>
+          <text class="lbl num" x="392" y="142">unresolved_questions[]</text>
+          <text class="lbl num" x="392" y="164" style="fill:var(--accent)">实测：findings ≈ 4 条</text>
+
+          <path class="flow hot" d="M628 115 H 682" marker-end="url(#x3h)"/>
+
+          <rect class="box live" x="686" y="52" width="238" height="126" rx="12"/>
+          <text class="lbl" x="702" y="74">valuation 的上下文</text>
+          <text class="lbl num" x="702" y="94">只看得到结构化的那份</text>
+          <text class="lbl num" x="702" y="110">看不到工具原始输出</text>
+          <text class="lbl num" x="702" y="134" style="fill:var(--live)">契约同时是压缩边界</text>
+          <text class="lbl num" x="702" y="150">—— 类型定死了能传什么</text>
+          <text class="lbl num" x="702" y="166">也定死了传多少</text>
+
+          <text class="lbl sm" x="16" y="222">每个节点的 prompt 都是显式装配的（`_user_prompt`），<tspan style="fill:var(--accent)">没有对话历史累积</tspan>。</text>
+          <text class="lbl sm" x="16" y="242">valuation 回调 research 时也只多带一轮，router D 守着「每候选最多一次」。</text>
+        </svg>
+      </div>
+      <figcaption>
+        这是「契约层」在 context 工程上的额外回报：<code>ResearchReport</code> 定义了
+        agent 之间能传什么，也就顺带定死了传多少。没有它，工具输出会一路累积到 Opus 的上下文里。
+      </figcaption>
+    </figure>
+  </section>
+
+  <!-- ═══ 应用层缓存 ═══ -->
+  <section>
+    <div class="prose" style="margin-bottom:16px">
+      <h2>四、还有一层：不进 prompt 的缓存</h2>
+      <p>上面三节讲的是「进模型的那部分」。真正省钱最多的其实是根本不调模型的那些。</p>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>缓存的东西</th><th>机制</th><th>省掉什么</th></tr></thead>
+        <tbody>
+          <tr><td><strong>调研报告</strong></td><td>跨用户共享 + 按 snapshot 幂等 + 单飞锁</td>
+              <td class="tnum">占单套成本 43%</td></tr>
+          <tr><td><strong>divergence</strong></td><td><code>ReusePlan.reuse_divergence</code></td>
+              <td>纯算术，要价没变就不重算</td></tr>
+          <tr><td><strong>房源内容</strong></td><td><code>listing_snapshot</code> 追加式，<strong>变了才存</strong></td>
+              <td>看十次不会存十份 64KB</td></tr>
+          <tr><td><strong>准则判定</strong></td><td>按 <code>criterion_set_version</code> 存</td>
+              <td>排序回测直接重算，零模型成本</td></tr>
+          <tr><td><strong>suburb 中位价</strong></td><td><code>market_baseline</code> 表 · 3859 行</td>
+              <td>季度数据，不是每次去查</td></tr>
+          <tr><td>Redis</td><td><strong>不做</strong>查询缓存 —— 只承担 checkpoint 与 SSE</td>
+              <td>—— 刻意的分工</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- ═══ 面试 ═══ -->
+  <section>
+    <div class="prose" style="margin-bottom:16px">
+      <h2>面试怎么讲</h2>
+      <p>三个问题，三个回答。每个都从一句原则开始，然后立刻落到一个具体的东西上。</p>
+    </div>
+
+    <div class="say">
+      <div class="q">「你怎么做 prompt 缓存的？」</div>
+      <div class="a">
+        <strong>「按变化频率分层，不按内容分类。」</strong>四段：用户画像、rubric、准则集跟着<em>人</em>变，
+        市场基线跟着<em>房子在哪</em>变，房源事实每套都变。断点切在频率的边界上，
+        所以我有两个而不是一个——原来一个的时候，换个 suburb 会把用户画像一起丢掉，
+        而那三块一个字都没变。
+      </div>
+    </div>
+
+    <div class="say">
+      <div class="q">「缓存失效怎么控制？」</div>
+      <div class="a">
+        <strong>「让缓存的失效边界和业务的重算边界重合。」</strong>准则集我故意放进前缀——
+        改一条准则会让整批缓存失效，但准则变了所有房源本来就要重评，
+        这两件事是同一个语义。反过来把它放 user 消息，每次调用都带完整准则定义，
+        既贵又缓存不了。
+      </div>
+    </div>
+
+    <div class="say">
+      <div class="q">「上下文太长怎么办？」</div>
+      <div class="a">
+        <strong>「在 agent 之间压缩，用契约当边界。」</strong>调研的工具循环单次能吃两万 token，
+        但流到 valuation 的是一个 <code>ResearchReport</code>：findings 每条带来源、
+        红旗、未决问题。类型定义了能传什么，也就定死了传多少。没有对话历史累积——
+        每个节点的 prompt 都是显式装配的。
+      </div>
+    </div>
+
+    <div class="say">
+      <div class="q">如果被追问「你怎么知道缓存真的命中了」</div>
+      <div class="a">
+        诚实回答：<code>InstrumentedAnthropic</code> 把 <code>cache_read_input_tokens</code> 和
+        <code>cache_creation_input_tokens</code> 写进每一条 span，成本核算读的就是它。
+        <strong>但两个断点这版我还没量过</strong>——数据库当时不可用。
+        「有测量手段、还没测这一版」比「应该会更好」可信得多。
+      </div>
+    </div>
+  </section>
+
+  <footer>
+    <p>
+      <strong>代码位置：</strong><code>packages/telemetry/caching.py</code>（前缀装配与断点）、
+      <code>anthropic_client.py:504</code>（工具循环的滚动断点）、
+      <code>packages/telemetry/tests/test_cache_breakpoints.py</code>（5 条测试钉住断点位置）。
+    </p>
+    <p>
+      <strong>已量到的：</strong>research 平均 23.0s / $0.073，valuation 31.4s / $0.082，
+      triage 4.9s / $0.003；工具调用 0.02–0.15s（本地查询，所以那 23 秒是 token 生成不是 IO）。
+      <strong>未量到的：</strong>两个断点相对一个断点的实际缓存读写差值——
+      改动当天数据库不可用，这个数字必须补上才能对外说收益。
+    </p>
+  </footer>
+
+</div>

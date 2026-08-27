@@ -90,6 +90,28 @@ def build_valuation_system(
     但那正是应该发生的事：准则变了，所有房源本来就要重评（§5.1 触发条件）。
     换句话说，缓存的失效边界与重评的触发边界重合，这不是巧合而是同一个语义。
     反过来把它放进 user 消息倒会让每次调用都带着完整准则定义，既贵又缓存不了。
+
+    ## 两个断点，因为这四块**不是同一个变化频率**
+
+        画像 / rubric / 准则集      跟着**人**变 —— 一批候选里逐字相同
+        suburb 基线                 跟着**房子在哪**变 —— 一批里会变好几次
+
+    只打一个断点（原来的写法）时，缓存条目覆盖的是「tools + 块 1–4」这一整段。
+    于是 suburb 一换，块 4 的文本变了，**整条查不中** —— 前面三块明明一个字没动，
+    也跟着 miss。
+
+    而 `sort_for_dispatch` 按 lane → 陈旧时长排序，**不按 suburb 分组**（那是对的，
+    调度优先级不该为缓存让路）。实测评过分的十套横跨六个 suburb，也就是说前缀
+    在一批里被反复打断。
+
+    加上断点一之后，查找按「最长匹配的前缀」走：suburb 换了，块 1–3 仍然命中，
+    只有块 4 需要重写。**用调度顺序去凑缓存是把两件不相干的事耦合起来；
+    多一个断点则不依赖任何顺序。**
+
+    ⚠️ 代价要实测，不要假设：多一个断点意味着多一个缓存条目。接上数据库之后
+    比对前后的 `bluebower.usage.cache_read_input_tokens` 与
+    `cache_creation_input_tokens` 才知道净收益 —— 这个仓库里所有关于成本的说法
+    都该是量出来的。
     """
     blocks: list[dict[str, Any]] = [
         {"type": "text", "text": _preference_profile(preference)},
@@ -97,12 +119,20 @@ def build_valuation_system(
     ]
     if criteria is not None:
         blocks.append({"type": "text", "text": _criteria_block(criteria)})
+
+    # ── 断点一：跟着**人**走的那一段到此为止 ──────────────────────
+    # 这三块（画像 / rubric / 准则集）只在用户改了偏好或准则时变；一批候选里
+    # 逐字相同。断点打在这里，是为了让它们在**跨 suburb 时仍然命中** —— 见
+    # 下面那一段。
+    blocks[-1]["cache_control"] = CACHE_TTL_1H
+
     blocks.append(
         {
             "type": "text",
             "text": _market_baseline(market),
-            # 断点打在最后 —— tools → system → messages 的渲染顺序意味着
-            # 这一个断点把 tools + 全部 system 块一起缓存了
+            # ── 断点二：跟着 **suburb** 走的那一段 ──────────────
+            # 渲染顺序是 tools → system → messages，所以这个断点把
+            # tools + 全部 system 块一起缓存了。同 suburb 的下一套房源命中它。
             "cache_control": CACHE_TTL_1H,
         }
     )
