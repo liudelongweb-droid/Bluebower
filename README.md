@@ -1,5 +1,7 @@
 # BlueBower
 
+![CI](https://github.com/liudelongweb-droid/Bluebower/actions/workflows/ci.yml/badge.svg)
+
 **Melbourne property intelligence.** Reconciling asking price, algorithmic valuation, and actual sale data into one opinion you can act on.
 
 > The satin bowerbird collects only blue objects, and is famously, obsessively selective about what it keeps. This system works the same way: it gathers Melbourne listings from several sources, discards almost all of them, and presents a small curated set with an argument for why each one is worth your attention.
