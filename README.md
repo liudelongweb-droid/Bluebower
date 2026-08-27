@@ -1,6 +1,6 @@
 # BlueBower
 
-![CI](https://github.com/liudelongweb-droid/Bluebower/actions/workflows/ci.yml/badge.svg)
+[![CI](https://github.com/liudelongweb-droid/Bluebower/actions/workflows/ci.yml/badge.svg)](https://github.com/liudelongweb-droid/Bluebower/actions/workflows/ci.yml)
 
 **Melbourne property intelligence.** Reconciling asking price, algorithmic valuation, and actual sale data into one opinion you can act on.
 
