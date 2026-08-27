@@ -14,14 +14,23 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
       - uses: astral-sh/setup-uv@v5
         with:
           enable-cache: true
+
       - run: uv sync --all-packages --frozen
+
       - name: ruff
         run: uv run ruff check .
+
       - name: pyright
         run: uv run pyright
+
+      - name: pytest
+        # testcontainers spins up a real Postgres to exercise
+        # migrations and pgvector queries.
+        run: uv run pytest -q
 
   web:
     runs-on: ubuntu-latest
@@ -30,9 +39,15 @@ jobs:
         working-directory: apps/web
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+
       - run: npm install
-      - run: npm run typecheck
-      - run: npm run build
+
+      - name: typecheck
+        run: npm run typecheck
+
+      - name: build
+        run: npm run build
