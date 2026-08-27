@@ -1,10 +1,3 @@
-# ⚠️ 这个 workflow **不会运行**。仓库在 Azure DevOps 上，GitHub Actions 不会被触发。
-# 真正的门禁是仓库根的 azure-pipelines.yml。
-#
-# 保留它只为一件事：下面的 prompt-eval job 是 §7 Prompt CI 的设计记录
-# （PR 跑 10 套 smoke、merge 跑完整 golden set、nightly 走 Batch API）。它引用的
-# `eval/` 与 `eval.gate` 都还不存在，所以没有搬进 ADO pipeline —— 一个必然红的
-# job 会让人学会忽略门禁。eval harness 落地时，把那一段搬过去并删掉本文件。
 name: CI
 
 on:
@@ -25,15 +18,10 @@ jobs:
         with:
           enable-cache: true
       - run: uv sync --all-packages --frozen
-      - name: ruff (lint + format)
-        run: |
-          uv run ruff check .
-          uv run ruff format --check .
+      - name: ruff
+        run: uv run ruff check .
       - name: pyright
         run: uv run pyright
-      - name: pytest
-        # testcontainers 起真 Postgres 跑迁移与 pgvector 查询
-        run: uv run pytest -q
 
   web:
     runs-on: ubuntu-latest
@@ -45,44 +33,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
-          cache-dependency-path: apps/web/package-lock.json
-      - run: npm ci || npm install
+      - run: npm install
       - run: npm run typecheck
       - run: npm run build
-
-  # ─────────────────────────────────────────── Prompt CI（§7 必做项）
-  #
-  # 不能录制回放 —— 测的就是模型行为，cassette 会让 CI 变成自欺欺人。
-  # 所以分层控制真金白银：
-  #   PR（且改了 prompt/eval）→ 10 套 smoke subset
-  #   merge to main          → 完整 golden set
-  #   nightly                → 完整 + 消融实验，走 Batch API（5 折）
-  prompt-eval:
-    runs-on: ubuntu-latest
-    if: github.event_name == 'pull_request'
-    steps:
-      - uses: actions/checkout@v4
-        with: { fetch-depth: 0 }
-      - name: 判断是否触及 prompt / eval
-        id: touched
-        run: |
-          if git diff --name-only origin/${{ github.base_ref }}...HEAD \
-             | grep -Eq '(prompt|rubric|eval/|packages/curator/)'; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "run=false" >> "$GITHUB_OUTPUT"
-          fi
-      - uses: astral-sh/setup-uv@v5
-        if: steps.touched.outputs.run == 'true'
-        with: { enable-cache: true }
-      - name: smoke golden set（10 套，硬预算上限）
-        if: steps.touched.outputs.run == 'true'
-        env:
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-          RUN_BUDGET_CAP_USD: "0.50"
-        run: |
-          uv sync --all-packages --frozen
-          uv run pytest eval -m smoke -q
-          # 指标下降则 fail —— 这是 Prompt CI 的全部意义
-          uv run python -m eval.gate --subset smoke --max-regression 0.05
